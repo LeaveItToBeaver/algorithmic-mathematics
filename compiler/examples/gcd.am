@@ -1,0 +1,20 @@
+function gcd(a: uint, b: uint): uint
+    requires(a > 0 || b > 0)
+    ensures(result > 0 && a % result == 0 && b % result == 0)
+{
+    if (b == 0) {
+        return a;
+    }
+    return gcd(b, a % b);
+}
+
+function main() {
+    const values = [48, 18, 30];
+    let answer = values[0];
+    let i = 1;
+    while (i < len(values)) {
+        answer = gcd(answer, values[i]);
+        i += 1;
+    }
+    print(answer);
+}

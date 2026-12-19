@@ -1,0 +1,730 @@
+// AMLang compiler. The Rust seed understands just the syntax used in this file.
+// Each expression carries its generated code and its best known type.
+record Token(raw: string, offset: uint);
+record Expr(code: string, ty: string);
+record Binding(name: string, ty: string, writable: boolean);
+record Signature(name: string, params: Array, ty: string, kind: string);
+record Block(code: string, returns: boolean);
+record Module(name: string, exports: Array, let ready: boolean);
+record Link(name: string, target: string);
+record Parser(
+    path: string, source: string, tokens: Array, let pos: uint,
+    defs: Array, let locals: Array, let checking: boolean, let math: boolean,
+    let output: string, let prefix: string, uses: Array
+);
+
+function diagnostic(path, source, offset, message) {
+    let start = 0;
+    let line = 1;
+    let i = 0;
+    while (i < offset) {
+        if (source[i] == "\n") {
+            line = line + 1;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    while (i < len(source) && source[i] != "\n") { i = i + 1; }
+    let pad = "";
+    let j = start;
+    while (j < offset) {
+        if (source[j] == "\t") { pad = pad + "\t"; }
+        else { pad = pad + " "; }
+        j = j + 1;
+    }
+    fail(path + ":" + text(line) + ":" + text(offset - start + 1) + ": " + message
+        + "\n" + slice(source, start, i) + "\n" + pad + "^");
+}
+
+function digit(c): boolean { return c >= "0" && c <= "9"; }
+function letter(c): boolean {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_";
+}
+
+function lex(path: string, src: string): Array {
+    const tokens = list();
+    const pairs = list("+=", "-=", "*=", "/=", "%=", "->", ":=", "==", "!=", "<=", ">=", "&&", "||");
+    let i = 0;
+    const n = len(src);
+    while (i < n) {
+        const start = i;
+        const c = src[i];
+        const pair = slice(src, i, i + 2);
+        let emit = true;
+        i = i + 1;
+        if (contains(" \n\t\r", c)) {
+            emit = false;
+        } else if (pair == "//") {
+            while (i < n && src[i] != "\n") { i = i + 1; }
+            emit = false;
+        } else if (pair == "/*") {
+            let depth = 1;
+            i = i + 1;
+            while (i < n && depth > 0) {
+                const next = slice(src, i, i + 2);
+                if (next == "/*") { depth = depth + 1; i = i + 2; }
+                else if (next == "*/") { depth = depth - 1; i = i + 2; }
+                else { i = i + 1; }
+            }
+            if (depth > 0) { diagnostic(path, src, start, "unclosed comment"); }
+            emit = false;
+        } else if (letter(c)) {
+            while (i < n && (letter(src[i]) || digit(src[i]))) { i = i + 1; }
+        } else if (digit(c)) {
+            while (i < n && digit(src[i])) { i = i + 1; }
+            if (c == "0" && i > start + 1) { diagnostic(path, src, start, "leading zero"); }
+            if (i + 1 < n && src[i] == "." && digit(src[i + 1])) {
+                i = i + 1;
+                while (i < n && digit(src[i])) { i = i + 1; }
+            }
+        } else if (c == "\"") {
+            while (i < n && src[i] != "\"") {
+                if (src[i] == "\\") {
+                    i = i + 1;
+                    if (i == n || !contains("\"\\nrt", src[i])) {
+                        diagnostic(path, src, i - 1, "unsupported escape");
+                    }
+                } else if (src[i] == "\n" || src[i] == "\r") {
+                    diagnostic(path, src, start, "unclosed string");
+                }
+                i = i + 1;
+            }
+            if (i == n) { diagnostic(path, src, start, "unclosed string"); }
+            i = i + 1;
+        } else if ((pair == "==" || pair == "!=") && i + 1 < n && src[i + 1] == "=") {
+            push(tokens, Token(pair, start));
+            emit = false;
+            i = i + 2;
+        } else if (contains(pairs, pair)) {
+            i = i + 1;
+        } else if (!contains("@(){}[],;.:+-*/%^!=<>", c)) {
+            diagnostic(path, src, start, "unexpected character " + c);
+        }
+        if (emit) { push(tokens, Token(slice(src, start, i), start)); }
+    }
+    push(tokens, Token("", n));
+    return tokens;
+}
+
+function peek(p): string { return p.tokens[p.pos].raw; }
+function error(p, message) {
+    diagnostic(p.path, p.source, p.tokens[p.pos].offset, message);
+}
+function take(p): string {
+    const word = peek(p);
+    if (word == "") { error(p, "unexpected end of input"); }
+    p.pos = p.pos + 1;
+    return word;
+}
+function eat(p, word): boolean {
+    if (peek(p) != word) { return false; }
+    take(p);
+    return true;
+}
+function expect(p, word) {
+    if (!eat(p, word)) { error(p, "expected '" + word + "'"); }
+}
+function name(p): string {
+    const word = peek(p);
+    const reserved = list("function", "record", "const", "let", "of", "return", "if", "else",
+        "while", "for", "true", "false", "requires", "ensures", "mod", "in");
+    if (word == "" || !letter(word[0]) || contains(reserved, word)) {
+        error(p, "expected an identifier");
+    }
+    return take(p);
+}
+
+// Builtins and user declarations share one call checker.
+function builtin(defs, id, args, ty) {
+    const params = list();
+    let i = 0;
+    while (i < len(args)) {
+        push(params, Binding("arg" + text(i + 1), args[i], false));
+        i = i + 1;
+    }
+    push(defs, Signature(id, params, ty, "builtin"));
+}
+function builtins(): Array {
+    const defs = list();
+    builtin(defs, "print", list("Any"), "Unit");
+    builtin(defs, "fail", list("String"), "Unit");
+    builtin(defs, "sibling", list("String", "String"), "String");
+    builtin(defs, "read", list("String"), "String");
+    builtin(defs, "arg", list("N"), "String");
+    builtin(defs, "text", list("Any"), "String");
+    builtin(defs, "quote", list("String"), "String");
+    builtin(defs, "list", list(), "List");
+    builtin(defs, "len", list("Any"), "N");
+    builtin(defs, "push", list("List", "Any"), "Unit");
+    builtin(defs, "pop", list("List"), "Any");
+    builtin(defs, "slice", list("Any", "Number", "Number"), "Any");
+    builtin(defs, "contains", list("Any", "Any"), "Bool");
+    builtin(defs, "join", list("List", "String"), "String");
+    builtin(defs, "sqrt", list("Number"), "Number");
+    builtin(defs, "abs", list("Number"), "Number");
+    builtin(defs, "floor", list("Number"), "Number");
+    builtin(defs, "min", list("Number", "Number"), "Number");
+    builtin(defs, "max", list("Number", "Number"), "Number");
+    return defs;
+}
+
+function find(items, id) {
+    let i = len(items);
+    while (i > 0) {
+        i = i - 1;
+        if (items[i].name == id) { return items[i]; }
+    }
+    return false;
+}
+function numeric(ty): boolean { return contains(list("N", "Z", "R", "Number"), ty); }
+function primitive(ty): boolean {
+    return numeric(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
+}
+function canonical(ty): string {
+    if (ty == "int") { return "Z"; }
+    if (ty == "uint") { return "N"; }
+    if (ty == "number") { return "R"; }
+    if (ty == "string") { return "String"; }
+    if (ty == "boolean") { return "Bool"; }
+    if (ty == "void") { return "Unit"; }
+    if (ty == "Array") { return "List"; }
+    return ty;
+}
+function typeName(ty): string {
+    if (ty == "Z") { return "int"; }
+    if (ty == "N") { return "uint"; }
+    if (ty == "R" || ty == "Number") { return "number"; }
+    if (ty == "String") { return "string"; }
+    if (ty == "Bool") { return "boolean"; }
+    if (ty == "Unit") { return "void"; }
+    if (ty == "List") { return "Array"; }
+    return ty;
+}
+function annotation(p, marker): string {
+    if (!eat(p, marker)) { return "Any"; }
+    const ty = canonical(name(p));
+    if (p.checking && !primitive(ty)) {
+        const def = find(p.defs, ty);
+        if (def == false || def.kind != "struct") { error(p, "unknown type " + ty); }
+    }
+    return ty;
+}
+function runtimeType(p, ty): string {
+    if (primitive(ty)) { return ty; }
+    return p.prefix + ty;
+}
+function checked(p, value, target, where): string {
+    if (target == "Any") { return value.code; }
+    if (p.checking && value.ty != "Any" && value.ty != target
+        && !(numeric(value.ty) && numeric(target))) {
+        error(p, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
+    }
+    if (value.ty == target) { return value.code; }
+    return "$check(" + value.code + "," + quote(runtimeType(p, target)) + "," + quote(where) + ")";
+}
+function bind(p, id, ty, writable) {
+    if (find(p.locals, id) != false) { error(p, "duplicate binding " + id); }
+    push(p.locals, Binding(id, ty, writable));
+}
+function lookup(p, id) {
+    const local = find(p.locals, id);
+    if (local == false) { error(p, "unknown binding " + id); }
+    return local;
+}
+
+// Pratt parser. Exponentiation is right associative and binds above unary minus.
+function precedence(op, math): number {
+    if (op == "||") { return 1; }
+    if (op == "&&") { return 2; }
+    if (op == "==" || op == "!=" || (math && op == "=")) { return 3; }
+    if (contains(list("<", ">", "<=", ">="), op)) { return 4; }
+    if (op == "+" || op == "-") { return 5; }
+    if (op == "*" || op == "/" || op == "%" || op == "mod") { return 6; }
+    if (op == "^") { return 8; }
+    return 0;
+}
+function binary(p, left, op, right): Expr {
+    if (op == "=" || op == "==" || op == "!=") {
+        let js = "===";
+        if (op == "!=") { js = "!=="; }
+        return Expr("(" + left.code + js + right.code + ")", "Bool");
+    }
+    if (op == "&&" || op == "||") {
+        return Expr("(" + checked(p, left, "Bool", op) + op + checked(p, right, "Bool", op) + ")", "Bool");
+    }
+    if (op == "+" && (left.ty == "Any" || right.ty == "Any")) {
+        return Expr("$plus(" + left.code + "," + right.code + ")", "Any");
+    }
+    let ty = "Number";
+    let js = op;
+    if (op == "^") { js = "**"; }
+    if (op == "mod") { js = "%"; }
+    if (op == "+" || precedence(op, false) == 4) {
+        if (left.ty == "String" || right.ty == "String") { ty = "String"; }
+    }
+    const a = checked(p, left, ty, op);
+    const b = checked(p, right, ty, op);
+    if (precedence(op, false) == 4) { ty = "Bool"; }
+    const result = "(" + a + js + b + ")";
+    if (ty == "Number" && op != "/" && op != "^"
+        && contains(list("Z", "N"), left.ty) && contains(list("Z", "N"), right.ty)) {
+        return Expr("$int(" + result + ")", "Z");
+    }
+    return Expr(result, ty);
+}
+function expression(p, minimum): Expr {
+    let left = atom(p);
+    while (precedence(peek(p), p.math) >= minimum) {
+        const op = take(p);
+        let next = precedence(op, p.math) + 1;
+        if (op == "^") { next = next - 1; }
+        const right = expression(p, next);
+        left = binary(p, left, op, right);
+    }
+    return left;
+}
+
+function call(p, id): Expr {
+    const def = find(p.defs, id);
+    if (p.checking && def == false) { error(p, "unknown function " + id); }
+    const args = list();
+    expect(p, "(");
+    if (!eat(p, ")")) {
+        let more = true;
+        while (more) {
+            const value = expression(p, 1);
+            if (def != false && len(args) < len(def.params)) {
+                const param = def.params[len(args)];
+                push(args, checked(p, value, param.ty, id + "." + param.name));
+            } else { push(args, value.code); }
+            more = eat(p, ",");
+        }
+        expect(p, ")");
+    }
+    let ty = "Any";
+    if (def != false) {
+        if (id != "list" && len(args) != len(def.params)) {
+            error(p, id + " expects " + text(len(def.params)) + " arguments, got " + text(len(args)));
+        }
+        ty = def.ty;
+    }
+    let prefix = p.prefix;
+    const imported = find(p.uses, id);
+    if (imported != false) { prefix = imported.target; }
+    if (def != false && def.kind == "builtin") { prefix = ""; }
+    return Expr("am_" + prefix + id + "(" + join(args, ",") + ")", ty);
+}
+
+function bracket(p): Expr {
+    if (eat(p, "]")) { return Expr("[]", "List"); }
+    const first = expression(p, 1);
+    if (!eat(p, "->")) {
+        const items = list(first.code);
+        while (eat(p, ",")) { push(items, expression(p, 1).code); }
+        expect(p, "]");
+        return Expr("[" + join(items, ",") + "]", "List");
+    }
+    let code = "(" + checked(p, first, "Bool", "case") + "?" + expression(p, 1).code;
+    expect(p, ";");
+    while (!eat(p, "else")) {
+        const test = checked(p, expression(p, 1), "Bool", "case");
+        expect(p, "->");
+        code = code + ":" + test + "?" + expression(p, 1).code;
+        expect(p, ";");
+    }
+    expect(p, "->");
+    const fallback = expression(p, 1);
+    expect(p, "]");
+    return Expr(code + ":" + fallback.code + ")", "Any");
+}
+
+function fieldType(p, ty, key, writing): string {
+    if (!p.checking || ty == "Any") { return "Any"; }
+    const def = find(p.defs, ty);
+    if (def == false || def.kind != "struct") { error(p, ty + " has no fields"); }
+    const field = find(def.params, key);
+    if (field == false) { error(p, "unknown field " + ty + "." + key); }
+    if (writing && !field.writable) { error(p, "read-only field " + ty + "." + key); }
+    return field.ty;
+}
+
+function primary(p): Expr {
+    const token = peek(p);
+    if (token == "") { error(p, "expected an expression"); }
+    if (eat(p, "(")) {
+        const value = expression(p, 1);
+        expect(p, ")");
+        return value;
+    }
+    if (eat(p, "[")) { return bracket(p); }
+    if (eat(p, "!")) {
+        return Expr("(!" + checked(p, expression(p, 7), "Bool", "!") + ")", "Bool");
+    }
+    if (eat(p, "-")) {
+        const operand = expression(p, 7);
+        const code = "(-" + checked(p, operand, "Number", "-") + ")";
+        if (operand.ty == "Z" || operand.ty == "N") { return Expr(code, "Z"); }
+        return Expr(code, "Number");
+    }
+    if (digit(token[0])) {
+        take(p);
+        if (contains(token, ".")) { return Expr(token, "Number"); }
+        return Expr("$int(" + token + ")", "Z");
+    }
+    if (token[0] == "\"") { return Expr(take(p), "String"); }
+    if (token == "true" || token == "false") { return Expr(take(p), "Bool"); }
+    if (eat(p, "@")) { return call(p, name(p)); }
+    if (eat(p, "let")) {
+        const id = name(p);
+        expect(p, "=");
+        const value = expression(p, 1);
+        expect(p, "in");
+        bind(p, id, value.ty, false);
+        const body = expression(p, 1);
+        pop(p.locals);
+        return Expr("((v_" + id + ")=>" + body.code + ")(" + value.code + ")", body.ty);
+    }
+    const id = name(p);
+    if (peek(p) == "(") { return call(p, id); }
+    const local = find(p.locals, id);
+    if (local != false) { return Expr("v_" + id, local.ty); }
+    if (id == "pi") { return Expr("Math.PI", "Number"); }
+    if (id == "inf") { return Expr("Infinity", "Number"); }
+    if (id == "NaN") { return Expr("NaN", "Number"); }
+    error(p, "unknown binding " + id);
+    return Expr("", "Any");
+}
+
+function atom(p): Expr {
+    let value = primary(p);
+    while (peek(p) == "." || peek(p) == "[") {
+        if (eat(p, ".")) {
+            const key = name(p);
+            const ty = fieldType(p, value.ty, key, false);
+            value = Expr("$get(" + value.code + "," + quote(key) + ")", ty);
+        } else {
+            expect(p, "[");
+            const index = checked(p, expression(p, 1), "Number", "index");
+            expect(p, "]");
+            let ty = "Any";
+            if (value.ty == "String") { ty = "String"; }
+            else if (p.checking && value.ty != "List" && value.ty != "Any") {
+                error(p, "cannot index " + value.ty);
+            }
+            value = Expr("$at(" + value.code + "," + index + ")", ty);
+        }
+    }
+    return value;
+}
+
+// Statements and scopes. A Block records whether every path returns.
+function branch(p): Block {
+    const test = checked(p, expression(p, 1), "Bool", "if");
+    const yes = block(p);
+    const code = "if (" + test + ") " + yes.code;
+    if (!eat(p, "else")) { return Block(code, false); }
+    let no = Block("", false);
+    if (eat(p, "if")) { no = branch(p); }
+    else { no = block(p); }
+    return Block(code + "else " + no.code, yes.returns && no.returns);
+}
+function statement(p): Block {
+    if (eat(p, "if")) { return branch(p); }
+    if (eat(p, "for")) {
+        expect(p, "(");
+        expect(p, "const");
+        const id = name(p);
+        expect(p, "of");
+        const items = expression(p, 1);
+        expect(p, ")");
+        if (p.checking && !contains(list("String", "List", "Any"), items.ty)) {
+            error(p, "expected List or String in for loop");
+        }
+        let ty = "Any";
+        if (items.ty == "String") { ty = "String"; }
+        bind(p, id, ty, false);
+        const body = block(p);
+        pop(p.locals);
+        return Block("for (const v_" + id + " of $seq(" + items.code + ")) " + body.code, false);
+    }
+    if (eat(p, "while")) {
+        const test = checked(p, expression(p, 1), "Bool", "while");
+        return Block("while (" + test + ") " + block(p).code, false);
+    }
+    if (eat(p, "return")) {
+        let value = Expr("undefined", "Unit");
+        if (peek(p) != ";") { value = expression(p, 1); }
+        const code = checked(p, value, p.output, "return");
+        expect(p, ";");
+        return Block("return " + code + ";\n", true);
+    }
+    if (peek(p) == "const" || peek(p) == "let") {
+        const writable = take(p) == "let";
+        const id = name(p);
+        let ty = annotation(p, ":");
+        expect(p, "=");
+        const value = expression(p, 1);
+        if (ty == "Any") { ty = value.ty; }
+        const code = checked(p, value, ty, id);
+        expect(p, ";");
+        bind(p, id, ty, writable);
+        let keyword = "const";
+        if (writable) { keyword = "let"; }
+        return Block(keyword + " v_" + id + " = " + code + ";\n", false);
+    }
+    const i = p.pos;
+    if (contains(list("=", "+=", "-=", "*=", "/=", "%="), p.tokens[i + 1].raw)) {
+        const id = name(p);
+        const local = lookup(p, id);
+        if (!local.writable) { error(p, "immutable binding " + id + " (use let)"); }
+        const op = take(p);
+        let rhs = expression(p, 1);
+        if (op != "=") { rhs = binary(p, Expr("v_" + id, local.ty), op[0], rhs); }
+        const code = checked(p, rhs, local.ty, id);
+        expect(p, ";");
+        return Block("v_" + id + " = " + code + ";\n", false);
+    }
+    if (i + 3 < len(p.tokens) && p.tokens[i + 1].raw == "." && p.tokens[i + 3].raw == "=") {
+        const id = name(p);
+        const local = lookup(p, id);
+        expect(p, ".");
+        const key = name(p);
+        const ty = fieldType(p, local.ty, key, true);
+        expect(p, "=");
+        const code = checked(p, expression(p, 1), ty, key);
+        expect(p, ";");
+        return Block("$set(v_" + id + "," + quote(key) + "," + code + ");\n", false);
+    }
+    const value = expression(p, 1);
+    expect(p, ";");
+    return Block(value.code + ";\n", false);
+}
+function block(p): Block {
+    expect(p, "{");
+    const count = len(p.locals);
+    const lines = list("{\n");
+    let done = false;
+    while (!eat(p, "}")) {
+        if (peek(p) == "") { error(p, "expected '}'"); }
+        if (done) { error(p, "unreachable statement"); }
+        const item = statement(p);
+        push(lines, item.code);
+        done = item.returns;
+    }
+    while (len(p.locals) > count) { pop(p.locals); }
+    return Block(join(lines, "") + "}\n", done);
+}
+
+function parameters(p, fields): Array {
+    const params = list();
+    while (!eat(p, ")")) {
+        const writable = fields && eat(p, "let");
+        const id = name(p);
+        if (find(params, id) != false) { error(p, "duplicate parameter or field " + id); }
+        push(params, Binding(id, annotation(p, ":"), writable));
+        if (!eat(p, ",")) { expect(p, ")"); return params; }
+    }
+    return params;
+}
+function declare(p, sig) {
+    if (!p.checking) {
+        if (primitive(canonical(sig.name)) || find(p.defs, sig.name) != false) {
+            error(p, "duplicate or reserved definition " + sig.name);
+        }
+        push(p.defs, sig);
+    }
+}
+function recordDef(p): string {
+    const id = name(p);
+    expect(p, "(");
+    const fields = parameters(p, true);
+    expect(p, ";");
+    declare(p, Signature(id, fields, id, "struct"));
+    const args = list();
+    const entries = list();
+    const types = list();
+    let i = 0;
+    while (i < len(fields)) {
+        const key = fields[i].name;
+        push(args, "v_" + key);
+        push(entries, "am_" + key + ":v_" + key);
+        if (fields[i].writable) {
+            push(types, "am_" + key + ":" + quote(runtimeType(p, fields[i].ty)));
+        }
+        i = i + 1;
+    }
+    return "function am_" + p.prefix + id + "(" + join(args, ",") + ") {\n"
+        + "return Object.seal({$type:" + quote(p.prefix + id) + ",$writable:{" + join(types, ",")
+        + "}," + join(entries, ",") + "});\n}\n";
+}
+function contract(p, id, kind): string {
+    if (!eat(p, kind)) { return ""; }
+    if (p.math) { expect(p, ":"); }
+    else { expect(p, "("); }
+    const test = checked(p, expression(p, 1), "Bool", kind);
+    if (!p.math) { expect(p, ")"); }
+    return "$contract(" + test + "," + quote(id + " failed " + kind) + ");\n";
+}
+function functionDef(p): string {
+    const math = eat(p, "@");
+    if (!math) { expect(p, "function"); }
+    const id = name(p);
+    expect(p, "(");
+    const params = parameters(p, false);
+    let marker = ":";
+    if (math) { marker = "->"; }
+    const ty = annotation(p, marker);
+    declare(p, Signature(id, params, ty, "fn"));
+    const args = list();
+    let i = 0;
+    while (i < len(params)) {
+        const param = params[i];
+        bind(p, param.name, param.ty, false);
+        push(args, "v_" + param.name);
+        i = i + 1;
+    }
+    p.output = ty;
+    p.math = math;
+    const before = contract(p, id, "requires");
+    if (peek(p) == "ensures") {
+        bind(p, "result", ty, false);
+    }
+    const after = contract(p, id, "ensures");
+    if (after != "") { pop(p.locals); }
+    let code = "function am_" + p.prefix + id + "(" + join(args, ",") + ") {\n" + before;
+    if (after != "") { code = code + "const v_result = (() => {\n"; }
+    if (math) {
+        expect(p, ":=");
+        const value = expression(p, 1);
+        code = code + "return " + checked(p, value, ty, id) + ";\n";
+        eat(p, ";");
+    } else {
+        const body = block(p);
+        if (!body.returns && ty != "Any" && ty != "Unit") {
+            error(p, id + " must return " + typeName(ty) + " on every path");
+        }
+        code = code + body.code;
+    }
+    if (after != "") { code = code + "})();\n" + after + "return v_result;\n"; }
+    p.locals = list();
+    return code + "}\n";
+}
+
+// First pass collects signatures, including forward and mutually recursive calls.
+// Second pass resolves calls, checks types and emits a complete program body.
+function pass(p): string {
+    const pieces = list();
+    while (peek(p) != "") {
+        if (eat(p, "record")) { push(pieces, recordDef(p)); }
+        else { push(pieces, functionDef(p)); }
+    }
+    return join(pieces, "\n");
+}
+// Modules are sibling files. Resolve each once per build, before the two passes.
+// A module's private declarations get a prefix containing '$', outside source syntax.
+function dependency(path, id, modules, pieces) {
+    const known = find(modules, id);
+    if (known != false) {
+        if (!known.ready) { fail(path + ": circular import of " + id); }
+        return known;
+    }
+    const file = sibling(path, id + ".am");
+    return unit(file, read(file), id, modules, pieces);
+}
+
+function header(p, modules, pieces) {
+    const imports = list();
+    const exports = list();
+    while (contains(list("import", "use", "export"), peek(p))) {
+        if (eat(p, "import")) {
+            const id = name(p);
+            let alias = id;
+            if (eat(p, "as")) { alias = name(p); }
+            if (find(imports, alias) != false) { error(p, "duplicate import " + alias); }
+            dependency(p.path, id, modules, pieces);
+            push(imports, Link(alias, id));
+        } else if (eat(p, "use")) {
+            let more = true;
+            while (more) {
+                const alias = name(p);
+                const link = find(imports, alias);
+                if (link == false) { error(p, "unknown import " + alias); }
+                expect(p, ".");
+                const id = name(p);
+                const dep = find(modules, link.target);
+                const sig = find(dep.exports, id);
+                if (sig == false) { error(p, alias + " does not export " + id); }
+                declare(p, sig);
+                push(p.uses, Link(id, dep.name + "$"));
+                more = eat(p, ",");
+            }
+        } else {
+            expect(p, "export");
+            let more = true;
+            while (more) {
+                const id = name(p);
+                if (contains(exports, id)) { error(p, "duplicate export " + id); }
+                push(exports, id);
+                more = eat(p, ",");
+            }
+        }
+        eat(p, ";");
+    }
+    return exports;
+}
+function unit(path, source, requested, modules, pieces) {
+    const p = Parser(path, source, lex(path, source), 0, builtins(), list(), false, false, "Any", "", list());
+    let id = "";
+    if (eat(p, "module")) { id = name(p); eat(p, ";"); }
+    if (requested != "") {
+        if (id != requested) { error(p, "expected module " + requested); }
+        p.prefix = id + "$";
+    }
+    const current = Module(id, list(), false);
+    push(modules, current);
+    const exports = header(p, modules, pieces);
+    const start = p.pos;
+    pass(p);
+    p.pos = start;
+    p.checking = true;
+    push(pieces, pass(p));
+    let i = 0;
+    while (i < len(exports)) {
+        const key = exports[i];
+        const sig = find(p.defs, key);
+        if (sig == false || sig.kind != "fn" || find(p.uses, key) != false) {
+            error(p, "expected a local function to export: " + key);
+        }
+        if (!primitive(sig.ty)) { error(p, "cannot export a local record type"); }
+        let j = 0;
+        while (j < len(sig.params)) {
+            if (!primitive(sig.params[j].ty)) { error(p, "cannot export a local record type"); }
+            j = j + 1;
+        }
+        push(current.exports, sig);
+        i = i + 1;
+    }
+    current.ready = true;
+    if (requested == "") {
+        const entry = find(p.defs, "main");
+        const legacy = find(p.defs, "Main");
+        if (entry != false && entry.kind == "fn" && len(entry.params) == 0 && find(p.uses, "main") == false) {
+            push(pieces, "$run(am_main);");
+        } else if (legacy != false && legacy.kind == "fn" && len(legacy.params) == 0 && find(p.uses, "Main") == false) {
+            push(pieces, "$run(() => am_print(am_Main()));");
+        } else {
+            error(p, "expected a main() function without parameters");
+        }
+    }
+    return current;
+}
+function compile(path: string, source: string): string {
+    const pieces = list();
+    unit(path, source, "", list(), pieces);
+    return join(pieces, "\n");
+}
+function main() {
+    const path = arg(0);
+    if (path == "") { fail("usage: amc <source.am>"); }
+    print(compile(path, read(path)));
+}

@@ -1,0 +1,9 @@
+// node am.cjs run compiler/examples/hello.am Jason
+function main() {
+    const who = arg(0);
+    if (who == "") {
+        print("Hello, world!");
+    } else {
+        print("Hello, " + who + "!");
+    }
+}

@@ -1,12 +1,39 @@
-In in# amlang — Algorithmic Mathematics
+# AMLang — Algorithmic Mathematics
 
-Algorithmic Mathematics (AM) treats **algorithms and conditional logic as first‑class mathematical objects**. Instead of hunting for a single closed‑form formula, AM lets you write an *adaptive* specification: explicit case analysis, recursion, and composition are part of the mathematics, not afterthoughts.
+AMLang is an experimental programming language with familiar JavaScript-style functions, optional types, checked integers and executable contracts. Its compiler is written in AMLang.
 
-This repository contains a working **parser** and **execution engine** plus a small **examples** folder and an initial **tests** suite.
+## Self-hosted compiler preview
+
+```am
+function square(x: int): int {
+    return x * x;
+}
+
+function main() {
+    let total = 0;
+    for (const n of [1, 2, 3]) {
+        total += square(n);
+    }
+    print(total);  // 14
+}
+```
+
+With Node.js 22 or 24 and a Rust compiler supporting edition 2024, run these commands from the repository root.
+
+```sh
+node am.cjs bootstrap
+node am.cjs run compiler/examples/hello.am Jason
+node am.cjs run examples/Main.am
+node am.cjs test
+```
+
+The [compiler written in AMLang](compiler/compiler.am) emits JavaScript for Node. The Rust seed starts the first build. The compiler then builds itself twice and compares the results byte for byte. After bootstrap, use `node am.cjs rebuild` to rebuild without Rust.
+
+See the [compiler guide](compiler/README.md) for types, syntax, modules, runtime contracts and the bootstrap process. The original Rust interpreter below remains available for interactive use and SymPy checks. The two implementations currently support different subsets of the language.
 
 ---
 
-## Project Layout
+## Rust interpreter layout
 
 ```
 src/        # Core crate: lexer/parser, AST, and execution engine
@@ -19,7 +46,7 @@ Cargo.toml  # Package manifest
 
 ---
 
-## Getting Started
+## Getting started with the interpreter
 
 ### Prerequisites
 - Rust (stable) with Cargo — install via https://rustup.rs
@@ -86,7 +113,7 @@ cargo test
 
 ---
 
-## Roadmap
+## Interpreter roadmap
 
 Short‑term
 - Expand the standard library of built‑in algorithmic combinators
@@ -107,11 +134,11 @@ Long‑term
 
 ---
 
-## Design Philosophy (brief)
+## Original interpreter design
 
 - **Explicit over implicit** — decisions and branches should be visible in the math.
 - **Composable** — small pieces combine into larger methods (sequential, parallel, conditional).
-- **Paper‑first** — everything should be writable and reasoned about on paper, then executable by the engine.
+- **Mathematical notation** — the original interpreter uses notation for cases and composition. The compiler preview prioritizes familiar programming syntax and retains a compatible subset of the original definitions.
 
 ---
 

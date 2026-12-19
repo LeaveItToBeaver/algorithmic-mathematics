@@ -1,0 +1,21 @@
+record Item(name: string, price: uint, quantity: uint);
+
+function subtotal(item: Item): uint
+    requires(item.quantity > 0)
+    ensures(result >= item.price)
+{
+    return item.price * item.quantity;
+}
+
+function total(items: Array): uint {
+    let sum = 0;
+    for (const item of items) {
+        sum += subtotal(item);
+    }
+    return sum;
+}
+
+function main() {
+    const items = [Item("Coffee", 325, 2), Item("Bagel", 250, 1)];
+    print("Total in cents: " + text(total(items)));
+}
