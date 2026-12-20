@@ -1,0 +1,34 @@
+#!/bin/sh
+# Run the same checks and measurements in CI and in a clean local checkout.
+# A wrong answer fails the job. Elapsed times are data, never pass criteria.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+reports=${1:-"$tmp/reports"}
+mkdir "$reports"
+sdk="$tmp/sdk"
+
+./am verify-compiler
+./am test
+./am rebuild
+./am verify-compiler
+./am standalone "$sdk"
+tests/native.sh "$sdk"
+AMLANG_SDK="$sdk" node --test tests/stdlib.test.cjs
+./am verify std/Ranking.am position examples/ranking.domains.json
+
+{
+    node -v
+    rustc -V
+    "${CXX:-g++}" --version
+    uname -sm
+} > "$reports/toolchain.txt"
+for suite in arithmetic run ranking; do
+    if [ "$suite" = arithmetic ]; then
+        node benchmarks/arithmetic.cjs "$sdk" > "$reports/arithmetic.json"
+    else
+        node "benchmarks/$suite.cjs" > "$reports/$suite.json"
+    fi
+    cat "$reports/$suite.json"
+done
