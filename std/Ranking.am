@@ -48,7 +48,10 @@ function top(scores: Array<int>, count: uint): Array<int>
 {
     if (count == 0) { return []; }
     if (isSorted(scores)) { return orderedTop(scores, count); }
-    if (count <= 16) { return smallTop(scores, count); }
+    if (strongSuffix(scores, count)) { return suffixTop(scores, count); }
+    // Insertion is inexpensive for short lists and ordered prefixes. A
+    // rising stream can overturn this choice while the scan is in progress.
+    if (count <= 16 || descendingPrefix(scores, count)) { return insertionTop(scores, count); }
     return heapTop(scores, count);
 }
 
@@ -72,11 +75,22 @@ function orderedTop(scores: Array<int>, count: uint): Array<int> {
     return Arrays.toInts(order);
 }
 
-// The short list fits in a small buffer. Ignore equal scores once it fills.
-function smallTop(scores: Array<int>, count: uint): Array<int> {
+function descendingPrefix(scores: Array<int>, count: uint): boolean {
+    let i = 1;
+    while (i < count) {
+        if (scores[i] > scores[i - 1]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+// Count the actual shifts. If maintaining order becomes expensive, heapify
+// the best K already admitted and resume at the next unseen input index.
+function insertionTop(scores: Array<int>, count: uint): Array<int> {
     const order = Arrays.ints();
     let used = 0;
     let cutoff = 0;
+    let shifts = 0;
     let i = 0;
     for (const score of scores) {
         if (used < count || score > cutoff) {
@@ -90,6 +104,10 @@ function smallTop(scores: Array<int>, count: uint): Array<int> {
                 j -= 1;
             }
             Arrays.setInt(order, j, i);
+            shifts += used - 1 - j;
+            if (used == count && shifts > (i + 1) * 8 && i + 1 < len(scores)) {
+                return finishHeap(scores, order, count, i + 1, len(scores));
+            }
             cutoff = scores[Arrays.intAt(order, used - 1)];
         }
         i += 1;

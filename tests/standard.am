@@ -136,6 +136,30 @@ test boundedPatterns {
     assert(!Regex.find("x", "(x|y)").ok && !Regex.find("", "\\").ok);
 }
 
+test changingRankDistribution {
+    // Descending prefix, then increasing ties. The cutoff must not lose
+    // earlier records when an insertion prefix becomes a heap.
+    const scores = Arrays.ints();
+    let i = 0;
+    while (i < 32) { Arrays.appendInt(scores, 32 - i); i += 1; }
+    while (i < 256) { Arrays.appendInt(scores, 100 + half(i)); i += 1; }
+    const values = Arrays.toInts(scores);
+    // A dip at the end keeps this case on the insertion-to-heap path.
+    Arrays.appendInt(scores, -1);
+    const changing = Arrays.toInts(scores);
+    const winners = Ranking.top(changing, 32);
+    assert(winners[0] == 254 && winners[1] == 255 && winners[31] == 225);
+    const small = Ranking.top(changing, 16);
+    assert(encode(Ranking.top(values, 32)) == encode(winners));
+    // A middle tie beats a later score even when the heap starts at the end.
+    const tie = Ranking.top([0, 1, 2, 8, 99, 3, 8, 9], 3);
+    assert(encode(tie) == "[4,7,3]");
+    assert(small[0] == 254 && small[15] == 241);
+    const descending = Ranking.top(Arrays.reversed(Arrays.range(0, 100)), 50);
+    assert(descending[0] == 0 && descending[49] == 49);
+    const cut = Ranking.top([1, 5, 5, 5, 9, 9], 3);
+    assert(encode(cut) == "[4,5,1]");
+}
 test ranking {
     const scores: Array<int> = [-9007199254740991, 0, 0, 1, 1, 8, 9007199254740991, 9007199254740991];
     assert(Ranking.position(scores, 6) == 0 && Ranking.position(scores, 7) == 1);

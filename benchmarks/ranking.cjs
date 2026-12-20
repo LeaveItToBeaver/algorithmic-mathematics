@@ -27,16 +27,19 @@ function inserted(xs, k) {
 }
 function fixture(n, kind) {
     let seed = 0x123456;
-    const xs = Array.from({length:n}, () => {
+    const xs = Array.from({length:n}, (_,i) => {
         seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
-        return seed % (kind === "ties" ? 7 : n);
+        if (kind === "ties") return seed % 7;
+        if (kind === "rising") return (seed % 11) + i;
+        return seed >>> 10;
     });
     if (kind === "ascending") xs.sort((a,b) => a-b);
+    if (kind === "descending") xs.sort((a,b) => b-a);
     return xs;
 }
-function benchmark(top, n, k, kind) {
+function benchmark(lib, n, k, kind) {
     const xs = fixture(n,kind);
-    const methods = [top, sorted, inserted];
+    const methods = [lib.top, lib.insertionTop, lib.heapTop, sorted, inserted];
     const expected = sorted(xs,k);
     for (const fn of methods) assert.deepEqual(fn(xs,k), expected);
     const times = methods.map(() => []);
@@ -58,18 +61,26 @@ function benchmark(top, n, k, kind) {
         }
     }
     assert.ok(sums.every(sum => sum === sums[0]));
-    const [amlangUs, jsSortUs, jsInsertUs] = times.map(samples =>
+    const [amlangUs, amInsertionWithFallbackUs, amHeapUs, jsSortUs, jsInsertUs] = times.map(samples =>
         Number(samples.sort((a,b) => a-b)[5].toFixed(2)));
-    return {n,k,kind,amlangUs,jsSortUs,jsInsertUs,checksum:sums[0]};
+    return {n,k,kind,amlangUs,amInsertionWithFallbackUs,amHeapUs,jsSortUs,jsInsertUs,checksum:sums[0]};
 }
 temporary(dir => {
-    const src = path.join(__dirname, "../std/Ranking.am");
+    // Export private candidates only in the temporary benchmark module.
+    // All three pay the same typed JS boundary and fresh snapshot cost.
+    const std = path.join(__dirname, "../std");
+    const src = path.join(dir, "Ranking.am");
+    const source = fs.readFileSync(path.join(std, "Ranking.am"), "utf8");
+    fs.writeFileSync(src, source.replace(/^export .+$/m, "export top, insertionTop, heapTop"));
+    fs.copyFileSync(path.join(std, "RankingHeap.am"), path.join(dir, "RankingHeap.am"));
     const file = path.join(dir, "ranking.cjs");
     fs.writeFileSync(file, compile(src, compiler, "library"));
     const lib = require(file);
     const rows = [];
     for (const n of [1024,16384]) for (const k of [10,50]) {
-        for (const kind of ["random","ties","ascending"]) rows.push(benchmark(lib.top,n,k,kind));
+        for (const kind of ["random","ties","ascending","descending","rising"]) {
+            rows.push(benchmark(lib,n,k,kind));
+        }
     }
     console.log(JSON.stringify({node:process.version,flags:process.execArgv,cpu:os.cpus()[0].model,
         platform:process.platform,arch:process.arch,medianOf:11,rows},null,2));
