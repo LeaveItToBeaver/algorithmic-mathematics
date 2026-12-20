@@ -1,0 +1,55 @@
+# Build targets and interop
+
+All commands start in the repository root. Build outputs must be new paths. Keep the original sources and use a fresh temporary directory for each experiment.
+
+| Target | Coverage | Execution dependency |
+| --- | --- | --- |
+| `run`, `build` | Full compiler preview, dynamic values and legacy math subset | Node |
+| `library` | Node functions from a root `export` declaration | Node |
+| `native` | Checked integer subset, selected strings, arrays, immutable records, algorithms and control flow | Host executable, no Node |
+| `wasm` | Native subset with exported scalar interfaces | A WebAssembly host |
+| `python` | Native subset with exported scalar interfaces | Python 3 and its standard ctypes library |
+
+### Node
+
+```sh
+node am.cjs library compiler/examples/search.am search.cjs
+node -e 'const {hasValue} = require("./search.cjs"); console.log(hasValue([1,2,3], 2))'
+```
+
+Declare exports at the top of the source, e.g. `export first, second`. A library can omit the entry point. Loading it never calls `main`. The generated wrapper enforces arity and declared input types, including snapshots of typed arrays. Plain `Array` is shared. Avoid untyped boundaries when consuming external data.
+
+### Native executables
+
+```sh
+node am.cjs check compiler/examples/stats.am --strict
+node am.cjs native compiler/examples/stats.am stats
+./stats
+```
+
+The native emitter consumes the same typed IR as the Node emitter, writes temporary Rust and invokes `rustc --edition=2024 -O -C overflow-checks=yes`. It uses safe Rust for program logic. An explicit `function main()` is required. The ABI for ordinary AMLang calls stays internal.
+
+Use explicit parameter and result types, immutable records, `int`, `uint`, `boolean`, `string`, `void` or `Array<int>`. Integer operations enforce the Node safe-integer range. Integer arrays share immutable storage. Element reads borrow local buffers. `len`, `sorted`, `isSorted`, `half`, scalar `text`, `arg`, `assert` and scalar `print` work in this subset. Host builds have been exercised on x86-64 Linux. Native compilation still requires the Node driver. The self-hosted compiler itself uses dynamic constructs and runs on Node.
+
+The native subset excludes dynamic values, floating-point division and powers, most string operations, general array mutation, mutable records and legacy case expressions. The emitter visits the whole program, including unused functions. Unsupported code can fail in the emitter or rustc. It never switches to JS automatically. `check --strict` checks types, while a successful target build is the portability check. Tests run on Node and are omitted from compiled applications. Native failed checks cause a nonzero exit.
+
+### WebAssembly
+
+```sh
+rustup target add wasm32-unknown-unknown
+node am.cjs wasm compiler/examples/gcd.am gcd.wasm
+node -e 'const bytes = require("node:fs").readFileSync("gcd.wasm"); const {exports: api} = new WebAssembly.Instance(new WebAssembly.Module(bytes)); console.log(api.am_gcd(48n, 18n))'
+```
+
+Exported names carry an `am_` prefix. Pass and receive i64 values as JS BigInts. Booleans use 0 and 1. Invalid inputs and failed contracts trap. No string or array ABI, filesystem bridge or browser runtime is supplied.
+
+### Python
+
+```sh
+node am.cjs python compiler/examples/gcd.am number_theory
+python3 -c 'import number_theory as am; print(am.gcd(48, 18))'
+```
+
+This builds a new package directory with a native shared library and Python wrapper for the host. Import it from its parent directory. The wrapper checks arity, Python scalar types and representable ranges before crossing into the shared library. Name exports using ordinary public Python identifiers. Rebuild for each platform.
+
+The two library ABIs support `int`, `uint` and `boolean` parameters and results. The generated Rust wrapper declares the exported symbol explicitly. There are no raw pointers in the user ABI. In Python a caught Rust panic maps to an out-of-range sentinel, which the wrapper turns into `ValueError`. The default Rust panic hook can still print a message. Fatal process errors such as stack exhaustion cannot be caught this way. Use trusted code only.

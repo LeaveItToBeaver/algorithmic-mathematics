@@ -1,0 +1,63 @@
+# Adaptive algorithms
+
+An `algorithm` supplies the reference behavior. Each immediately following `variant name when (guard)` supplies a candidate for a subset of calls. The first eligible candidate wins in source order. If none qualify, the reference runs. Variants inherit the algorithm's parameters, type and contracts.
+
+Start with [search.am](examples/search.am), then compare [Search.am](../std/Search.am), which must find the first occurrence even when the collection has duplicates. A binary search that returns any matching element is sufficient for membership and insufficient for the second task.
+
+## Define the domain
+
+- The initial inputs are `int`, `uint`, `boolean` and `Array<int>`. Results are `int`, `uint` or `boolean`. These restrictions give the checker a direct scalar comparison and stable inputs.
+- Use multiple `requires(...)` and `ensures(...)` clauses after the signature. Each applies to the reference and candidate. A guard refines the domain. A false guard skips a candidate. A throwing guard is an error.
+- Inside algorithms, guards and contracts, calls are restricted to `len`, `isSorted`, `half`, `min`, `max`, `abs`, `floor` and `sqrt`. Local assignment and loops work. No calls to user helpers, recursion, field mutations, file access or printing. This first restriction keeps comparisons repeatable. The compiler does not establish termination.
+- `half(n)` computes floor division by two for nonnegative integers. `isSorted(xs)` checks ascending order, allowing duplicates. The first call may scan the collection. Later calls reuse the fact on the same immutable snapshot. `sorted(xs)` creates an ordered copy and records that fact. Converting a mutable array again takes a new snapshot.
+
+## See what happens
+
+```sh
+AMLANG_TRACE=1 node am.cjs run compiler/examples/search.am
+node am.cjs test compiler/examples/search.am
+node am.cjs compete compiler/examples/search.am hasValue
+node am.cjs compete compiler/examples/broken-search.am hasValue
+```
+
+The final command intentionally exits with status 1. Its `skipLast` variant returns false on `hasValue([0], 0)`. You can keep a failing tuple as a regression test. The shrinker tries removing chunks of arrays and simplifying scalar arguments while preserving a failure. It has a budget of 256 attempts, so a smaller failure may still exist.
+
+### Interpreting a comparison
+
+The default generator uses 18 sizes, four input patterns and eight probes, including empty inputs, duplicates, misses and boundary hits. Some tuples repeat. Check a particular workload by supplying a JSON file as the final argument. Each row is a complete argument list.
+
+```json
+[
+  [[1,2,3,4,5,6,7,8], 8],
+  [[8,7,6,5,4,3,2,1], 8]
+]
+```
+
+Validation happens before timing. Inputs that fail a declared precondition are counted as excluded. A reference failure inside its domain fails the run. Each variant is tested independently wherever its guard accepts. A mismatch, exception or lack of coverage makes the run fail. The sample harness runs in a separate process with a 30-second timeout. This is a time limit, not a security boundary.
+
+`referenceNs` and `guardedNs` are median nanoseconds per call on identical eligible rows. The harness warms up twice and measures five batches. The guarded timing includes the guard and candidate. Input conversion and initial discovery of sortedness happen before timing. Full application execution also pays dispatch, data conversion and potentially reference costs. Compare [whole processes](../benchmarks/README.md) separately.
+
+## Check every combination in a finite domain
+
+```sh
+node am.cjs verify compiler/examples/search.am hasValue compiler/examples/search.domains.json
+```
+
+The [domain file](examples/search.domains.json) contains one list of choices per parameter. The tool enumerates their Cartesian product, limited to 100,000 rows. The example specifies ten arrays and twelve targets. All 120 calls are checked against the domain. The binary variant qualifies for 48. This only establishes agreement for the qualifying tuples in that file on the Node implementation.
+
+## Choosing the execution policy
+
+| Command | Behavior |
+| --- | --- |
+| `run`, normal `build`, normal `native` | Compare the selected result with the reference on each eligible call and fail on disagreement |
+| `build` or `native` ending with `--trust-variants` | Select in source order. Keep guards, type checks and contracts. Skip the reference comparison when a candidate qualifies |
+| `tune` with explicit trust | Test and time one named family on Node. Build a program using the selected ordering for that family only |
+
+```sh
+node am.cjs tune compiler/examples/search.am hasValue tuned.cjs --trust-variants
+node tuned.cjs
+```
+
+An optional cases file goes between the output path and the trust flag. Tuning requires every variant to be covered and agree. Candidates measured at least roughly 5% faster than the reference on their own eligible inputs are ranked by relative time. Otherwise the reference remains. A different input distribution, target or machine can reverse the result. The embedded decision is static. The generated program never learns from production data.
+
+**Trust is an explicit correctness tradeoff.** A passing sample or finite check cannot justify claims about unseen calls. Use default checked execution while developing. Review each guard and implementation before enabling trust.

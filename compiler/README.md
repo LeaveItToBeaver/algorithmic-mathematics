@@ -2,6 +2,8 @@
 
 Start with ordinary functions, loops and arrays. Add types and contracts where a value has to satisfy a particular rule. The [compiler](compiler.am) uses the same syntax as the [examples](examples).
 
+[Adaptive algorithms](ADAPTIVE.md) · [Targets and interop](TARGETS.md) · [Language charter](../DESIGN.md)
+
 ## First run
 
 Use Node.js 22 or 24 and Rust with edition 2024 support. Tested on Linux with Node 24 and rustc 1.90. Run these commands from the repository root. No npm install or Cargo dependencies are needed for the compiler.
@@ -72,17 +74,32 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 | `uint` | Nonnegative safe integer |
 | `number` | Finite JavaScript binary64 number |
 | `boolean`, `string` | Boolean and text values |
+| `Array<T>` | Immutable scalar snapshot. Elements can be `int`, `uint`, `number`, `boolean` or `string` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
 | `void` | No return value |
 | `record Point(x: int, y: int);` | Named record with two read-only fields |
 
 The compiler infers local types from initializers when possible. Unannotated parameters and returns are dynamic. A typed function returning a value must return on every path. Known type conflicts, invalid calls, immutable assignments and unknown names are compile errors. Checks that depend on a runtime value, including numeric ranges, can fail at runtime. For example, use `let ratio: number = 0;` if you plan to assign fractions. An integer literal by itself infers `int`.
 
-Integer literals and statically integer addition, subtraction, multiplication and remainder use checked safe-integer results. Division, powers, floating-point operations and dynamic expressions can use binary64 arithmetic. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
+Integer literals and integer addition, subtraction, multiplication and remainder use checked safe-integer results. The dynamic path also checks these operations when both runtime operands are integers. Division, powers and floating-point operations use binary64 arithmetic on Node. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
 
-Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. This preview relies on Node for memory management. It has no ownership or lifetime checker, concurrency guarantees or sandbox. Run only code you trust.
+Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The native subset uses Rust, including shared immutable storage for integer arrays. It has no ownership or lifetime checker, concurrency guarantees or sandbox. Run only code you trust.
 
-Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Keep contract expressions free of side effects. A successful check covers the actual call only.
+Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Multiple clauses are checked in declaration order. Calls in contracts are restricted to selected pure builtins. A successful runtime check covers the actual call only.
+
+### Check, inspect and test
+
+```sh
+node am.cjs check compiler/examples/ledger.am --strict
+node am.cjs ir compiler/examples/ledger.am
+node am.cjs test compiler/examples/ledger.am
+```
+
+`check` also examines straight-line statements before the first control-flow boundary in each function. A direct call such as `withdraw(100, 150)` in the ledger example fails its second precondition at check time. The conservative evaluator tracks immutable scalar constants, selected integer operations and typed list lengths. Unknown facts retain runtime checks. This extra analysis runs in the check command. It never runs user functions. `--strict` additionally rejects dynamic bindings, parameters, expressions and bare arrays, with an exception for the entry point's implicit return type.
+
+`ir` prints the typed program as JSON. This is an experimental inspection format. Expressions carry a kind, type, value and child arguments. Function records carry their body, parameters, preconditions, postconditions and variants.
+
+Write a test beside a function with `test exampleName { assert(1 + 1 == 2); }`. The file-specific test command runs root tests in order, continues after an assertion failure and exits nonzero if any fail. It skips main. Running `node am.cjs test` without a filename runs the compiler's own suite.
 
 ### Original AMLang syntax
 
@@ -101,12 +118,14 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 ### Modules
 
+Use `import std.Stats` followed by `use Stats.sum, Stats.maximum, Stats.countEqual`. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](examples/stats.am). The [adaptive guide](ADAPTIVE.md) covers `half`, `sorted` and `isSorted`.
+
 A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. The current module interface exports functions with builtin or dynamic types. See the original [five-file example](../examples/Main.am).
 
 ## How bootstrapping works
 
 1. `node am.cjs bootstrap` builds [seed.rs](seed.rs) with rustc. It reuses the original [Rust lexer](../src/lexer.rs) and translates the small, JS-compatible subset used to implement the compiler into a stage 1 compiler.
-2. Stage 1 compiles `compiler.am` into stage 2. The AMLang code handles lexing, module resolution, recursive descent and precedence parsing, checking and JavaScript generation. It collects signatures before checking bodies so forward references work.
+2. Stage 1 compiles `compiler.am` into stage 2. The AMLang code handles lexing, module resolution, recursive descent and precedence parsing, checking, typed trees and JavaScript generation. The driver also passes those trees to the native emitter and optional static analysis. It collects signatures before checking bodies so forward references work.
 3. Stage 2 compiles the same file into stage 3. The driver links the same [runtime](runtime.cjs) to both. It installs stage 2 only if the bytes agree. Build products are ignored by Git.
 4. `node am.cjs rebuild` starts from that installed compiler and repeats the process without invoking Rust. The driver and runtime remain JavaScript. A matching rebuild establishes reproducibility for this source and environment. It cannot establish semantic correctness.
 
@@ -116,7 +135,7 @@ Add support for new syntax first, and rebuild before using the syntax in the com
 
 ```sh
 node am.cjs test
-cargo test --locked
+CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked
 ```
 
-The first command bootstraps from Rust and runs [the compiler suite](test.cjs). The second covers the original Rust interpreter. The two paths currently share a subset of AMLang syntax. The Rust interpreter remains available for the REPL, SymPy proof mode, sets, lambdas and pattern matching. The compiler preview has no native backend, borrow checker, exact arithmetic or universal proof engine.
+The first command bootstraps from Rust and runs [the compiler suite](test.cjs). The second covers the original Rust interpreter. The two paths currently share a subset of AMLang syntax. The Rust interpreter remains available for the REPL, SymPy proof mode, sets, lambdas and pattern matching. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.

@@ -158,3 +158,254 @@ test("check does not run user code, build is standalone and refuses overwrites",
         assert.equal(ok(node(app)), "hello");
     });
 });
+
+// New compiler paths. Every fixture has a fresh directory, including native builds.
+const example = id => path.join(__dirname, "examples", id);
+const search = example("search.am");
+const broken = example("broken-search.am");
+const fixture = (code, testCase) => program(code, {}, testCase);
+function rejects(result, pattern) {
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, pattern);
+}
+for (const [label, programText, message] of [
+    ["dynamic index addition", "print([9007199254740991][0] + 2);", /safe range/],
+    ["dynamic minus", "print([-9007199254740991][0] - 1);", /safe range/],
+    ["dynamic multiplication", "print([9007199254740991][0] * 2);", /safe range/],
+    ["invalid array literal", 'const a: Array<int> = ["a"];', /expected int/],
+    ["bad array element", "const a: Array<uint> = [-1];", /expected uint/],
+    ["typed push", "const a: Array<int> = [1]; push(a,2);", /cannot mutate/],
+    ["bad dynamic operand", 'print([1][0] + "3");', /matching operands/]
+]) {
+    test(label, () => fixture("function main() {" + programText + "}", file =>
+        rejects(node(cli, "run", file), message)));
+}
+sample("typed snapshot remains stable across mutable aliases", [
+    "function main(){const raw = [2,3]; const copy:Array<int>=raw;",
+    "print(isSorted(copy));push(raw,1);print(isSorted(copy));print(isSorted(raw));",
+    "print(len(copy));print(sorted(raw)[0]);}"
+].join("\n"), "true\ntrue\nfalse\n2\n1");
+sample("generic boolean and string arrays",
+    'function main(){ const xs:Array<boolean>=[true]; const ys:Array<string>=["ok"]; if(xs[0]){ print(ys[0]); }}', "ok");
+sample("multiple postconditions",
+    "function f(x:int):int ensures(result>=x) ensures(result==x+1){return x+1;} function main(){print(f(3));}", "4");
+test("strict checking and statically false precondition", () => {
+    fixture("function pay(a:uint,b:uint):uint requires(b>0) requires(a>=b) {return a-b;} " +
+        "function main(){const x=100; print(pay(x,150));}", file => {
+        rejects(node(cli, "check", file), /pay\(100, 150\) violates requires #2/);
+        rejects(node(cli, "run", file), /pay failed requires #2/);
+    });
+    fixture("function identity(x){return x;} function main(){print(identity(3));}", file => {
+        ok(node(cli,"check",file));
+        rejects(node(cli,"check",file,"--strict"),/concrete type/);
+    });
+    ok(node(cli,"check",search,"--strict"));
+});
+test("IR exposes the algorithm and typed guard", () => {
+    const ir = JSON.parse(ok(node(cli, "ir", search)));
+    const fn = ir.functions.find(f => f.name === "hasValue");
+    assert.equal(fn.kind, "algorithm");
+    assert.equal(fn.params[0].ty, "List:Z");
+    assert.equal(fn.alternatives[0].guard.ty, "Bool");
+    assert.equal(fn.alternatives[0].guard.kind, "binary");
+});
+test("adaptive search falls back on unsorted input and respects duplicates", () => {
+    assert.equal(compile(search, seedOutput), compile(search));
+    assert.equal(ok(node(cli,"run",search)), "true\ntrue\nfalse");
+    temporary(dir => {
+        const dest = path.join(dir,"lib.cjs");
+        ok(node(cli,"library",search,dest));
+        const {hasValue} = require(dest);
+        assert.equal(hasValue([1,2,2,2,2,3,4,5],2), true);
+        const xs = [1,2,3,4,5,6,7,8];
+        assert.equal(hasValue(xs,8), true);
+        xs.unshift(9);
+        assert.equal(hasValue(xs,9), true);
+        assert.throws(() => hasValue([1,"two"], 1),/expected int/);
+        assert.throws(() => hasValue([]),/arguments/);
+    });
+});
+test("compiled library skips main and checks host boundary", () => fixture(
+    'export triple function triple(x:int):int {return 3*x;} function main(){fail("main ran");}', (file, dir) => {
+        const dest = path.join(dir,"lib.cjs");
+        ok(node(cli,"library",file,dest));
+        const lib = require(dest);
+        assert.deepEqual(Object.keys(lib), ["triple"]);
+        assert.equal(lib.triple(14),42);
+        assert.throws(() => lib.triple(1.5), /expected int/);
+    }));
+test("generated and finite input sets are distinct", () => {
+    const run = JSON.parse(ok(node(cli,"compete",search,"hasValue")));
+    assert.equal(run.cases,576);
+    assert.equal(run.variants[0].status, "matched");
+    assert.ok(run.variants[0].guardedNs >= 0);
+    const verified = JSON.parse(ok(node(cli,"verify",search,"hasValue",example("search.domains.json"))));
+    assert.equal(verified.cases,120);
+    assert.equal(verified.variants[0].eligible,48);
+    assert.equal(verified.variants[0].guardedNs,undefined);
+});
+test("differential testing shrinks a large custom input", () => temporary(dir => {
+    const file = path.join(dir, "cases.json");
+    fs.writeFileSync(file,JSON.stringify([[[1,2,3,4,5,6,7,8],8]]));
+    const result = node(cli,"compete",broken,"hasValue",file);
+    assert.equal(result.status,1);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.variants[0].counterexample,{args:[[8],8],expected:true,actual:false});
+    assert.equal(report.variants[0].guardedNs,undefined);
+}));
+test("an ineligible variant cannot win", () => fixture(
+    "algorithm f(n:int):int {return n;} variant never when(false) {return n;}",file => {
+        const result = node(cli,"compete",file,"f");
+        assert.equal(result.status,1);
+        assert.equal(JSON.parse(result.stdout).variants[0].status,"uncovered");
+    }));
+test("tuning requires opt-in and rejects disagreement before installing", () => temporary(dir => {
+    const dest = path.join(dir,"tuned.cjs");
+    rejects(node(cli,"tune",search,"hasValue",dest),/trust-variants/);
+    const src = path.join(dir,"bad.am");
+    fs.writeFileSync(src,fs.readFileSync(broken,"utf8")+"\nfunction main(){print(hasValue([1],1));}");
+    assert.equal(node(cli,"tune",src,"hasValue",dest,"--trust-variants").status,1);
+    assert.equal(fs.existsSync(dest),false);
+    ok(node(cli,"tune",search,"hasValue",dest,"--trust-variants"));
+    assert.equal(ok(node(dest)), "true\ntrue\nfalse");
+}));
+for (const [label,code,pattern] of [
+    ["effects", "algorithm f(n:int):int{print(n);return n;}", /cannot call print/],
+    ["impure helper", "function leak():int{return 1;} algorithm f(n:int):int{return leak();}", /cannot call leak/],
+    ["guard", "algorithm f(n:int):int{return n;} variant x when(2){return n;}", /expected boolean/],
+    ["duplicate variant", "algorithm f(n:int):int{return n;} variant x when(true){return n;} variant x when(false){return n;}", /duplicate/],
+    ["variant missing return", "algorithm f(n:int):int{return n;} variant x when(true){}", /every path/],
+    ["unsafe input", "algorithm f(x:Array):int{return 0;}", /algorithm parameter/]
+]) {
+    test("reject " + label, () => fixture(code + " function main(){}", file => rejects(node(compiler,file),pattern)));
+}
+function nativeProgram(file,dir,...opts) {
+    const exe = path.join(dir,"app" + (process.platform === "win32" ? ".exe" : ""));
+    ok(node(cli,"native",file,exe,...opts));
+    return spawnSync(exe, ["Jason"], {encoding:"utf8",timeout:5000});
+}
+for (const name of ["search.am","hello.am","gcd.am"]) {
+    test("native output agrees with Node for " + name, () => temporary(dir => {
+        const src = example(name);
+        assert.equal(ok(nativeProgram(src,dir)),ok(node(cli,"run",src,"Jason")));
+    }));
+}
+test("native trust flag preserves guard and fallback", () => temporary(dir => {
+    assert.equal(ok(nativeProgram(search,dir,"--trust-variants")), "true\ntrue\nfalse");
+}));
+for (const [label,code,pattern] of [
+    ["overflow", "function main(){print(9007199254740991+1);}", /safe range/],
+    ["bounds", "function main(){const a:Array<int>=[1];print(a[1]);}", /index out of bounds/],
+    ["postcondition", "function f(n:int):int ensures(result>n){return n;} function main(){print(f(1));}", /failed ensures/],
+    ["wrong variant", "algorithm f(n:int):int{return n;} variant bad when(true){return n+1;} function main(){print(f(2));}", /disagrees/]
+]) {
+    test("both targets reject " + label, () => fixture(code,(file,dir) => {
+        rejects(node(cli,"run",file),pattern);
+        rejects(nativeProgram(file,dir),pattern);
+    }));
+}
+test("native target rejects unsupported programs without writing output", () => fixture(
+    "function main(){print(1.5);}", (src,dir) => {
+        const target = path.join(dir,"app");
+        rejects(node(cli,"native",src,target), /native target/);
+        assert.equal(fs.existsSync(target),false);
+    }));
+test("wasm scalar ABI preserves contracts", t => {
+    const libdir = spawnSync("rustc",["--print","target-libdir","--target=wasm32-unknown-unknown"],{encoding:"utf8"});
+    if (libdir.status || !fs.existsSync(libdir.stdout.trim())) return t.skip("install wasm32-unknown-unknown");
+    temporary(dir => {
+        const wasm = path.join(dir,"gcd.wasm");
+        ok(node(cli,"wasm",example("gcd.am"), wasm));
+        const {am_gcd} = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasm))).exports;
+        assert.equal(am_gcd(48n,18n),6n);
+        assert.throws(() => am_gcd(0n,0n),WebAssembly.RuntimeError);
+        assert.throws(() => am_gcd(-1n,3n),WebAssembly.RuntimeError);
+    });
+});
+
+test("standard modules resolve outside the working directory on Node and native", () => {
+    const input = example("stats.am");
+    const expected = "100\n12\n3\n8";
+    assert.equal(compile(input,seedOutput),compile(input));
+    assert.equal(ok(node(cli,"run",input)),expected);
+    ok(node(cli,"check",input,"--strict"));
+    temporary(dir => assert.equal(ok(nativeProgram(input,dir)),expected));
+});
+test("indexOf agrees with the first occurrence, including duplicates and misses", () => temporary(dir => {
+    const sourceFile = path.resolve(__dirname,"../std/Search.am");
+    const dest = path.join(dir,"search.cjs");
+    ok(node(cli,"library",sourceFile,dest));
+    const {indexOf} = require(dest);
+    for (let length = 0; length < 40; length++) {
+        const xs = Array.from({length}, (_,i) => Math.floor(i/3)-2);
+        for (let n = -4; n < 16; n++) assert.equal(indexOf(xs,n),xs.indexOf(n));
+    }
+}));
+test("a failed precondition is excluded from a finite domain, never counted as matched", () => temporary(dir => {
+    const inputs = path.join(dir,"domain.json");
+    fs.writeFileSync(inputs, JSON.stringify([[[],[1],[2,1],[1,2]]]));
+    const report = JSON.parse(ok(node(cli,"verify",path.resolve(__dirname,"../std/Stats.am"),"maximum",inputs)));
+    assert.equal(report.cases,4);
+    assert.equal(report.excluded,1);
+    assert.equal(report.variants[0].eligible,2);
+}));
+test("Python package validates host integers and survives a failing contract", t => {
+    if (spawnSync("python3",["--version"]).status !== 0) return t.skip("python3 not installed");
+    temporary(dir => {
+        const target = path.join(dir, "numbers_am");
+        ok(node(cli,"python",example("gcd.am"),target));
+        const py = spawnSync("python3",["-c",[
+            "import numbers_am as am",
+            "assert am.gcd(48,18) == 6",
+            "for a, b in [(0,0),(-1,0),(2**64,1),(True,2)]:",
+            "    try: am.gcd(a,b)",
+            "    except (TypeError,ValueError): continue",
+            "    raise AssertionError((a,b))",
+            "print(am.gcd(42,21))"
+        ].join("\n")],{cwd:dir,encoding:"utf8",timeout:5000});
+        assert.equal(ok(py),"21");
+    });
+});
+test("guard failure is not classified as out of domain", () => fixture(
+    "algorithm a(xs:Array<int>):int{return 0;} variant unsafeGuard when(xs[0]>0){return 0;}", file => {
+        const result = node(cli,"compete",file,"a");
+        assert.equal(result.status,1);
+        assert.match(JSON.parse(result.stdout).variants[0].counterexample.error,/index out of bounds/);
+    }));
+test("check can inspect an exported library without executing it", () => {
+    ok(node(cli,"check",path.resolve(__dirname,"../std/Search.am"),"--strict"));
+});
+
+test("named AMLang tests run separately from main and report every failure", () => {
+    assert.match(ok(node(cli,"test",search)), /3\/3 passed/);
+    assert.match(ok(node(cli,"test",example("ledger.am"))), /2\/2 passed/);
+    fixture('test first {assert(false);} test second {assert(true);} function main(){print("app");}', file => {
+        const r = node(cli,"test",file);
+        rejects(r,/FAIL first/);
+        assert.match(r.stdout,/PASS second/);
+        assert.doesNotMatch(r.stdout,/app/);
+        assert.equal(ok(node(cli,"run",file)),"app");
+    });
+});
+test("test blocks cannot be called like functions", () => fixture(
+    "test foo {} function main(){foo();}",file => rejects(node(compiler,file),/not callable/)));
+test("multiple contracts are preserved on native and Node", () => temporary(dir => {
+    const file = example("ledger.am");
+    assert.equal(ok(nativeProgram(file,dir)), "60");
+    assert.equal(ok(node(cli,"run",file)), "60");
+}));
+test("checked literal optimization preserves boundary", () => fixture(
+    "function main(){print(9007199254740991);print(9007199254740992);}",file => {
+        const result = node(cli,"run",file);
+        assert.equal(result.stdout.trim(),"9007199254740991");
+        rejects(result,/safe range/);
+    }));
+test("imported private record checks use the declaring namespace", () => program(
+    "import Lib use Lib.make function main(){print(make());}",
+    {Lib:'module Lib export make record T(n:int); function take(x:T):int{return x.n;} function make():int{return take([T(8)][0]);}'},
+    file => assert.equal(ok(node(cli,"run",file)),"8")));
+test("an empty domain cannot certify a variant", () => temporary(dir => {
+    const data = path.join(dir,"empty.json");
+    fs.writeFileSync(data,JSON.stringify([[],[1]]));
+    rejects(node(cli,"verify",search,"hasValue",data),/nonempty domain/);
+}));

@@ -1,3 +1,5 @@
+export gcd
+
 function gcd(a: uint, b: uint): uint
     requires(a > 0 || b > 0)
     ensures(result > 0 && a % result == 0 && b % result == 0)
@@ -9,7 +11,7 @@ function gcd(a: uint, b: uint): uint
 }
 
 function main() {
-    const values = [48, 18, 30];
+    const values: Array<int> = [48, 18, 30];
     let answer = values[0];
     let i = 1;
     while (i < len(values)) {

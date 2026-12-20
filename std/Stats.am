@@ -1,0 +1,30 @@
+module Stats
+export sum, maximum, countEqual
+
+function sum(values: Array<int>): int {
+    let total = 0;
+    for (const value of values) { total += value; }
+    return total;
+}
+
+algorithm maximum(values: Array<int>): int
+    requires(len(values) > 0)
+{
+    let best = values[0];
+    for (const x of values) {
+        if (x > best) { best = x; }
+    }
+    return best;
+}
+
+variant last when (isSorted(values)) {
+    return values[len(values) - 1];
+}
+
+function countEqual(values: Array<int>, target: int): uint {
+    let count = 0;
+    for (const x of values) {
+        if (x == target) { count += 1; }
+    }
+    return count;
+}

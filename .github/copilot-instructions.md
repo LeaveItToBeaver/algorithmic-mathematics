@@ -1,6 +1,10 @@
 # amlang - Algorithmic Mathematics Language
 
-## What This Project Is
+## Current compiler
+
+Read [AGENTS.md](../AGENTS.md), [DESIGN.md](../DESIGN.md) and [the compiler guide](../compiler/README.md) first. The active compiler is self-hosted in compiler/compiler.am. Start new examples with the function syntax. Run the compiler suite with `node am.cjs test`. The following historical notes apply to the earlier Rust interpreter and its math notation only.
+
+## Original interpreter
 
 **amlang** is an interpreter for Algorithmic Mathematics (AM), a language where **algorithms, conditionals, and recursion are first-class mathematical objects**. Instead of forcing closed-form solutions, AM embraces explicit case analysis using the `[ condition -> result ; ... ]` syntax.
 

@@ -1,0 +1,28 @@
+# Working on AMLang
+
+Start with [the language charter](DESIGN.md), then [the compiler guide](compiler/README.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. The original interpreter and NOTATION.md document an earlier math-oriented dialect.
+
+## Where to work
+
+- The active compiler lives in compiler/compiler.am. Keep language decisions in AMLang. Preserve a small Rust bootstrap in compiler/seed.rs and the existing interpreter in src/. The seed consumes trusted compiler source only.
+- am.cjs drives builds. compiler/runtime.cjs supplies Node primitives. Generated artifacts belong under compiler/out/ or a temporary directory. Some historical target/ files are tracked. Use a separate Cargo target directory for local builds.
+- Read the current branch and diff before editing. Preserve unrelated changes. Develop on a feature branch and leave main untouched unless requested otherwise.
+
+## What to verify
+
+1. Run `node am.cjs test` to start from Rust and run the compiler tests, then `node am.cjs rebuild` for the self-hosted path. Recompilation must converge. Add a success case and a failing boundary case for each new language rule. Keep bootstrap and installed outputs consistent.
+2. Run `CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked` for the Rust interpreter. Test generated programs on every applicable target, including output and failure behavior.
+3. Check the quick start from a clean directory. Avoid relying on stale generated compilers. Keep benchmarks reproducible with workloads, platform, toolchain and flags. Never turn a timing threshold into a correctness test.
+4. Distinguish static checks, runtime guards, differential tests and proofs in diagnostics and documentation. Preserve regression cases for incorrect results. Never promote a variant based on timing alone.
+
+When handing off, record what shipped, what was actually run, what remains uncertain and the next small experiment. Do not present a proposed API as available.
+
+## Handoff from the adaptive compiler milestone
+
+- The Node compiler is self-hosted. Front-end code in compiler/compiler.am constructs typed trees while checking source. The JavaScript emitter is in the same file. Inspect a program with `node am.cjs ir compiler/examples/search.am`.
+- The experimental native emitter in compiler/native.cjs lowers a subset through rustc. Python and WebAssembly share the scalar ABI. The compiler itself still requires Node. No native ownership analysis has been implemented.
+- The optional analysis in compiler/analyze.cjs is intentionally conservative. It has no general solver. The default adaptive dispatcher double-checks answers. The opt-in trusted path can return wrong results for untested inputs. Read [the policy](compiler/ADAPTIVE.md) before changing it.
+- Reproduce validation with the commands above, `node am.cjs test compiler/examples/search.am`, `node am.cjs verify compiler/examples/search.am hasValue compiler/examples/search.domains.json`, and `node benchmarks/run.cjs`. Python and WebAssembly tests can skip if the tools are unavailable. Inspect skip counts. The first full milestone run exercised both.
+- Regressions worth preserving include a dynamically indexed 9,007,199,254,740,991 plus two, a duplicate-sensitive first-index search, a stale sortedness fact after mutating an alias, and a candidate that misses the final element.
+- Next, attach file spans to IR nodes, move constant checking into the shared front end and build type-directed cross-target differential tests for generated programs. Keep the native subset explicit. Investigate safe elimination of redundant reference work inside proven domains. Measure that separately from intentionally trusting variants.
+- General type parameters, ownership and lifetime inference, native self-hosting, proof-carrying optimizations, parallel hardware dispatch, package distribution and editor tooling remain open. See [DESIGN.md](DESIGN.md) for the intended constraints.

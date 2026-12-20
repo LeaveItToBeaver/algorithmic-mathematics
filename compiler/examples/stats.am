@@ -1,0 +1,11 @@
+import std.Stats
+import std.Search
+use Stats.sum, Stats.countEqual, Stats.maximum, Search.indexOf
+
+function main() {
+    const data: Array<int> = [1, 2, 2, 3, 4, 5, 6, 6, 7, 7, 7, 8, 9, 10, 11, 12];
+    print(sum(data));
+    print(maximum(data));
+    print(countEqual(data, 7));
+    print(indexOf(data, 7));
+}

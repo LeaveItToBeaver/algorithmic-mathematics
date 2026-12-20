@@ -1,0 +1,15 @@
+// Intentional bug. Run compete to shrink the failing input.
+algorithm hasValue(values: Array<int>, target: int): boolean {
+    for (const x of values) {
+        if (x == target) { return true; }
+    }
+    return false;
+}
+variant skipLast when (len(values) > 0) {
+    let i = 0;
+    while (i + 1 < len(values)) {
+        if (values[i] == target) { return true; }
+        i += 1;
+    }
+    return false;
+}

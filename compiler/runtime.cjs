@@ -35,12 +35,14 @@ function $seq(xs) {
     if (typeof xs === "string" || Array.isArray(xs)) return xs;
     am_fail("expected List or String");
 }
-function $at(xs, i) {
-    if (!Number.isInteger(i) || i < 0 || i >= $seq(xs).length)
+function $at(xs, i) { return $index($seq(xs), i); }
+function $index(xs, i) {
+    if (!Number.isInteger(i) || i < 0 || i >= xs.length)
         am_fail("index out of bounds: " + i);
     return xs[i];
 }
 function $check(x, ty, where) {
+    if (ty.startsWith("List:")) return $snapshot(x, ty, where);
     switch (ty) {
         case "Any": return x;
         case "Number": if (typeof x === "number") return x; break;
@@ -58,11 +60,6 @@ function $check(x, ty, where) {
     am_fail(where + " expected " + (Object.hasOwn(names, ty) ? names[ty] : ty));
 }
 function $contract(ok, message) { if (ok !== true) am_fail(message); }
-function $plus(a, b) {
-    if (typeof a === typeof b && (typeof a === "string" || typeof a === "number"))
-        return a + b;
-    am_fail("+ expects two numbers or two strings");
-}
 function $get(obj, key) {
     if (obj == null || !Object.hasOwn(obj, "am_" + key)) am_fail("unknown field " + key);
     return obj["am_" + key];
@@ -76,4 +73,86 @@ function am_sibling(path, file) { return require("node:path").resolve(require("n
 function $int(value) {
     if (!Number.isSafeInteger(value)) am_fail("integer outside the safe range or invalid integer operation");
     return value;
+}
+
+// Dynamic and typed operands must agree on integer range enforcement.
+function $dynamic(op, a, b) {
+    if (op === "+" && typeof a === "string" && typeof b === "string") return a + b;
+    if (typeof a !== "number" || typeof b !== "number") am_fail(op + " expects matching operands");
+    let value;
+    switch (op) {
+        case "+": value = a + b; break;
+        case "-": value = a - b; break;
+        case "*": value = a * b; break;
+        case "%": value = a % b; break;
+        case "/": return a / b;
+        case "^": return a ** b;
+        default: am_fail("unknown operator " + op);
+    }
+    return Number.isInteger(a) && Number.isInteger(b) ? $int(value) : value;
+}
+function am_half(x) { return Math.floor(x / 2); }
+
+// Only compiler-validated immutable arrays can carry cached facts.
+const $types = new WeakMap();
+const $sorted = new WeakMap();
+function $snapshot(xs, ty, where = "array") {
+    if ($types.get(xs) === ty) return xs;
+    $check(xs, "List", where);
+    const result = Array.from(xs, (x, i) => $check(x, ty.slice(5), where + "[" + i + "]"));
+    $types.set(result, ty);
+    return Object.freeze(result);
+}
+function am_isSorted(xs) {
+    if ($sorted.has(xs)) return $sorted.get(xs);
+    let ordered = true;
+    for (let i = 1; i < xs.length; i++) {
+        if (xs[i - 1] > xs[i]) { ordered = false; break; }
+    }
+    if ($types.has(xs)) $sorted.set(xs, ordered);
+    return ordered;
+}
+function am_sorted(xs) {
+    const result = $snapshot([...xs].sort((a, b) => a - b), "List:Z");
+    $sorted.set(result, true);
+    return result;
+}
+function am_encode(value) {
+    return JSON.stringify(value, (_, item) => {
+        if (!item?.$type) return item;
+        return Object.fromEntries(Object.keys(item).filter(k => k.startsWith("am_"))
+            .map(k => [k.slice(3), item[k]]));
+    });
+}
+function $prepare(types, args) {
+    if (args.length !== types.length) am_fail("expected " + types.length + " arguments");
+    return types.map((ty, i) => $check(args[i], ty, "argument " + (i + 1)));
+}
+function $external(fn, types) { return (...args) => fn(...$prepare(types, args)); }
+
+const $families = new Map();
+let $trust = false;
+function $dispatch(name, args) {
+    const f = $families.get(name);
+    f.validate(...args);
+    for (const variant of f.variants) {
+        if (!variant.guard(...args)) continue;
+        if (process.env.AMLANG_TRACE) console.error(name + " -> " + variant.name);
+        const answer = variant.run(...args);
+        if (!$trust && !f.trust && answer !== f.reference(...args))
+            am_fail(name + "." + variant.name + " disagrees with reference on " + JSON.stringify(args));
+        return answer;
+    }
+    if (process.env.AMLANG_TRACE) console.error(name + " -> reference");
+    return f.reference(...args);
+}
+function am_assert(condition) { $contract(condition, "assertion failed"); }
+function $tests(tests) {
+    let passed = 0;
+    for (const [name, run] of tests) {
+        try { run(); console.log("PASS " + name); passed++; }
+        catch (e) { console.error("FAIL " + name + " - " + e.message); }
+    }
+    console.log(passed + "/" + tests.length + " passed");
+    if (passed !== tests.length) process.exitCode = 1;
 }

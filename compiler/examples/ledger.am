@@ -1,0 +1,23 @@
+// In-memory arithmetic example. Persistence and transactions live outside this function.
+export withdraw
+
+function withdraw(balance: uint, amount: uint): uint
+    requires(amount > 0)
+    requires(amount <= balance)
+    ensures(result == balance - amount)
+    ensures(result < balance)
+{
+    return balance - amount;
+}
+
+test withdrawSome {
+    assert(withdraw(100, 40) == 60);
+}
+
+test exactBalance {
+    assert(withdraw(100, 100) == 0);
+}
+
+function main() {
+    print(withdraw(100, 40));
+}

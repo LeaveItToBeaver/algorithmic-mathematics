@@ -1,0 +1,28 @@
+module Search
+export indexOf
+
+// Return the first matching index. Preserve duplicate ordering in the variant.
+algorithm indexOf(values: Array<int>, target: int): int
+    ensures(result >= -1)
+    ensures(result < len(values))
+    ensures(result == -1 || values[result] == target)
+{
+    let i = 0;
+    for (const x of values) {
+        if (x == target) { return i; }
+        i += 1;
+    }
+    return -1;
+}
+
+variant lowerBound when (len(values) >= 16 && isSorted(values)) {
+    let lo = 0;
+    let hi = len(values);
+    while (lo < hi) {
+        const mid = lo + half(hi - lo);
+        if (values[mid] < target) { lo = mid + 1; }
+        else { hi = mid; }
+    }
+    if (lo < len(values) && values[lo] == target) { return lo; }
+    return -1;
+}
