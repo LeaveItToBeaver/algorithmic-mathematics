@@ -1,0 +1,38 @@
+name: Compiler, SDK and benchmarks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare Rust seed and Wasm target
+        run: |
+          rustup toolchain install 1.90.0 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.90.0
+      - name: Verify compiler, test both runtimes and measure performance
+        run: tests/ci.sh "$RUNNER_TEMP/amlang-reports"
+      - name: Show standalone arithmetic timings
+        run: |
+          {
+            echo '### Checked integer loop, including process startup'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/amlang-reports/arithmetic.json"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep measurements for this commit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: amlang-benchmarks-${{ github.sha }}
+          path: ${{ runner.temp }}/amlang-reports
+          if-no-files-found: warn
+          retention-days: 30
