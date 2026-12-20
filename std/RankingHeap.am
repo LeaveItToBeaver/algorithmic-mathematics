@@ -1,0 +1,51 @@
+// Keep the lowest-priority admitted index at the root. A later equal score
+// always loses. The heap owns at most count integer indices.
+function worse(scores: Array<int>, a: uint, b: uint): boolean {
+    return scores[a] < scores[b] || (scores[a] == scores[b] && a > b);
+}
+function sift(scores: Array<int>, heap: IntBuffer, start: uint, size: uint): void {
+    let root = start;
+    const value = Arrays.intAt(heap, root);
+    let moving = true;
+    while (moving && root < half(size)) {
+        let child = root * 2 + 1;
+        if (child + 1 < size && worse(scores, Arrays.intAt(heap, child + 1), Arrays.intAt(heap, child))) {
+            child += 1;
+        }
+        const next = Arrays.intAt(heap, child);
+        if (worse(scores, next, value)) {
+            Arrays.setInt(heap, root, next);
+            root = child;
+        } else { moving = false; }
+    }
+    Arrays.setInt(heap, root, value);
+}
+function heapTop(scores: Array<int>, count: uint): Array<int> {
+    const heap = Arrays.ints();
+    let i = 0;
+    while (i < count) { Arrays.appendInt(heap, i); i += 1; }
+    let parent = half(count);
+    while (parent > 0) {
+        parent -= 1;
+        sift(scores, heap, parent, count);
+    }
+    // Unseen indices are later than every heap member, so ties cannot win.
+    let cutoff = scores[Arrays.intAt(heap, 0)];
+    while (i < len(scores)) {
+        if (scores[i] > cutoff) {
+            Arrays.setInt(heap, 0, i);
+            sift(scores, heap, 0, count);
+            cutoff = scores[Arrays.intAt(heap, 0)];
+        }
+        i += 1;
+    }
+    let remaining = count;
+    while (remaining > 1) {
+        remaining -= 1;
+        const last = Arrays.intAt(heap, 0);
+        Arrays.setInt(heap, 0, Arrays.intAt(heap, remaining));
+        Arrays.setInt(heap, remaining, last);
+        sift(scores, heap, 0, remaining);
+    }
+    return Arrays.toInts(heap);
+}

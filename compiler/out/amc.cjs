@@ -111,7 +111,16 @@ const $sorted = new WeakMap();
 function $snapshot(xs, ty, where = "array") {
     if ($types.get(xs) === ty) return xs;
     $check(xs, "List", where);
-    const result = Array.from(xs, (x, i) => $check(x, ty.slice(5), where + "[" + i + "]"));
+    // Read each element once. The common integer path avoids formatting a
+    // diagnostic for every successful check and never trusts an external array.
+    const result = [];
+    const size = xs.length;
+    const item = ty.slice(5);
+    for (let i = 0; i < size; i++) {
+        const x = xs[i];
+        if (item === "Z" && Number.isSafeInteger(x)) result.push(x);
+        else result.push($check(x, item, where + "[" + i + "]"));
+    }
     $types.set(result, ty);
     return Object.freeze(result);
 }
@@ -152,7 +161,20 @@ function $prepare(types, args) {
     if (args.length !== types.length) am_fail("expected " + types.length + " arguments");
     return types.map((ty, i) => $check(args[i], ty, "argument " + (i + 1)));
 }
-function $external(fn, types) { return (...args) => fn(...$prepare(types, args)); }
+// Expose public records as ordinary frozen JS data. Only this instance of
+// the compiled library can unwrap its own record for a subsequent call.
+const $publicRecords = new WeakMap();
+function $external(fn, types, returnsRecord = false) {
+    return (...args) => {
+        const inputs = args.map(item => $publicRecords.get(item) ?? item);
+        const result = fn(...$prepare(types, inputs));
+        if (!returnsRecord) return result;
+        const view = Object.freeze(Object.fromEntries(Object.keys(result)
+            .filter(key => key.startsWith("am_")).map(key => [key.slice(3), result[key]])));
+        $publicRecords.set(view, result);
+        return view;
+    };
+}
 
 const $families = new Map();
 let $trust = false;
@@ -259,8 +281,18 @@ const $sys = {
     asciiCase: (s, upper) => upper
         ? s.replace(/[a-z]/g, c => c.toUpperCase())
         : s.replace(/[A-Z]/g, c => c.toLowerCase()),
+    decimal: s => Number(s),
     codeUnit: (s, i) => $index(s, i).charCodeAt(0),
     character: n => String.fromCodePoint(n),
+    capture(file, args) {
+        const proc = require("node:child_process").spawnSync(file, args, {
+            stdio:["ignore","pipe","ignore"], shell:false, maxBuffer:4194304, killSignal:"SIGKILL"
+        });
+        if (proc.error) return $strings(["-1", "", "cannot capture child output"]);
+        const status = proc.signal ? 128 + require("node:os").constants.signals[proc.signal] : proc.status;
+        try { return $strings([String(status), $decode(proc.stdout), ""]); }
+        catch { return $strings([String(status), "", "invalid UTF-8 from child"]); }
+    },
     run(file, args) {
         const proc = require("node:child_process").spawnSync(file, args, {stdio:"inherit", shell:false});
         if (proc.error) return -1;
@@ -329,6 +361,12 @@ Object.assign($sys, {
     strings: b => $strings($store(b)),
     newInts: () => $handle("IntBuffer", []),
     appendInt(b, v) { $store(b).push(v); },
+    intAt: (b, i) => $index($store(b), i),
+    setInt(b, i, v) {
+        const items = $store(b);
+        if (i >= items.length) am_fail("index out of bounds: " + i);
+        items[i] = v;
+    },
     ints: b => $snapshot($store(b), "List:Z")
 });
 
@@ -659,8 +697,10 @@ am_builtin(v_defs,"sys.split",am_list("String","String"),"List:String");
 am_builtin(v_defs,"sys.lines",am_list("String"),"List:String");
 am_builtin(v_defs,"sys.indexOf",am_list("String","String","N"),"Z");
 am_builtin(v_defs,"sys.asciiCase",am_list("String","Bool"),"String");
+am_builtin(v_defs,"sys.decimal",am_list("String"),"Number");
 am_builtin(v_defs,"sys.codeUnit",am_list("String","N"),"N");
 am_builtin(v_defs,"sys.character",am_list("N"),"String");
+am_builtin(v_defs,"sys.capture",am_list("String","List:String"),"List:String");
 am_builtin(v_defs,"sys.run",am_list("String","List:String"),"Z");
 am_builtin(v_defs,"sys.args",am_list(),"List:String");
 am_builtin(v_defs,"sys.stdin",am_list(),"String");
@@ -696,6 +736,8 @@ am_builtin(v_defs,"sys.appendString",am_list("StringBuffer","String"),"Unit");
 am_builtin(v_defs,"sys.strings",am_list("StringBuffer"),"List:String");
 am_builtin(v_defs,"sys.newInts",am_list(),"IntBuffer");
 am_builtin(v_defs,"sys.appendInt",am_list("IntBuffer","Z"),"Unit");
+am_builtin(v_defs,"sys.intAt",am_list("IntBuffer","N"),"Z");
+am_builtin(v_defs,"sys.setInt",am_list("IntBuffer","N","Z"),"Unit");
 am_builtin(v_defs,"sys.ints",am_list("IntBuffer"),"List:Z");
 }
 }
@@ -2108,7 +2150,11 @@ while ((v_j<am_len($get(v_f,"params")))) {
 am_push(v_args,am_quote($check($get($at($get(v_f,"params"),v_j),"ty"),"String","quote.arg1")));
 v_j = $int((v_j+1));
 }
-am_push(v_names,$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",(("["+am_quote($check(v_id,"String","quote.arg1")))+"]:$external(am_"),v_id),",["),am_join(v_args,",")),"])"));
+let v_options = "";
+if ((!am_primitive($get(v_f,"ty")))) {
+v_options = ",true";
+}
+am_push(v_names,$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",(("["+am_quote($check(v_id,"String","quote.arg1")))+"]:$external(am_"),v_id),",["),am_join(v_args,",")),"]"),v_options),")"));
 v_i = $int((v_i+1));
 }
 return (("module.exports = {"+am_join(v_names,","))+"};");

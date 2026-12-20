@@ -238,3 +238,4 @@ void rt_lowerBound() {
 // std.* host functions use the same take/give ABI as the core primitives.
 #include "system.hpp"
 #include "collections.hpp"
+#include "process.hpp"

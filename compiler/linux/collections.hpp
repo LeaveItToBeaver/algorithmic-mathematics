@@ -60,5 +60,19 @@ void rt_sys_appendString() { appendItem("StringBuffer"); }
 void rt_sys_strings() { snapshot("StringBuffer","List:String"); }
 void rt_sys_newInts() { give(make_shared<Collection>("IntBuffer")); }
 void rt_sys_appendInt() { appendItem("IntBuffer"); }
+void rt_sys_intAt() {
+    size_t i=size_t(num(take()));
+    auto buffer=collection("IntBuffer");
+    if (i>=buffer->items.size()) fail("index out of bounds");
+    give(buffer->items[i]);
+}
+void rt_sys_setInt() {
+    auto value=take();
+    size_t i=size_t(num(take()));
+    auto buffer=collection("IntBuffer");
+    if (i>=buffer->items.size()) fail("index out of bounds");
+    buffer->items[i]=move(value);
+    rt_unit();
+}
 void rt_sys_ints() { snapshot("IntBuffer","List:Z"); }
 }

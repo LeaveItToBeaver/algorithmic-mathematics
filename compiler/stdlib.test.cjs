@@ -36,7 +36,7 @@ function fixture(files, action) {
 }
 
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
-    for (const file of [path.join(__dirname, "tests/standard.am"), examples("review.am"), examples("rollup.am")]) {
+    for (const file of [path.join(__dirname, "tests/standard.am"), examples("review.am"), examples("rollup.am"), examples("rank.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }
@@ -72,6 +72,8 @@ for (const [label, src, pattern] of [
     ["compound overflow", "record Box(let n:int);function main(){const b=Box(9007199254740991); b.n+=1;}", /safe range/],
     ["compound unsigned underflow", "record Box(let n:uint);function main(){const b=Box(0);b.n-=1;}", /expected uint/],
     ["immutable typed slice through alias", "function main(){const a:Array<int>=[1];const b:Array=slice(a,0,1);push(b,2);}", /cannot mutate|not extensible/],
+    ["out of bounds buffer write", "import std.Arrays function main(){Arrays.setInt(Arrays.ints(),0,1);}", /index out of bounds/],
+    ["out of bounds buffer read", "import std.Arrays function main(){Arrays.intAt(Arrays.ints(),0);}", /index out of bounds/],
     ["invalid scalar", "import std.Text function main(){Text.character(55296);}", /invalid Unicode scalar/],
     ["invalid exit status", "import std.Cli function main(){Cli.exit(256);}", /exit status/],
     ["invalid date", "import std.Time function main(){Time.isoUtc(253402300800000);}", /timestamp/],
@@ -128,6 +130,7 @@ if (!sdk) test("a JavaScript client can construct a checked result but cannot sp
     ok(run(dir, ["library", "Lib.am", "lib.cjs"]));
     const lib = require(path.join(dir, "lib.cjs"));
     const r = lib.Result(42);
+    assert.deepEqual(r, {n:42});
     assert.equal(lib.value(r), 42);
     assert.ok(Object.isFrozen(r));
     assert.throws(() => lib.Result(1.5), /expected int/);
@@ -140,3 +143,100 @@ test("process arguments are passed literally, with child exit status", {skip:pro
         'const child=Process.run("/bin/false",[]);assert(child.started && !child.ok && child.status==1);' +
         'assert(Process.run("/usr/bin/printf",["%s","hello $HOME ; *"]).ok);}'
 }, dir => assert.equal(ok(run(dir, ["run", "app.am"])), "hello $HOME ; *")));
+
+// Generate one batch per backend. Use full sorting with explicit tie breaks
+// as the oracle for the insertion, heap and ordered lookup implementations.
+test("stable top K and position agree with an independent sort on 256 inputs", () => fixture({
+    app: 'import std.Arrays import std.Cli import std.Text import std.Numbers import std.Ranking ' +
+        'function main(){for(const row of Text.lines(Cli.stdin())){' +
+        'const cols=Text.split(row,",");const b=Arrays.ints();let i=2;' +
+        'while(i<len(cols)){Arrays.appendInt(b,Numbers.parseInt(cols[i]));i+=1;}' +
+        'const scores=Arrays.toInts(b);print(encode(Ranking.top(scores,Numbers.parseInt(cols[0]))));' +
+        'print(Ranking.position(scores,Numbers.parseInt(cols[1])));}}'
+}, dir => {
+    let seed = 5009;
+    const next = () => (seed = Math.imul(seed, 1664525) + 1013904223 >>> 0);
+    const lines = [], expected = [];
+    for (let i = 0; i < 256; i++) {
+        const n = 1 + next() % 96;
+        const xs = Array.from({length:n}, () => next() % 23 - 11);
+        if (i % 4 === 0) xs.fill(5);
+        if (i % 4 === 1) xs.sort((a,b) => a-b);
+        if (i % 4 === 2) { xs[0] = Number.MIN_SAFE_INTEGER; xs[n-1] = Number.MAX_SAFE_INTEGER; }
+        const k = Math.min(n, [0,1,15,16,17,n,next()%(n+1)][i%7]);
+        const j = next() % n;
+        const order = xs.map((v,index) => index).sort((a,b) => (xs[b]-xs[a]) || (a-b));
+        lines.push([k,j,...xs].join(","));
+        expected.push(JSON.stringify(order.slice(0,k)), String(order.indexOf(j)));
+    }
+    const out = ok(run(dir, ["run", "app.am"], lines.join("\n")));
+    assert.deepEqual(out.trim().split("\n"), expected);
+}));
+
+test("ranking CLI keeps original objects and diagnoses the offending line", () => temporary(dir => {
+    const cmd = ["run", examples("rank.am"), "--limit", "2"];
+    const result = ok(run(dir, cmd, fs.readFileSync(examples("feed.ndjson"))));
+    assert.deepEqual(result.trim().split("\n").map(JSON.parse),
+        [{id:"evening",score:11}, {id:"morning",score:8}]);
+    reject(run(dir, cmd, '{"score":1}\n{"score":"2"}'), /integer score on line 2/);
+    reject(run(dir, cmd, '{"score":1}\n{"score":2,"score":3}'), /line 2 JSON duplicate/);
+}));
+
+if (!sdk) test("checked JS ranking library accepts ordinary arrays and returns public fields", () => temporary(dir => {
+    ok(run(dir, ["library", path.join(root, "std/Ranking.am"), "rank.cjs"]));
+    const lib = require(path.join(dir, "rank.cjs"));
+    const scores = [7, 5, 7];
+    const result = lib.tryTop(scores, 2);
+    scores[0] = -1;
+    assert.deepEqual(result, {ok:true, indices:[0,2], error:""});
+    assert.ok(Object.isFrozen(result) && Object.isFrozen(result.indices));
+    assert.equal(lib.tryTop(scores, 4).ok, false);
+    assert.throws(() => lib.top(scores, 4), /failed requires/);
+    assert.throws(() => lib.top([3.5], 1), /expected int/);
+    assert.throws(() => lib.top([1,Number.MAX_SAFE_INTEGER + 1], 1), /argument 1\[1\] expected int/);
+    assert.throws(() => lib.top(new Array(2), 1), /expected int/);
+    let reads = 0;
+    const external = [1,2];
+    Object.defineProperty(external, "0", {get() { reads++; return 7; }});
+    assert.deepEqual(lib.top(external, 1), [0]);
+    assert.equal(reads, 1);
+    assert.throws(() => lib.position(scores, 3), /failed requires/);
+}));
+
+test("bounded capture returns UTF-8 and handles missing tools and oversized output",
+    {skip:process.platform !== "linux"}, () => fixture({
+        app:'import std.Process function main(){' +
+            'assert(Process.capture("/usr/bin/printf",["%s","hé😀"]).output=="hé😀");' +
+            'assert(Process.capture("./missing",[]).status == -1);' +
+            'assert(!Process.capture("/usr/bin/head",["-c","4194305","/dev/zero"]).ok);' +
+            'assert(Process.capture("/bin/false",[]).status == 1);}'
+    }, dir => ok(run(dir, ["run", "app.am"]))));
+
+test("optional HTTP adapter preserves HTTP failures, body bytes and redirect status",
+    {skip:!fs.existsSync("/usr/bin/curl")}, async () => {
+        const http = require("node:http");
+        const {once} = require("node:events");
+        const exec = require("node:util").promisify(require("node:child_process").execFile);
+        const server = http.createServer((req, res) => {
+            if (req.url === "/found") res.end("café\n200");
+            else if (req.url === "/redirect") { res.writeHead(302, {Location:"/found"}); res.end(); }
+            else { res.writeHead(404); res.end("missing"); }
+        });
+        const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "amlang-http-"));
+        try {
+            server.listen(0, "127.0.0.1");
+            await once(server, "listening");
+            fs.writeFileSync(path.join(dir, "app.am"), 'import std.Http function main(){' +
+                'const good=Http.get(arg(0)+"/found");assert(good.ok && good.status==200 && good.body=="café\\n200");' +
+                'const missing=Http.get(arg(0)+"/missing");assert(!missing.ok && missing.status==404 && missing.body=="missing");' +
+                'assert(Http.get(arg(0)+"/redirect").status==302);assert(Http.get("file:///missing").status==0);' +
+                'assert(!Http.getWith("./missing",arg(0)).ok);print("OK");}');
+            const cmd = sdk ? [path.join(sdk, "am")] : [process.execPath, path.join(root, "am.cjs")];
+            const args = [...cmd.slice(1), "run", "app.am", "http://127.0.0.1:" + server.address().port];
+            const result = await exec(cmd[0], args, {cwd:dir, env, timeout:20000});
+            assert.equal(result.stdout, "OK\n");
+        } finally {
+            server.close();
+            fs.rmSync(dir, {force:true,recursive:true});
+        }
+    });

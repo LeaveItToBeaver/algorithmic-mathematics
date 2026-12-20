@@ -6,8 +6,10 @@ function systemBindings(defs) {
     builtin(defs, "sys.lines", list("String"), "List:String");
     builtin(defs, "sys.indexOf", list("String", "String", "N"), "Z");
     builtin(defs, "sys.asciiCase", list("String", "Bool"), "String");
+    builtin(defs, "sys.decimal", list("String"), "Number");
     builtin(defs, "sys.codeUnit", list("String", "N"), "N");
     builtin(defs, "sys.character", list("N"), "String");
+    builtin(defs, "sys.capture", list("String", "List:String"), "List:String");
     builtin(defs, "sys.run", list("String", "List:String"), "Z");
     builtin(defs, "sys.args", list(), "List:String");
     builtin(defs, "sys.stdin", list(), "String");
@@ -41,5 +43,7 @@ function collectionBindings(defs) {
     builtin(defs, "sys.strings", list("StringBuffer"), "List:String");
     builtin(defs, "sys.newInts", list(), "IntBuffer");
     builtin(defs, "sys.appendInt", list("IntBuffer", "Z"), "Unit");
+    builtin(defs, "sys.intAt", list("IntBuffer", "N"), "Z");
+    builtin(defs, "sys.setInt", list("IntBuffer", "N", "Z"), "Unit");
     builtin(defs, "sys.ints", list("IntBuffer"), "List:Z");
 }

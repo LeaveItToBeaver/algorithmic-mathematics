@@ -80,7 +80,8 @@ function main([command, file, ...args]) {
     }
     if (command === "test" && !file) {
         bootstrap("bootstrap");
-        return invoke(process.execPath, ["--test", path.join(dir, "test.cjs"), path.join(dir, "parts.test.cjs"), path.join(dir, "stdlib.test.cjs")], true);
+        const tests = ["test.cjs", "parts.test.cjs", "stdlib.test.cjs"];
+        return invoke(process.execPath, ["--test", ...tests.map(file => path.join(dir, file))], true);
     }
     const trust = ["build", "native", "tune"].includes(command) && args.at(-1) === "--trust-variants";
     if (trust) args.pop();

@@ -61,7 +61,9 @@ function jsLibrary(program): string {
             push(args, quote(f.params[j].ty));
             j = j + 1;
         }
-        push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "])");
+        let options = "";
+        if (!primitive(f.ty)) { options = ",true"; }
+        push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "]" + options + ")");
         i = i + 1;
     }
     return "module.exports = {" + join(names, ",") + "};";

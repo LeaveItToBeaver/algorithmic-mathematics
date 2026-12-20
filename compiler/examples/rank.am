@@ -1,0 +1,53 @@
+// Keep the best K records from newline-delimited JSON. Each record must
+// have an integer score. Preserve all other fields and the order of ties.
+import std.Arrays
+import std.Cli
+import std.Json
+import std.Numbers
+import std.Ranking
+import std.Text
+
+function selectRows(input: string, limit: uint): Array<string> {
+    const rows = Arrays.strings();
+    const scores = Arrays.ints();
+    let line = 0;
+    for (const row of Text.lines(input)) {
+        line += 1;
+        if (Text.trim(row) != "") {
+            const doc = Json.tryParse(row);
+            if (!doc.ok) { fail("line " + text(line) + " " + doc.error); }
+            if (doc.kind != "object") { fail("expected object on line " + text(line)); }
+            const score = Numbers.tryInt(Json.get(doc, "score"));
+            if (!score.ok) { fail("expected integer score on line " + text(line)); }
+            Arrays.appendString(rows, doc.raw);
+            Arrays.appendInt(scores, score.value);
+        }
+    }
+    const records = Arrays.toStrings(rows);
+    const values = Arrays.toInts(scores);
+    const result = Arrays.strings();
+    for (const index of Ranking.top(values, min(limit, len(values)))) {
+        Arrays.appendString(result, records[index]);
+    }
+    return Arrays.toStrings(result);
+}
+
+function main(): void {
+    if (Cli.hasFlag("--help")) {
+        print("rank [--limit 10] [--input feed.ndjson]");
+        return;
+    }
+    const limit = Numbers.parseInt(Cli.option("--limit", "10"));
+    if (limit < 0) { fail("expected a nonnegative limit"); }
+    const input = Cli.input(Cli.option("--input", "-"));
+    for (const row of selectRows(input, limit)) { print(row); }
+}
+
+test stableTies {
+    const rows = selectRows("{\"score\":3,\"id\":\"a\"}\n{\"score\":8}\n{\"score\":3,\"id\":\"b\"}\n", 2);
+    assert(rows[0] == "{\"score\":8}");
+    assert(Json.asString(Json.get(Json.parse(rows[1]), "id")) == "a");
+}
+test empty {
+    assert(len(selectRows("", 0)) == 0);
+}

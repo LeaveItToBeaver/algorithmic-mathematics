@@ -1,0 +1,98 @@
+module Ranking
+import std.Arrays
+export position, top, tryTop, Selection
+part RankingHeap;
+
+// Higher scores come first. Ties keep input order. Return zero-based ranks.
+// Compare directly so opposite ends of the integer range never overflow.
+algorithm position(scores: Array<int>, item: uint): uint
+    requires(item < len(scores))
+    ensures(result < len(scores))
+{
+    const score = scores[item];
+    let rank = 0;
+    let i = 0;
+    for (const value of scores) {
+        if (value > score || (value == score && i < item)) { rank += 1; }
+        i += 1;
+    }
+    return rank;
+}
+
+// On ascending input, a run of ties has a known offset from its first item.
+// Binary search the first strictly greater score without adding one to score.
+variant ordered when (len(scores) >= 8 && isSorted(scores)) {
+    const score = scores[item];
+    let lo = item + 1;
+    let hi = len(scores);
+    while (lo < hi) {
+        const middle = lo + half(hi - lo);
+        if (scores[middle] <= score) { lo = middle + 1; }
+        else { hi = middle; }
+    }
+    return len(scores) - lo + (item - lowerBound(scores, score));
+}
+
+record Selection(ok: boolean, indices: Array<int>, error: string);
+
+function tryTop(scores: Array<int>, count: int): Selection {
+    if (count < 0 || count > len(scores)) {
+        return Selection(false, [], "count must be between zero and the number of scores");
+    }
+    return Selection(true, top(scores, count), "");
+}
+
+function top(scores: Array<int>, count: uint): Array<int>
+    requires(count <= len(scores))
+    ensures(len(result) == count)
+{
+    if (count == 0) { return []; }
+    if (isSorted(scores)) { return orderedTop(scores, count); }
+    if (count <= 16) { return smallTop(scores, count); }
+    return heapTop(scores, count);
+}
+
+// Read ascending runs backwards but emit each run in original order.
+// A cut through a run must retain its earliest members.
+function orderedTop(scores: Array<int>, count: uint): Array<int> {
+    const order = Arrays.ints();
+    let remaining = count;
+    let end = len(scores);
+    while (remaining > 0) {
+        let start = end - 1;
+        while (start > 0 && scores[start - 1] == scores[end - 1]) { start -= 1; }
+        let i = start;
+        while (i < end && remaining > 0) {
+            Arrays.appendInt(order, i);
+            remaining -= 1;
+            i += 1;
+        }
+        end = start;
+    }
+    return Arrays.toInts(order);
+}
+
+// The short list fits in a small buffer. Ignore equal scores once it fills.
+function smallTop(scores: Array<int>, count: uint): Array<int> {
+    const order = Arrays.ints();
+    let used = 0;
+    let cutoff = 0;
+    let i = 0;
+    for (const score of scores) {
+        if (used < count || score > cutoff) {
+            if (used < count) {
+                Arrays.appendInt(order, i);
+                used += 1;
+            }
+            let j = used - 1;
+            while (j > 0 && scores[Arrays.intAt(order, j - 1)] < score) {
+                Arrays.setInt(order, j, Arrays.intAt(order, j - 1));
+                j -= 1;
+            }
+            Arrays.setInt(order, j, i);
+            cutoff = scores[Arrays.intAt(order, used - 1)];
+        }
+        i += 1;
+    }
+    return Arrays.toInts(order);
+}

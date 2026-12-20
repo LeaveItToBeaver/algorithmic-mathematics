@@ -22,8 +22,18 @@ const $sys = {
     asciiCase: (s, upper) => upper
         ? s.replace(/[a-z]/g, c => c.toUpperCase())
         : s.replace(/[A-Z]/g, c => c.toLowerCase()),
+    decimal: s => Number(s),
     codeUnit: (s, i) => $index(s, i).charCodeAt(0),
     character: n => String.fromCodePoint(n),
+    capture(file, args) {
+        const proc = require("node:child_process").spawnSync(file, args, {
+            stdio:["ignore","pipe","ignore"], shell:false, maxBuffer:4194304, killSignal:"SIGKILL"
+        });
+        if (proc.error) return $strings(["-1", "", "cannot capture child output"]);
+        const status = proc.signal ? 128 + require("node:os").constants.signals[proc.signal] : proc.status;
+        try { return $strings([String(status), $decode(proc.stdout), ""]); }
+        catch { return $strings([String(status), "", "invalid UTF-8 from child"]); }
+    },
     run(file, args) {
         const proc = require("node:child_process").spawnSync(file, args, {stdio:"inherit", shell:false});
         if (proc.error) return -1;
@@ -92,5 +102,11 @@ Object.assign($sys, {
     strings: b => $strings($store(b)),
     newInts: () => $handle("IntBuffer", []),
     appendInt(b, v) { $store(b).push(v); },
+    intAt: (b, i) => $index($store(b), i),
+    setInt(b, i, v) {
+        const items = $store(b);
+        if (i >= items.length) am_fail("index out of bounds: " + i);
+        items[i] = v;
+    },
     ints: b => $snapshot($store(b), "List:Z")
 });

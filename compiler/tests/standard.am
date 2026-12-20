@@ -8,6 +8,7 @@ import std.Csv
 import std.Json
 import std.Path
 import std.Time
+import std.Ranking
 import std.Random
 import std.Regex
 import std.Stats
@@ -41,6 +42,8 @@ test snapshots {
     const old = Arrays.toInts(b);
     Arrays.appendInt(b, 7);
     assert(len(old) == 1 && Stats.sum(Arrays.toInts(b)) == 11);
+    Arrays.setInt(b, 0, 9);
+    assert(old[0] == 4 && Arrays.intAt(b, 0) == 9);
     assert(Stats.sum(slice(Arrays.range(1, 7), 2, 5)) == 12);
     assert(Arrays.reversed(Arrays.range(2, 5))[0] == 4 && len(Arrays.range(3, 2)) == 0);
     const parts = Arrays.strings();
@@ -79,6 +82,7 @@ test jsonDocuments {
     const doc = Json.parse(" {\"a\": [1, true, null, -12.3e+7], \"x\": \"\\uD83D\\uDE00\\né\", \"\":false} ");
     const items = Json.parse(Json.get(doc, "a")).values;
     assert(len(items) == 4 && Json.asInt(items[0]) == 1 && Json.asBoolean(items[1]));
+    assert(Json.asNumber(items[3]) == -123000000);
     assert(items[2] == "null" && items[3] == "-12.3e+7");
     assert(Json.asString(Json.get(doc, "x")) == "😀\né" && Json.get(doc, "missing") == "");
     assert(!Json.asBoolean(Json.get(doc, "")) && Json.parse("9007199254740993").raw == "9007199254740993");
@@ -123,4 +127,21 @@ test boundedPatterns {
     assert(!Regex.find("é", "^x").found && Regex.find("any", "$").start == 3);
     assert(!Regex.find("x", "[z-a]").ok && !Regex.find("x", "x**").ok);
     assert(!Regex.find("x", "(x|y)").ok && !Regex.find("", "\\").ok);
+}
+
+test ranking {
+    const scores: Array<int> = [-9007199254740991, 0, 0, 1, 1, 8, 9007199254740991, 9007199254740991];
+    assert(Ranking.position(scores, 6) == 0 && Ranking.position(scores, 7) == 1);
+    assert(Ranking.position(scores, 2) == 6 && Ranking.position(scores, 0) == 7);
+    assert(encode(Ranking.top(scores, 3)) == "[6,7,5]");
+    assert(!Ranking.tryTop(scores, -1).ok && !Ranking.tryTop(scores, 9).ok);
+    assert(Ranking.tryTop(scores, 0).ok && len(Ranking.top([], 0)) == 0);
+    assert(Ranking.top(Arrays.range(0, 100), 17)[16] == 83);
+}
+
+test finiteDecimals {
+    assert(Numbers.parseNumber("-1.25E+2") == -125 && Numbers.numberOr("12e-1", 0) == 1.2);
+    assert(Numbers.tryNumber("1.7976931348623157e308").ok && Numbers.numberOr("1e309", 7) == 7);
+    const bad: Array<string> = ["", "+", "0x10", "e4", "1.", "1e", "-.1", "12 ", "Infinity", "NaN", "-1e999"];
+    for (const s of bad) { assert(!Numbers.tryNumber(s).ok); }
 }

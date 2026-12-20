@@ -3,7 +3,7 @@ import std.Arrays
 import std.Numbers
 import std.Set
 import std.Text
-export Document, tryParse, parse, get, asString, asInt, asBoolean, object, array
+export Document, tryParse, parse, get, asString, asInt, asNumber, asBoolean, object, array
 part JsonStrings;
 part JsonReader;
 
@@ -55,6 +55,11 @@ function asInt(raw: string): int {
     const doc = parse(raw);
     if (doc.kind != "number") { fail("expected JSON integer"); }
     return Numbers.parseInt(doc.raw);
+}
+function asNumber(raw: string): number {
+    const doc = parse(raw);
+    if (doc.kind != "number") { fail("expected JSON number"); }
+    return Numbers.parseNumber(doc.raw);
 }
 function asBoolean(raw: string): boolean {
     const doc = parse(raw);

@@ -111,7 +111,16 @@ const $sorted = new WeakMap();
 function $snapshot(xs, ty, where = "array") {
     if ($types.get(xs) === ty) return xs;
     $check(xs, "List", where);
-    const result = Array.from(xs, (x, i) => $check(x, ty.slice(5), where + "[" + i + "]"));
+    // Read each element once. The common integer path avoids formatting a
+    // diagnostic for every successful check and never trusts an external array.
+    const result = [];
+    const size = xs.length;
+    const item = ty.slice(5);
+    for (let i = 0; i < size; i++) {
+        const x = xs[i];
+        if (item === "Z" && Number.isSafeInteger(x)) result.push(x);
+        else result.push($check(x, item, where + "[" + i + "]"));
+    }
     $types.set(result, ty);
     return Object.freeze(result);
 }
@@ -152,7 +161,20 @@ function $prepare(types, args) {
     if (args.length !== types.length) am_fail("expected " + types.length + " arguments");
     return types.map((ty, i) => $check(args[i], ty, "argument " + (i + 1)));
 }
-function $external(fn, types) { return (...args) => fn(...$prepare(types, args)); }
+// Expose public records as ordinary frozen JS data. Only this instance of
+// the compiled library can unwrap its own record for a subsequent call.
+const $publicRecords = new WeakMap();
+function $external(fn, types, returnsRecord = false) {
+    return (...args) => {
+        const inputs = args.map(item => $publicRecords.get(item) ?? item);
+        const result = fn(...$prepare(types, inputs));
+        if (!returnsRecord) return result;
+        const view = Object.freeze(Object.fromEntries(Object.keys(result)
+            .filter(key => key.startsWith("am_")).map(key => [key.slice(3), result[key]])));
+        $publicRecords.set(view, result);
+        return view;
+    };
+}
 
 const $families = new Map();
 let $trust = false;

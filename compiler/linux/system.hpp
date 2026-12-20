@@ -5,8 +5,6 @@
 #include <ctime>
 #include <fcntl.h>
 #include <unistd.h>
-#include <spawn.h>
-#include <sys/wait.h>
 
 static List strings() {
     auto xs=make_shared<Array>();
@@ -80,6 +78,13 @@ void rt_sys_asciiCase() {
     }
     give(str(move(s)));
 }
+void rt_sys_decimal() {
+    const auto input=utf8(stringOf(take()));
+    char* end=nullptr;
+    const auto result=strtod(input.c_str(),&end);
+    if (end!=input.c_str()+input.size()) fail("invalid decimal");
+    give(result);
+}
 void rt_sys_codeUnit() {
     size_t pos=size_t(num(take()));
     auto value=take();
@@ -94,24 +99,6 @@ void rt_sys_character() {
         n-=65536;
         give(str(Text{char16_t(0xd800+(n>>10)),char16_t(0xdc00+(n&1023))}));
     }
-}
-void rt_sys_run() {
-    auto params=arrayOf(take());
-    vector<string> values={fileName()};
-    for (const auto& arg:params->items) values.push_back(utf8(stringOf(arg)));
-    vector<char*> argv;
-    for (auto& value:values) argv.push_back(value.data());
-    argv.push_back(nullptr);
-    pid_t pid;
-    if (posix_spawn(&pid,argv[0],nullptr,nullptr,argv.data(),environ)!=0) {
-        give(-1.);
-        return;
-    }
-    int status;
-    while (waitpid(pid,&status,0)<0) {
-        if (errno!=EINTR) fail("cannot wait for child process");
-    }
-    give(double(WIFEXITED(status) ? WEXITSTATUS(status) : 128+WTERMSIG(status)));
 }
 void rt_sys_args() {
     auto xs=strings();

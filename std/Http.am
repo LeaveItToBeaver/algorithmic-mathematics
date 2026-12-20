@@ -1,0 +1,28 @@
+module Http
+import std.Process
+import std.Text
+import std.Numbers
+export Response, get, getWith
+
+// Optional curl adapter. Keep networking out of the compiler and core
+// runtime. The URL is one argument. Disable curl config, globbing and
+// redirects. Preserve non-2xx response bodies and report transport errors.
+record Response(ok: boolean, status: uint, body: string, error: string);
+
+function get(url: string): Response { return getWith("/usr/bin/curl", url); }
+function getWith(curl: string, url: string): Response {
+    if ((!Text.startsWith(url, "http://") && !Text.startsWith(url, "https://")) ||
+        contains(url, "\r") || contains(url, "\n") || contains(url, Text.character(0))) {
+        return Response(false, 0, "", "expected an http or https URL");
+    }
+    const result = Process.capture(curl, ["--disable", "--silent", "--globoff", "--proto", "=http,https",
+        "--max-time", "15", "--max-filesize", "4194300", "--write-out", "\n%{http_code}", "--url", url]);
+    if (!result.ok) { return Response(false, 0, "", result.error); }
+    const end = len(result.output);
+    if (end < 4 || result.output[end - 4] != "\n") { return Response(false, 0, "", "missing HTTP status"); }
+    const code = Numbers.intOr(slice(result.output, end - 3, end), 0);
+    if (code < 100 || code > 599) { return Response(false, 0, "", "invalid HTTP status"); }
+    const body = slice(result.output, 0, end - 4);
+    if (code < 200 || code >= 300) { return Response(false, code, body, "HTTP " + text(code)); }
+    return Response(true, code, body, "");
+}

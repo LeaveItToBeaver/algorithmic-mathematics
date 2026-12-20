@@ -62,6 +62,23 @@ am test "$ex/ledger.am"
 am check "$ex/ledger.am"
 echo 'Programs, standard modules, tests and output protection passed'
 
+am check "$root/compiler/tests/standard.am" --strict
+am test "$root/compiler/tests/standard.am"
+am check "$tmp/second generation/std/Json.am" --strict
+for name in review rollup rank; do
+    am check "$ex/$name.am" --strict
+    am test "$ex/$name.am"
+done
+am build "$ex/review.am" review
+printf '2\t3\ta\n-\t-\timage\n' | native ./review > review.out
+grep -F '2 files  +2  -3  binary 1' review.out >/dev/null
+am run "$ex/rollup.am" --input "$ex/expenses.csv" --output report.json
+[ "$(cat report.json)" = '{"Food, groceries":2999,"Transit":550}' ]
+reject 'cannot create file' run "$ex/rollup.am" --input "$ex/expenses.csv" --output report.json
+echo 'function main(){const x=[1];}' > dynamic.am
+reject 'strict mode requires a concrete type' check dynamic.am --strict
+echo 'CLI and strict standard library checks passed'
+
 cat > checks.am <<'AM'
 part Data;
 function main(){

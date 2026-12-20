@@ -1,5 +1,5 @@
 module Numbers
-export IntResult, tryInt, parseInt, intOr
+export IntResult, tryInt, parseInt, intOr, NumberResult, tryNumber, parseNumber, numberOr
 
 record IntResult(ok: boolean, value: int, error: string);
 
@@ -32,6 +32,51 @@ function parseInt(s: string): int {
 }
 function intOr(s: string, fallback: int): int {
     const result = tryInt(s);
+    if (!result.ok) { return fallback; }
+    return result.value;
+}
+
+record NumberResult(ok: boolean, value: number, error: string);
+
+function skipDigits(s: string, start: uint): uint {
+    let i = start;
+    while (i < len(s) && contains("0123456789", s[i])) { i += 1; }
+    return i;
+}
+function afterSign(s: string, start: uint): uint {
+    if (start < len(s) && contains("+-", s[start])) { return start + 1; }
+    return start;
+}
+// Validate before the host's binary64 conversion so whitespace, hex,
+// Infinity, a trailing period and partial exponents fail consistently.
+function tryNumber(s: string): NumberResult {
+    const start = afterSign(s, 0);
+    let i = skipDigits(s, start);
+    if (i == start) { return NumberResult(false, 0, "expected decimal digits"); }
+    if (i < len(s) && s[i] == ".") {
+        const fraction = i + 1;
+        i = skipDigits(s, fraction);
+        if (i == fraction) { return NumberResult(false, 0, "expected fraction digits"); }
+    }
+    if (i < len(s) && contains("eE", s[i])) {
+        const exponent = afterSign(s, i + 1);
+        i = skipDigits(s, exponent);
+        if (i == exponent) { return NumberResult(false, 0, "expected exponent digits"); }
+    }
+    if (i != len(s)) { return NumberResult(false, 0, "invalid decimal at offset " + text(i)); }
+    const value = sys.decimal(s);
+    if (value == inf || value == -inf || value != value) {
+        return NumberResult(false, 0, "number outside the finite range");
+    }
+    return NumberResult(true, value, "");
+}
+function parseNumber(s: string): number {
+    const result = tryNumber(s);
+    if (!result.ok) { fail(result.error + " in " + quote(s)); }
+    return result.value;
+}
+function numberOr(s: string, fallback: number): number {
+    const result = tryNumber(s);
     if (!result.ok) { return fallback; }
     return result.value;
 }
