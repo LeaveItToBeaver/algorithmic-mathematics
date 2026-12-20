@@ -1,4 +1,3 @@
-/target
 .idea/
 /compiler/out/*
 !/compiler/out/amc.cjs

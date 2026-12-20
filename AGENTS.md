@@ -1,17 +1,17 @@
 # Working on AMLang
 
-Start with [the language charter](DESIGN.md), then [the compiler guide](compiler/README.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. The original interpreter and NOTATION.md document an earlier math-oriented dialect.
+Start with [the language charter](DESIGN.md), then [the compiler guide](compiler/README.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at the `legacy-interpreter` tag.
 
 ## Where to work
 
-- The active compiler starts at [compiler/compiler.am](compiler/compiler.am). Read the [source map](compiler/README.md#where-to-make-changes) and edit the relevant AMLang part. Keep language decisions in AMLang. Preserve a small Rust bootstrap in compiler/seed.rs and the existing interpreter in src/. The seed consumes trusted compiler source only.
-- am.cjs drives builds. compiler/runtime.cjs supplies Node primitives. Generated artifacts belong under compiler/out/ or a temporary directory. Only compiler/out/amc.cjs is tracked there. Regenerate it with the driver and include changes with the sources. Never edit it by hand. Some historical target/ files are tracked. Use a separate Cargo target directory for local builds.
+- The active compiler starts at [compiler/compiler.am](compiler/compiler.am). Read the [source map](compiler/README.md#where-to-make-changes) and edit the relevant AMLang part. Keep language decisions in AMLang. Preserve the small Rust bootstrap in bootstrap/ (seed.rs and the lexer it reuses) until an AMLang stage0 replaces it. The seed consumes trusted compiler source only.
+- am.cjs drives builds. compiler/runtime.cjs supplies Node primitives. Generated artifacts belong under compiler/out/ or a temporary directory. Only compiler/out/amc.cjs is tracked there. Regenerate it with the driver and include changes with the sources. Never edit it by hand.
 - Read the current branch and diff before editing. Preserve unrelated changes. Develop on a feature branch and leave main untouched unless requested otherwise.
 
 ## What to verify
 
 1. On a fresh checkout, `node am.cjs verify-compiler` checks the shipped bytes without executing or replacing them. After changing compiler sources, run `node am.cjs test` to start from Rust and run the compiler tests, then `node am.cjs rebuild` for the self-hosted path. Recompilation must converge. Add a success case and a failing boundary case for each new language rule. Keep bootstrap and installed outputs consistent.
-2. Run `CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked` for the Rust interpreter. Test generated programs on every applicable target, including output and failure behavior.
+2. After compiler changes, build a fresh SDK with `./am standalone` and run `compiler/linux/test.sh` against it. Test generated programs on every applicable target, including output and failure behavior.
 3. Check the quick start from a clean directory. Avoid relying on stale generated compilers. Keep benchmarks reproducible with workloads, platform, toolchain and flags. Never turn a timing threshold into a correctness test.
 4. Distinguish static checks, runtime guards, differential tests and proofs in diagnostics and documentation. Preserve regression cases for incorrect results. Never promote a variant based on timing alone.
 

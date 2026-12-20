@@ -14,7 +14,7 @@ Use Node.js 22 or 24 from the repository root. The checked-in compiler runs imme
 node am.cjs run compiler/examples/hello.am Jason
 node am.cjs run compiler/examples/gcd.am
 node am.cjs run compiler/examples/cart.am
-node am.cjs run examples/Main.am
+node am.cjs run examples/notation/Main.am
 ```
 
 Expected program output, in order
@@ -104,7 +104,7 @@ Write a test beside a function with `test exampleName { assert(1 + 1 == 2); }`. 
 
 ### Original AMLang syntax
 
-The compiler also accepts earlier `@Name(args) := expression` definitions, recursive calls, `let x = value in body`, and lazy case expressions. The old `@Main()` entry prints its result. See [the original module example](../examples/Main.am). New programs can use the function syntax throughout.
+The compiler also accepts earlier `@Name(args) := expression` definitions, recursive calls, `let x = value in body`, and lazy case expressions. The old `@Main()` entry prints its result. See [the original module example](../examples/notation/Main.am). New programs can use the function syntax throughout.
 
 ### Builtins
 
@@ -121,7 +121,7 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.sum, Stats.maximum, Stats.countEqual` for unqualified calls. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](examples/stats.am). The [adaptive guide](ADAPTIVE.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](ADAPTIVE.md#when-a-loop-becomes-an-index).
 
-A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records may contain only read-only scalar and typed-array fields. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/Main.am).
+A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records may contain only read-only scalar and typed-array fields. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/notation/Main.am).
 
 ### Splitting a module across files
 
@@ -178,7 +178,7 @@ Start at [compiler.am](compiler.am) for the source list, output modes and entry 
 
 A fresh checkout ships [amc.cjs](out/amc.cjs), the generated compiler with its runtime. It is the only tracked file in `compiler/out/`. Treat it as executable code. The command for checking it from source is `node am.cjs verify-compiler`. It needs Node and rustc with edition 2024 support.
 
-1. The driver builds [seed.rs](seed.rs) with rustc. This small translator uses the original [Rust lexer](../src/lexer.rs) to read the root's part list and translate the trusted compiler sources into stage 1 JavaScript.
+1. The driver builds [seed.rs](../bootstrap/seed.rs) with rustc. This small translator uses the original interpreter's [Rust lexer](../bootstrap/lexer.rs) to read the root's part list and translate the trusted compiler sources into stage 1 JavaScript.
 2. Stage 1 runs on Node and compiles the same AMLang sources into stage 2. Stage 2 repeats the process to produce stage 3.
 3. Both outputs include the same linked runtime. The build requires byte-identical stages 2 and 3. Verification also compares those bytes with the committed compiler, without executing or overwriting it. The driver, source, runtime, seed, Node and rustc still have to be trusted.
 4. `node am.cjs bootstrap` installs stage 2 after convergence. `node am.cjs rebuild` starts from the existing compiler instead of the Rust seed and performs the same convergence check. Both update `out/amc.cjs` and leave an ignored stage 1 for tests.
@@ -197,7 +197,6 @@ Add support for new syntax first, and rebuild before using the syntax in the com
 
 ```sh
 node am.cjs test
-CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked
 ```
 
-The first command bootstraps from Rust and runs [the compiler suite](test.cjs) with [multi-file and distribution tests](parts.test.cjs) and [standard library checks](stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The second covers the original Rust interpreter. The two paths currently share a subset of AMLang syntax. The Rust interpreter remains available for the REPL, SymPy proof mode, sets, lambdas and pattern matching. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
+This bootstraps from Rust and runs [the compiler suite](test.cjs) with [multi-file and distribution tests](parts.test.cjs) and [standard library checks](stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at the `legacy-interpreter` tag. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.

@@ -34,7 +34,7 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 
 ### Verification
 
-The compiler suite passed 148 tests, including Python and Wasm, with zero skips. The Linux integration suite passed 32 tests without a usable PATH in the child processes. The shared AMLang standard-library file has 12 named groups. The interpreter passed seven Rust tests. The Linux harness checks successive compiler bytes, a source edit, output protection, strictness and failure behavior. Keep the suite counts separate because some cases overlap.
+The compiler suite passed 148 tests, including Python and Wasm, with zero skips. The Linux integration suite passed 32 tests without a usable PATH in the child processes. The shared AMLang standard-library file has 12 named groups. The Linux harness checks successive compiler bytes, a source edit, output protection, strictness and failure behavior. Keep the suite counts separate because some cases overlap.
 
 From a clean checkout, use new output paths. The compiler suite requires Rust with the wasm32-unknown-unknown standard library, Python 3 and Node. The optional HTTP integration test requires /usr/bin/curl. See [native build prerequisites](compiler/linux/README.md).
 
@@ -43,7 +43,6 @@ From a clean checkout, use new output paths. The compiler suite requires Rust wi
 ./am test
 ./am rebuild
 ./am verify-compiler
-CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked
 ./am standalone ./sdk
 compiler/linux/test.sh ./sdk
 AMLANG_SDK=./sdk node --test compiler/stdlib.test.cjs

@@ -50,7 +50,7 @@ am build "$ex/hello.am" hello
 [ "$(native ./hello Jason)" = "Hello, Jason!" ]
 reject 'cannot create' build "$ex/gcd.am" hello
 [ "$(native ./hello Jason)" = "Hello, Jason!" ]
-[ "$(am run "$root/examples/Main.am")" = 175 ]
+[ "$(am run "$root/examples/notation/Main.am")" = 175 ]
 [ "$(am run "$ex/cart.am")" = 'Total in cents: 900' ]
 [ "$(am run "$ex/gcd.am")" = 6 ]
 [ "$(am run "$ex/stats.am")" = '100

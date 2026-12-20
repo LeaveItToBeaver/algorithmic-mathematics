@@ -1,6 +1,0 @@
-@ThreeBodySolver(m,r,v) -> trajectory :=
-  @Classify(Energy, L) [
-    Stable  -> @KeplerSolver;
-    Chaotic -> @MonteCarlo;
-    else    -> @Error
-  ]

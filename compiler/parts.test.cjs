@@ -80,7 +80,7 @@ test("bundled compiler runs without a seed, compiler sources, Rust or build outp
 
 test("verification neither executes nor replaces a mismatched snapshot", () => temporary(dir => {
     copy(dir,["am.cjs","compiler/host.cjs","compiler/bootstrap.cjs","compiler/runtime.cjs","compiler/system.cjs",
-        "compiler/seed.rs","src/lexer.rs","src/token.rs","compiler/out/amc.cjs",
+        "bootstrap/seed.rs","bootstrap/lexer.rs","bootstrap/token.rs","compiler/out/amc.cjs",
         ...fs.readdirSync(__dirname).filter(file => file.endsWith(".am")).map(file => "compiler/"+file)]);
     const bundled = path.join(dir,"compiler/out/amc.cjs");
     const marker = 'require("node:fs").writeFileSync("executed", "unexpected");';

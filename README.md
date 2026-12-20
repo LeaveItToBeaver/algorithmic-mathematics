@@ -105,11 +105,4 @@ This is a language preview. Run trusted code only. Bounds checks, integer checks
 
 ## Original interpreter
 
-The Rust interpreter remains available through Cargo. It supports the original mathematical notation, the REPL and an optional SymPy checker for concrete integer calls. The [notation document](NOTATION.md) describes the earlier dialect. The compiler also understands a subset of that dialect, including the existing [module example](examples/Main.am).
-
-```sh
-cargo run -- --help
-cargo run -- examples/quadratic.am --mode proof --call "Quadratic(1,-5,6)"
-```
-
-Proof mode requires Python 3 and SymPy. Set `AMLANG_PYTHON` to the interpreter in your virtual environment if needed. See [the original source](src) and [license](LICENSE).
+The original Rust interpreter, its REPL and the SymPy proof mode are preserved at the `legacy-interpreter` tag. Run `git checkout legacy-interpreter` to use them. The [notation document](NOTATION.md) describes that earlier dialect. The compiler still understands a subset of it, shown in the [notation examples](examples/notation). See the [license](LICENSE).

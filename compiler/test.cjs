@@ -61,7 +61,7 @@ test("the compiled compiler can evolve beyond the Rust seed grammar", () => {
         assert.equal(ok(node(app)), "6");
     });
 });
-for (const [file, result] of [["../examples/Main.am", "175"], ["examples/gcd.am", "6"],
+for (const [file, result] of [["../examples/notation/Main.am", "175"], ["examples/gcd.am", "6"],
     ["examples/cart.am", "Total in cents: 900"], ["examples/hello.am", "Hello, Jason!"]]) {
     test(file, () => {
         const input = path.resolve(__dirname, file);
@@ -72,10 +72,10 @@ for (const [file, result] of [["../examples/Main.am", "175"], ["examples/gcd.am"
 
 sample("JS-style operators and strict equality",
     'function main(){ let x = 3; x *= 3; x -= 1; x /= 2; x %= 3; print(x === 1 && x !== "1"); }', "true");
-sample("existing Add math source", fs.readFileSync(path.join(__dirname, "../examples/add.am"), "utf8")
+sample("existing Add math source", fs.readFileSync(path.join(__dirname, "../examples/notation/add.am"), "utf8")
     + "\nfunction main() { print(@Add(5, -3)); }", "2");
 sample("existing math definitions, nested cases and lists",
-    fs.readFileSync(path.join(__dirname, "../examples/math_basics.am"), "utf8")
+    fs.readFileSync(path.join(__dirname, "../examples/notation/math_basics.am"), "utf8")
     + "\nfunction main() { print(Pythagoras(3,4)); print(QuadraticRoots(1,-5,6)[0]); }", "5\n3");
 sample("operator precedence, right associativity and let-in",
     "@F(x) := let y = x^3^2 in y + -2^2\nfunction main() { print(F(2)); }", "508");

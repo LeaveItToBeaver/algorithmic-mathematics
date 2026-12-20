@@ -1,9 +1,7 @@
 //! Trusted, intentionally small stage 0. Only accepts the subset used by compiler.am.
 //! Built directly with rustc, so bootstrapping needs no crates or network.
-#[path = "../src/lexer.rs"]
 mod lexer;
 #[allow(dead_code)]
-#[path = "../src/token.rs"]
 mod token;
 
 use std::{env, fs, path::PathBuf};

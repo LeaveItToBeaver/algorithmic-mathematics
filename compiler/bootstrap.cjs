@@ -20,7 +20,7 @@ function build(mode) {
         const second = path.join(temp, "stage2.cjs");
         if (useRust) {
             const seed = path.join(temp, process.platform === "win32" ? "seed.exe" : "seed");
-            invoke("rustc", ["--edition=2024", path.join(__dirname, "seed.rs"), "-o", seed]);
+            invoke("rustc", ["--edition=2024", path.join(__dirname, "..", "bootstrap", "seed.rs"), "-o", seed]);
             fs.writeFileSync(first, link(invoke(seed, [source])));
         } else {
             if (!fs.existsSync(compiler)) throw new Error("No compiler installed. Run node am.cjs bootstrap first.");
