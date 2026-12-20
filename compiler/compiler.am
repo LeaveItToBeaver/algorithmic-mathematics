@@ -2,7 +2,7 @@
 // The front end produces typed trees. Emitters consume these after name and type checks.
 record Token(raw: string, offset: uint);
 record Expr(offset: uint, kind: string, ty: string, value: string, args: Array);
-record Fn(path: string, offset: uint, name: string, kind: string, params: Array, ty: string, pre: Array, post: Array, body: Array, alternatives: Array);
+record Fn(path: string, offset: uint, name: string, kind: string, params: Array, ty: string, pre: Array, post: Array, body: Array, alternatives: Array, scan: string);
 record Alternative(name: string, guard: Expr, body: Array);
 record Program(functions: Array, exports: Array, let entry: string);
 record Binding(name: string, ty: string, writable: boolean);
@@ -156,6 +156,7 @@ function builtin(defs, id, args, ty) {
 function builtins(): Array {
     const defs = list();
     builtin(defs, "encode", list("Any"), "String");
+    builtin(defs, "lowerBound", list("List:Z", "Z"), "N");
     builtin(defs, "isSorted", list("List:Z"), "Bool");
     builtin(defs, "sorted", list("List:Z"), "List:Z");
     builtin(defs, "half", list("N"), "N");
@@ -329,7 +330,7 @@ function call(p, id): Expr {
     const def = find(p.defs, id);
     if (p.checking && def == false) { diagnostic(p.path, p.source, start, "unknown function " + id); }
     if (def != false && def.kind == "test") { diagnostic(p.path, p.source, start, "test blocks are not callable"); }
-    if (p.pure && !contains(list("len", "isSorted", "half", "min", "max", "abs", "floor", "sqrt"), id)) {
+    if (p.pure && !contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt"), id)) {
         diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
     }
     const args = list();
@@ -591,7 +592,7 @@ function recordDef(p): Fn {
     const fields = parameters(p, true);
     expect(p, ";");
     declare(p, Signature(id, fields, id, "struct"));
-    return Fn(p.path, start, p.prefix + id, "record", fields, id, list(), list(), list(), list());
+    return Fn(p.path, start, p.prefix + id, "record", fields, id, list(), list(), list(), list(), "");
 }
 
 function contracts(p, kind): Array {
@@ -623,7 +624,7 @@ function functionDef(p): Fn {
         declare(p, Signature(testName, list(), "Unit", "test"));
         p.output = "Unit";
         p.math = false;
-        return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list());
+        return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list(), "");
     }
     const math = eat(p, "@");
     const adaptive = !math && eat(p, "algorithm");
@@ -679,7 +680,44 @@ function functionDef(p): Fn {
     }
     p.pure = false;
     p.locals = list();
-    return Fn(p.path, start, p.prefix + id, kind, params, ty, before, after, body, alternatives);
+    let scan = "";
+    if (p.checking) { scan = recognizeScan(params, ty, body); }
+    return Fn(p.path, start, p.prefix + id, kind, params, ty, before, after, body, alternatives, scan);
+}
+
+// Match the complete checked loop, never a function name or a sample of results.
+// Bindings cannot shadow one another. The counter only advances once per item,
+// so the snapshot's length bounds every addition.
+function matchesNode(node, kind, value): boolean {
+    return node.kind == kind && node.value == value;
+}
+function recognizeScan(params, ty, body): string {
+    if (len(params) != 2 || params[0].ty != "List:Z" || !integer(params[1].ty)) { return ""; }
+    const indexed = ty == "Z" && len(body) == 3;
+    if (!indexed && !(ty == "Bool" && len(body) == 2)) { return ""; }
+    const loop = body[len(body) - 2];
+    const miss = body[len(body) - 1];
+    if (loop.kind != "for" || miss.kind != "return" || !matchesNode(loop.args[0], "var", params[0].name)) { return ""; }
+    const steps = loop.args[1];
+    if (len(steps) != len(body) - 1 || steps[0].kind != "if") { return ""; }
+    const condition = steps[0].args;
+    const equal = condition[0];
+    if (!matchesNode(equal, "binary", "==") || !matchesNode(equal.args[0], "var", loop.value)
+        || !matchesNode(equal.args[1], "var", params[1].name)) { return ""; }
+    if (len(condition[2]) != 0 || len(condition[1]) != 1 || condition[1][0].kind != "return") { return ""; }
+    const hit = condition[1][0].args[0];
+    if (!indexed) {
+        if (matchesNode(hit, "literal", "true") && matchesNode(miss.args[0], "literal", "false")) { return "contains"; }
+        return "";
+    }
+    const counter = body[0];
+    if (counter.kind != "let" || counter.ty != "Z" || !matchesNode(counter.args[0], "literal", "0")
+        || !matchesNode(hit, "var", counter.value) || !matchesNode(steps[1], "assign", counter.value)) { return ""; }
+    const add = steps[1].args[0];
+    if (!matchesNode(add, "binary", "+") || !matchesNode(add.args[0], "var", counter.value)
+        || !matchesNode(add.args[1], "literal", "1")) { return ""; }
+    if (!matchesNode(miss.args[0], "unary", "-") || !matchesNode(miss.args[0].args[0], "literal", "1")) { return ""; }
+    return "firstIndex";
 }
 
 // Collect signatures first so the checked pass can resolve forward calls.
@@ -882,6 +920,11 @@ function jsLine(item): string {
         return line;
     }
     if (k == "while") { return "while (" + js(a[0]) + ") " + jsBlock(a[1]); }
+    if (k == "for" && typedList(a[0].ty)) {
+        // Snapshot length is stable. Evaluate the collection once, including in nested loops.
+        return "for (let $xs=" + js(a[0]) + ",$i=0;$i<$xs.length;$i++){const " + id
+            + "=$xs[$i];" + jsBlock(a[1]) + "}\n";
+    }
     if (k == "for") { return "for (const " + id + " of $seq(" + js(a[0]) + ")) " + jsBlock(a[1]); }
     if (k == "set") { return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ");\n"; }
     const rhs = js(a[0]) + ";\n";
@@ -908,14 +951,20 @@ function jsContracts(tests, label): string {
     }
     return code;
 }
-function jsBody(f, body): string {
+function jsBody(f, body, scan): string {
     const before = jsContracts(f.pre, f.name + " failed requires");
     const after = jsContracts(f.post, f.name + " failed ensures");
-    if (after == "") { return "{\n" + before + jsBlock(body) + "}\n"; }
-    return "{\n" + before + "const v_result = (() => " + jsBlock(body) + ")();\n"
+    let blockCode = jsBlock(body);
+    if (scan != "") {
+        let call = "$firstIndex(v_" + f.params[0].name + ",v_" + f.params[1].name + ")";
+        if (scan == "contains") { call = call + ">=0"; }
+        blockCode = "{return " + call + ";}\n";
+    }
+    if (after == "") { return "{\n" + before + blockCode + "}\n"; }
+    return "{\n" + before + "const v_result = (() => " + blockCode + ")();\n"
         + after + "return v_result;\n}\n";
 }
-function jsFunction(f): string {
+function jsFunction(f, mode): string {
     const params = list();
     const fields = list();
     const types = list();
@@ -942,20 +991,28 @@ function jsFunction(f): string {
         return head + " {\nreturn Object.seal({$type:" + quote(f.name)
             + ",$writable:{" + join(types, ",") + "}," + join(fields, ",") + "});\n}\n";
     }
-    if (f.kind != "algorithm") { return head + jsBody(f, f.body); }
+    let scan = f.scan;
+    if (mode == "probe") { scan = ""; }
+    if (f.kind != "algorithm") { return head + jsBody(f, f.body, scan); }
     const variants = list();
     i = 0;
     while (i < len(f.alternatives)) {
         const alt = f.alternatives[i];
         push(variants, "{name:" + quote(alt.name) + ",guard:" + args + "=>" + js(alt.guard)
-            + ",run:" + args + "=>" + jsBody(f, alt.body) + "}");
+            + ",run:" + args + "=>" + jsBody(f, alt.body, "") + "}");
         i = i + 1;
     }
     const valid = jsContracts(f.pre, f.name + " failed requires");
-    return "$families.set(" + quote(f.name) + ",{types:[" + join(inputs, ",") + "],validate:"
-        + args + "=>{" + valid + "},reference:" + args + "=>" + jsBody(f, f.body)
+    let dispatch = head + "{return $dispatch(" + quote(f.name) + ",[" + join(params, ",") + "]);}\n";
+    if (len(f.params) == 2 && len(f.alternatives) > 0) {
+        const family = "$family_" + f.name;
+        dispatch = "const " + family + "=$families.get(" + quote(f.name) + ");\n"
+            + head + "{return $dispatchPair(" + family + "," + join(params, ",") + ");}\n";
+    }
+    return "$families.set(" + quote(f.name) + ",{name:" + quote(f.name) + ",types:[" + join(inputs, ",") + "],validate:"
+        + args + "=>{" + valid + "},reference:" + args + "=>" + jsBody(f, f.body, scan)
         + ",variants:[" + join(variants, ",") + "]});\n"
-        + head + "{return $dispatch(" + quote(f.name) + ",[" + join(params, ",") + "]);}\n";
+        + dispatch;
 }
 function jsLibrary(program): string {
     const names = list();
@@ -987,7 +1044,7 @@ function compile(path: string, source: string, mode: string): string {
             if (mode == "test" && !contains(f.name, "$")) {
                 push(tests, "[" + quote(f.name) + ",()=>" + jsBlock(f.body) + "]");
             }
-        } else { push(pieces, jsFunction(f)); }
+        } else { push(pieces, jsFunction(f, mode)); }
         i = i + 1;
     }
     if (mode == "test") {

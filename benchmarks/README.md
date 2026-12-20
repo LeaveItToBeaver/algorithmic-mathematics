@@ -1,22 +1,47 @@
-# Reproducing the search benchmark
+# Measuring search performance
 
-Run `node benchmarks/run.cjs` at the repository root after `node am.cjs bootstrap`. The harness uses a temporary directory, Node and rustc. No network services or package downloads are involved.
+Run from the repository root with Node, rustc and Python 3. Both runners use temporary directories and exclude compilation. Keep tracing off. A fresh bootstrap picks up changes to the compiler and runtime.
 
-The workload makes 100,000 pseudorandom queries against 512 sorted integers containing duplicates. Each implementation returns the first matching index or −1. The harness substitutes the same values into [the AMLang program](search.am) and checks a shared output checksum. Reference baselines are [Rust partition_point](search.rs) and [JavaScript lower bound](search.cjs). Both handwritten baselines assume sorted input. The AMLang variant also checks sortedness, caches it and checks its result contracts.
+```sh
+node am.cjs bootstrap
+node benchmarks/hot.cjs
+node benchmarks/run.cjs
+```
 
-Each measurement starts a new process and includes startup, data construction, the workload and output. Compilation is excluded. The runner discards an initial round, rotates execution order and reports the median of six measured rounds. Rust builds use optimization and overflow checks. Checked AMLang executes the reference scan to compare every candidate answer. Trusted AMLang skips that comparison. Other required checks remain in place.
+## In-process batches
 
-## Example run
+[hot.cjs](hot.cjs) measures 100,000 searches per batch. It loads a generated Node library and a compiled native library via Python. There is one host call per batch. Each batch pays for a fresh 512-element array, discovery of sortedness, any new index, key generation, checked dispatch, contracts and the checksum. The harness discards two warmups and reports the median of five runs. It checks every batch against an independent JavaScript `Array.indexOf` checksum.
 
-Linux x86-64, AMD EPYC 9V74, Node 24.24.0, rustc 1.90.0. All six programs returned 12,701,339.
+- **Repeated** uses 512 distinct pseudorandom targets and two copies of each integer from 0 through 255. Roughly half the queries hit. The checksum is 12,701,339.
+- **Unique** visits every integer from 0 through 99,999 once. The array holds two copies of each multiple of 390 through 99,450. There are 256 hits. The checksum is −34,464. This changes hit rate, spacing and key generation as well as repetition. Compare revisions within each workload.
 
-| Implementation | Median elapsed time |
-| --- | ---: |
-| Handwritten Rust | 4.48 ms |
-| AMLang native, trusted variant | 6.37 ms |
-| AMLang native, checked | 22.31 ms |
-| Handwritten JavaScript | 73.96 ms |
-| AMLang Node, trusted variant | 116.84 ms |
-| AMLang Node, checked | 501.35 ms |
+Results below use the median of three harness runs per revision on Linux x86-64, AMD EPYC 9V74, Node 24.24.0, rustc 1.90.0. The earlier revision is [dd077ab](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/dd077aba4de355fbcc03c0c2d1f7e7a978766bed). Reverse the order of the two revisions on the middle run. To measure another checkout, bootstrap it first and pass its path to this runner, for example `node benchmarks/hot.cjs ../previous`. Both revisions use their own compiler, runtime and standard library.
 
-This single run describes one search workload. Different machines, startup costs, compiler versions, data distributions and variant guards can change the ordering. The checksum is a sanity check. The compiler suite also checks individual answers, including duplicate values and misses. Use `node am.cjs compete std/Search.am indexOf` for a separate warmed Node comparison of the guard and candidate against the reference on eligible rows. Do not compare those nanosecond figures with whole-process timings.
+| Checked AMLang | Before (ms) | After (ms) | Speedup |
+| --- | ---: | ---: | ---: |
+| Native, repeated | 19.494 | 1.925 | 10.1× |
+| Native, unique | 23.934 | 2.552 | 9.4× |
+| Node, repeated | 449.947 | 17.990 | 25.0× |
+| Node, unique | 674.736 | 18.696 | 36.1× |
+
+| Handwritten baseline | Repeated (ms) | Unique (ms) |
+| --- | ---: | ---: |
+| [Rust partition_point](hot.rs) | 2.023 | 0.751 |
+| [JavaScript lower bound](hot.cjs) | 7.353 | 2.388 |
+
+The handwritten programs assume sorted input and run one search. Checked AMLang compares each eligible variant result with the reference, which can now use an [index of first occurrences](../compiler/ADAPTIVE.md#when-a-loop-becomes-an-index). The index trades memory and construction time for cheaper repeated access to the same immutable snapshot. It is independent of the binary search. Each call from JavaScript with a mutable array makes a fresh snapshot, so batch work inside AMLang to reuse the index.
+
+## Whole processes
+
+[run.cjs](run.cjs) launches a fresh process on the repeated workload. It includes startup, data construction and output. The runner rotates execution order and reports the median of six rounds after one discarded round. The table again shows the median across three harness runs per revision. Rust builds use optimization and overflow checks. Every implementation returned 12,701,339.
+
+| AMLang | Before (ms) | After (ms) | Speedup |
+| --- | ---: | ---: | ---: |
+| Native, checked | 27.064 | 4.747 | 5.7× |
+| Node, checked | 571.606 | 117.654 | 4.9× |
+| Native, trusted | 6.945 | 5.339 | 1.3× |
+| Node, trusted | 138.038 | 119.179 | 1.2× |
+
+For context, [handwritten Rust](search.rs) took 4.937 ms and [handwritten JavaScript](search.cjs) took 89.985 ms alongside the updated [AMLang program](search.am). Small differences in process timing can reverse from run to run. `--trust-variants` skips candidate comparison and carries a correctness risk.
+
+These are search measurements on one shared machine. They do not establish a general language ranking. A checksum can hide individual errors. See [the compiler suite](../compiler/test.cjs) for per-query comparisons and negative tests. Use `node am.cjs compete std/Search.am indexOf` to time the original reference loop and guarded candidate on eligible Node rows separately.

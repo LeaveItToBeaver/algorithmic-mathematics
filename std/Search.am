@@ -16,13 +16,7 @@ algorithm indexOf(values: Array<int>, target: int): int
 }
 
 variant lowerBound when (len(values) >= 16 && isSorted(values)) {
-    let lo = 0;
-    let hi = len(values);
-    while (lo < hi) {
-        const mid = lo + half(hi - lo);
-        if (values[mid] < target) { lo = mid + 1; }
-        else { hi = mid; }
-    }
+    const lo = lowerBound(values, target);
     if (lo < len(values) && values[lo] == target) { return lo; }
     return -1;
 }

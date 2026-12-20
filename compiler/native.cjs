@@ -5,7 +5,7 @@ const { located } = require("./diagnostics.cjs");
 const prelude = String.raw`
 #![forbid(unsafe_code)]
 #![allow(non_snake_case, non_camel_case_types, unused, unused_parens)]
-use std::{cell::OnceCell, rc::Rc};
+use std::{cell::{Cell, OnceCell}, rc::Rc};
 
 const MAX: i64 = 9_007_199_254_740_991;
 #[inline] fn integer(x: i64) -> i64 {
@@ -23,21 +23,73 @@ const MAX: i64 = 9_007_199_254_740_991;
     assert!(b != 0, "invalid integer operation");
     a % b
 }
+// Dense tables store one-based positions so zero represents a miss.
+// Both endpoints are safe integers, so their difference fits i64.
+enum Index {
+    Dense { base: i64, positions: Vec<u32> },
+    Sparse(std::collections::HashMap<i64, i64>),
+}
+impl Index {
+    fn build(xs: &[i64]) -> Self {
+        let low = *xs.iter().min().unwrap();
+        let span = *xs.iter().max().unwrap() - low + 1;
+        if span <= 2 * xs.len() as i64 {
+            let mut positions = vec![0; span as usize];
+            for (i, &x) in xs.iter().enumerate().rev() {
+                positions[(x - low) as usize] = i as u32 + 1;
+            }
+            Self::Dense { base: low, positions }
+        } else {
+            let mut index = std::collections::HashMap::new();
+            for (i, &x) in xs.iter().enumerate() { index.entry(x).or_insert(i as i64); }
+            Self::Sparse(index)
+        }
+    }
+    fn find(&self, key: i64) -> i64 {
+        match self {
+            Self::Dense { base, positions } => usize::try_from(key - base).ok()
+                .and_then(|i| positions.get(i)).copied().unwrap_or(0) as i64 - 1,
+            Self::Sparse(map) => map.get(&key).copied().unwrap_or(-1),
+        }
+    }
+}
+#[derive(Default)]
+struct Snapshot {
+    values: Vec<i64>,
+    ordered: OnceCell<bool>,
+    work: Cell<usize>,
+    first: OnceCell<Box<Index>>,
+}
 #[derive(Clone)]
-struct Ints(Rc<(Vec<i64>, OnceCell<bool>)>);
+struct Ints(Rc<Snapshot>);
 impl Ints {
-    fn new(xs: Vec<i64>) -> Self { Self(Rc::new((xs, OnceCell::new()))) }
+    fn new(values: Vec<i64>) -> Self { Self(Rc::new(Snapshot { values, ..Snapshot::default() })) }
+    fn first_index(&self, key: i64) -> i64 {
+        let scan = self.0.as_ref();
+        let xs = &scan.values;
+        let eligible = (64..=65536).contains(&xs.len());
+        if !eligible || scan.work.get() < 8 * xs.len() {
+            let hit = xs.iter().position(|x| *x == key);
+            if eligible { scan.work.set(scan.work.get() + hit.map_or(xs.len(), |i| i + 1)); }
+            return hit.map_or(-1, |i| i as i64);
+        }
+        scan.first.get_or_init(|| Box::new(Index::build(xs))).find(key)
+    }
+    fn lower_bound(&self, key: i64) -> i64 {
+        assert!(self.ordered(), "lowerBound requires sorted input");
+        self.0.values.partition_point(|x| *x < key) as i64
+    }
     fn sorted(&self) -> Self {
-        let mut values = self.0.0.clone();
+        let mut values = self.0.values.clone();
         values.sort_unstable();
         let result = Self::new(values);
-        result.0.1.set(true).unwrap();
+        result.0.ordered.set(true).unwrap();
         result
     }
-    fn ordered(&self) -> bool { *self.0.1.get_or_init(|| self.0.0.is_sorted()) }
+    fn ordered(&self) -> bool { *self.0.ordered.get_or_init(|| self.0.values.is_sorted()) }
     fn at(&self, i:i64) -> i64 {
         let index = usize::try_from(i).expect("index out of bounds");
-        *self.0.0.get(index).expect("index out of bounds")
+        *self.0.values.get(index).expect("index out of bounds")
     }
 }
 `;
@@ -124,8 +176,9 @@ function lower(program, trust = false, abi = null) {
             }
             if (v === "text" && ["Z","N","Bool","String"].includes(a[0].ty)) return "(" + arg(0) + ").to_string()";
             if (v === "arg") return "std::env::args().skip(1).nth(" + arg(0) + " as usize).unwrap_or_default()";
-            if (v === "len" && a[0].ty === "List:Z") return "(" + receiver() + ").0.0.len() as i64";
+            if (v === "len" && a[0].ty === "List:Z") return "(" + receiver() + ").0.values.len() as i64";
             if (v === "half") return "(" + arg(0) + "/2)";
+            if (v === "lowerBound") return "(" + receiver() + ").lower_bound(" + arg(1) + ")";
             if (v === "isSorted") return "(" + receiver() + ").ordered()";
             if (v === "sorted") return "(" + receiver() + ").sorted()";
             if (!defs.has(v)) unsupported("unsupported builtin " + v);
@@ -154,7 +207,7 @@ function lower(program, trust = false, abi = null) {
                 case "while": return "while (" + x + ")" + block(a[1]);
                 case "for":
                     if (a[0].ty !== "List:Z") unsupported("for expects Array<int>");
-                    return "for " + id + " in (" + x + ").0.0.iter().copied() " + block(a[1]);
+                    return "for " + id + " in (" + x + ").0.values.iter().copied() " + block(a[1]);
                 default: unsupported("unsupported statement " + k);
             }
         }).join("\n") + "\n}\n";
@@ -175,14 +228,18 @@ function lower(program, trust = false, abi = null) {
             "assert!(" + expression(t) + ", \"" + f.name + " failed " + label + " #" + (i+1) + "\");\n").join("");
         const run = body => "(|| -> " + output + " " + block(body) + ")()";
         let code = "fn " + name + "(" + params + ")->" + output + "{\n" + contracts(f.pre, "requires");
-        if (!trust || !f.alternatives.length) code += "let reference=" + run(f.body) + ";\n";
+        const reference = f.scan
+            ? variable(f.params[0].name) + ".first_index(" + variable(f.params[1].name) + ")" +
+                (f.scan === "contains" ? " >= 0" : "")
+            : run(f.body);
+        if (!trust || !f.alternatives.length) code += "let reference=" + reference + ";\n";
         code += "let v_result = ";
         for (const alt of f.alternatives) {
             code += "if (" + expression(alt.guard) + "){let candidate=" + run(alt.body) + ";";
             if (!trust) code += "assert!(candidate == reference, \"" + f.name + "." + alt.name + " disagrees with reference\");";
             code += "candidate} else ";
         }
-        code += "{" + (trust && f.alternatives.length ? run(f.body) : "reference") + "};\n";
+        code += "{" + (trust && f.alternatives.length ? reference : "reference") + "};\n";
         return code + contracts(f.post, "ensures") + "v_result\n}";
     }
     const functions = program.functions.filter(f => f.kind !== "test").map(emit);

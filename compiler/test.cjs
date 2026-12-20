@@ -448,3 +448,128 @@ test("generated integer kernels agree across native and JS", () => {
         assert.equal(ok(nativeProgram(file,dir)),expected.join("\n"));
     });
 });
+
+const scanSource = `function locate(xs:Array<int>, key:int):int {
+    let pos = 0;
+    for (const item of xs) {
+        if (item == key) { return pos; }
+        pos += 1;
+    }
+    return -1;
+}
+function present(xs:Array<int>, key:int):boolean {
+    for (const item of xs) {
+        if (item == key) { return true; }
+    }
+    return false;
+}`;
+test("only complete membership and first-index loops qualify", () => {
+    for (const [src, expected] of [
+        [scanSource, ["firstIndex","contains"]],
+        [scanSource.replace("pos += 1","pos += 2").replace("return false","return true"), ["",""]],
+        [scanSource.replace("return -1","return -2").replaceAll("item == key","item != key"), ["",""]],
+        [scanSource.replace("pos = 0","pos = 1").replace("return true","return false"), ["",""]],
+        [scanSource.replace("return pos","return key").replace("return true; }","return true; } else {return false;}"), ["",""]]
+    ]) fixture(src + " function main(){}", file => {
+        const ir = JSON.parse(ok(node(cli,"ir",file)));
+        assert.deepEqual(ir.functions.slice(0,2).map(f => f.scan),expected);
+    });
+    assert.doesNotMatch(compile(search, compiler, "probe"), /return \$firstIndex\(v_/);
+});
+const scanValues = Array.from({length:96}, (_,i) => (i*17)%31 - 15);
+scanValues[2] = 9007199254740991;
+scanValues[3] = -9007199254740991;
+const scanFixture = `import std.Search
+use Search.indexOf
+export batch
+${scanSource}
+function batch(key:int):int {
+    const data:Array<int> = ${JSON.stringify(scanValues)};
+    const ordered = sorted(data);
+    const dense:Array<int> = ${JSON.stringify(Array.from({length:64}, (_,i) => 2*(i%9)-8))};
+    let i = 0;
+    while (i < 12) {
+        assert(indexOf(data, 1000) == -1);
+        assert(indexOf(ordered, 1000) == -1);
+        assert(!present(dense,1000));
+        i += 1;
+    }
+    assert(locate(dense,-8) == 0);
+    assert(locate(dense,8) == 8);
+    assert(locate(dense,-7) == -1);
+    assert(locate(dense,4294967288) == -1);
+    assert(!present(dense,-9007199254740991));
+    assert(present(data,key) == (locate(data,key) >= 0));
+    assert(indexOf(data,key) == locate(data,key));
+    assert(indexOf(ordered,key) == locate(ordered,key));
+    return locate(data,key)*1000 + indexOf(ordered,key);
+}
+function main(){
+    const keys:Array<int> = ${JSON.stringify([...new Set([...scanValues, 1000, -1000])])};
+    for (const key of keys) {
+        print(batch(key));
+    }
+}`;
+test("hot indexes agree per query with an independent oracle on both execution targets", () => {
+    const sorted = [...scanValues].sort((a,b) => a-b);
+    const expected = [...new Set([...scanValues,1000,-1000])].map(key =>
+        scanValues.indexOf(key)*1000 + sorted.indexOf(key)).join("\n");
+    fixture(scanFixture, (file,dir) => {
+        assert.equal(compile(file),compile(file,seedOutput));
+        const js = path.join(dir,"indexed.cjs");
+        fs.writeFileSync(js,compile(file));
+        const traced = spawnSync(process.execPath,[js],{
+            encoding:"utf8",env:{...process.env,AMLANG_TRACE:"1"},timeout:5000
+        });
+        assert.equal(ok(traced),expected);
+        // One index per snapshot shared by three different lookup functions.
+        const batches = expected.split("\n").length;
+        assert.equal(traced.stderr.match(/firstIndex built for 96 items \(sparse\)/g)?.length,2 * batches);
+        assert.equal(traced.stderr.match(/firstIndex built for 64 items \(dense\)/g)?.length,batches);
+        assert.equal(ok(nativeProgram(file,dir)),expected);
+    });
+});
+test("Wasm scalar entry can build and reuse indexes", t => {
+    const lib = spawnSync("rustc",["--print","target-libdir","--target=wasm32-unknown-unknown"],{encoding:"utf8"});
+    if (lib.status || !fs.existsSync(lib.stdout.trim())) return t.skip("install wasm32-unknown-unknown");
+    fixture(scanFixture, (file,dir) => {
+        const dest = path.join(dir,"scan.wasm");
+        ok(node(cli,"wasm",file,dest));
+        const {am_batch} = new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(dest))).exports;
+        assert.equal(am_batch(1000n), -1001n);
+        assert.equal(am_batch(9007199254740991n), 2095n);
+    });
+});
+test("wrong candidate still fails for a fresh key after index construction", () => fixture(
+    scanSource.replace("function present","algorithm present") + `
+    variant faulty when(true) { return false; }
+    function main(){
+        const data:Array<int> = ${JSON.stringify(scanValues)};
+        let i = 0;
+        while(i < 12){ assert(!present(data,1000)); i += 1; }
+        print(present(data,0));
+    }`, (file,dir) => {
+        rejects(node(cli,"run",file),/faulty disagrees with reference/);
+        rejects(nativeProgram(file,dir),/faulty disagrees with reference/);
+    }));
+test("lowerBound handles empty input, duplicates, gaps and endpoints", () => fixture(
+    `function main(){
+        const xs:Array<int> = [-4,0,0,5];
+        print(lowerBound([],2));
+        print(lowerBound(xs,-5));
+        print(lowerBound(xs,0));
+        print(lowerBound(xs,1));
+        print(lowerBound(xs,6));
+    }`, (file,dir) => {
+        const expected = "0\n0\n1\n3\n4";
+        assert.equal(ok(node(cli,"run",file)),expected);
+        assert.equal(ok(nativeProgram(file,dir)),expected);
+    }));
+test("lowerBound rejects unsorted input even without a guard", () => fixture(
+    "function main(){print(lowerBound([1,0],1));}", (file,dir) => {
+        rejects(node(cli,"run",file),/lowerBound requires sorted input/);
+        rejects(nativeProgram(file,dir,"--trust-variants"),/lowerBound requires sorted input/);
+    }));
+sample("typed loops evaluate each collection once and keep nested cursors separate",
+    'function values():Array<int>{print(9);return [1,2];} function main(){' +
+    'for(const a of values()){for(const b of values()){print(a*b);}}}',"9\n9\n1\n2\n9\n2\n4");

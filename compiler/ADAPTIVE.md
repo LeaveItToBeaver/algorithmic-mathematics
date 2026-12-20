@@ -8,8 +8,21 @@ Start with [search.am](examples/search.am), then compare [Search.am](../std/Sear
 
 - The initial inputs are `int`, `uint`, `boolean` and `Array<int>`. Results are `int`, `uint` or `boolean`. These restrictions give the checker a direct scalar comparison and stable inputs.
 - Use multiple `requires(...)` and `ensures(...)` clauses after the signature. Each applies to the reference and candidate. A guard refines the domain. A false guard skips a candidate. A throwing guard is an error.
-- Inside algorithms, guards and contracts, calls are restricted to `len`, `isSorted`, `half`, `min`, `max`, `abs`, `floor` and `sqrt`. Local assignment and loops work. No calls to user helpers, recursion, field mutations, file access or printing. This first restriction keeps comparisons repeatable. The compiler does not establish termination.
+- Inside algorithms, guards and contracts, calls are restricted to `len`, `isSorted`, `lowerBound`, `half`, `min`, `max`, `abs`, `floor` and `sqrt`. Local assignment and loops work. No calls to user helpers, recursion, field mutations, file access or printing. This first restriction keeps comparisons repeatable. The compiler does not establish termination.
 - `half(n)` computes floor division by two for nonnegative integers. `isSorted(xs)` checks ascending order, allowing duplicates. The first call may scan the collection. Later calls reuse the fact on the same immutable snapshot. `sorted(xs)` creates an ordered copy and records that fact. Converting a mutable array again takes a new snapshot.
+- `lowerBound(xs, key)` returns the first index whose value is at least the requested integer, or `len(xs)` if none qualifies. The result is a `uint`. An empty array returns zero. Calling it on an unsorted array fails, even with trusted variants. On the Rust backend it uses `partition_point`.
+
+## When a loop becomes an index
+
+Write an ordinary membership loop as in [hasValue](examples/search.am) or a first-match loop as in [indexOf](../std/Search.am). Inspect it with `node am.cjs ir std/Search.am`. The compiler checks the entire typed function or algorithm body, independently of its name. For these two exact patterns, IR reports `scan` as `contains` or `firstIndex`. A different increment, extra branch, different return value or other unrecognized shape keeps the original loop.
+
+Both patterns use an immutable integer snapshot followed by an integer key. Initially the runtime scans for the first equal element. On snapshots with 64 through 65,536 items, it counts how many elements those searches examined. Once the total reaches eight array lengths, the next lookup builds an index shared by the two operations. A hit on the first element costs one unit toward the threshold. A miss costs the entire length.
+
+- When the integer range fits within twice the array length, a table stores one-based positions with zero for absence. Filling it backwards retains the first occurrence. The table takes at most eight bytes per input element plus metadata.
+- Wider ranges use a map from each distinct value to its first index. This costs extra memory proportional to the number of distinct values. Both structures live only as long as their snapshot. Each new conversion of a mutable host array starts fresh.
+- A one-off scan or a very large input avoids the index allocation. The cutoffs are initial heuristics. A program that stops just after construction can pay more than it saves.
+
+An eligible variant still runs and must agree with the reference in checked mode. The index comes from the data independently of the variant. The compiler keeps the contracts around the optimized body. `compete` and `verify` use the original reference loop to test candidates. `tune` measures the optimized code it will emit. Set `AMLANG_TRACE=1` before loading a Node program to see dispatch decisions and index construction.
 
 ## See what happens
 

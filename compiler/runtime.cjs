@@ -104,13 +104,24 @@ function $snapshot(xs, ty, where = "array") {
     return Object.freeze(result);
 }
 function am_isSorted(xs) {
-    if ($sorted.has(xs)) return $sorted.get(xs);
+    const known = $sorted.get(xs);
+    if (known !== undefined) return known;
     let ordered = true;
     for (let i = 1; i < xs.length; i++) {
         if (xs[i - 1] > xs[i]) { ordered = false; break; }
     }
     if ($types.has(xs)) $sorted.set(xs, ordered);
     return ordered;
+}
+function am_lowerBound(xs, key) {
+    if (!am_isSorted(xs)) am_fail("lowerBound requires sorted input");
+    let lo = 0, hi = xs.length;
+    while (lo < hi) {
+        const mid = lo + ((hi - lo) >>> 1);
+        if (xs[mid] < key) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
 }
 function am_sorted(xs) {
     const result = $snapshot([...xs].sort((a, b) => a - b), "List:Z");
@@ -132,18 +143,72 @@ function $external(fn, types) { return (...args) => fn(...$prepare(types, args))
 
 const $families = new Map();
 let $trust = false;
+const $trace = !!process.env.AMLANG_TRACE;
+// Amortize an index only after scanning eight array lengths. Never index
+// caller-owned mutable arrays. A WeakMap lets the index die with its snapshot.
+const $indexes = new WeakMap();
+function $firstIndex(xs, key) {
+    if (xs.length < 64 || xs.length > 65536 || $types.get(xs) !== "List:Z")
+        return xs.indexOf(key);
+    let state = $indexes.get(xs);
+    if (!state) {
+        state = {work:0, first:null, base:0, dense:false};
+        $indexes.set(xs, state);
+    }
+    if (!state.first) {
+        if (state.work < 8 * xs.length) {
+            const i = xs.indexOf(key);
+            state.work += i < 0 ? xs.length : i + 1;
+            return i;
+        }
+        let low = xs[0], high = xs[0];
+        for (let i = 1; i < xs.length; i++) {
+            low = Math.min(low, xs[i]);
+            high = Math.max(high, xs[i]);
+        }
+        const span = high - low + 1;
+        if (span <= 2 * xs.length) {
+            const positions = new Uint32Array(span);
+            for (let i = xs.length - 1; i >= 0; i--) positions[xs[i] - low] = i + 1;
+            state.base = low;
+            state.dense = true;
+            state.first = positions;
+        } else {
+            const first = new Map();
+            for (let i = xs.length - 1; i >= 0; i--) first.set(xs[i], i);
+            state.first = first;
+        }
+        if ($trace) console.error("firstIndex built for " + xs.length + " items (" + (state.dense ? "dense" : "sparse") + ")");
+    }
+    if (state.dense) return (state.first[key - state.base] ?? 0) - 1;
+    return state.first.get(key) ?? -1;
+}
+// The family object stays live so tuning can still change the candidate order.
+function $dispatchPair(f, a, b) {
+    f.validate(a, b);
+    for (const variant of f.variants) {
+        if (!variant.guard(a, b)) continue;
+        if ($trace) console.error(f.name + " -> " + variant.name);
+        const answer = variant.run(a, b);
+        if (!$trust && !f.trust && answer !== f.reference(a, b))
+            am_fail(f.name + "." + variant.name + " disagrees with reference on " + JSON.stringify([a, b]));
+        return answer;
+    }
+    if ($trace) console.error(f.name + " -> reference");
+    return f.reference(a, b);
+}
 function $dispatch(name, args) {
     const f = $families.get(name);
     f.validate(...args);
     for (const variant of f.variants) {
         if (!variant.guard(...args)) continue;
-        if (process.env.AMLANG_TRACE) console.error(name + " -> " + variant.name);
+        if ($trace) console.error(name + " -> " + variant.name);
         const answer = variant.run(...args);
         if (!$trust && !f.trust && answer !== f.reference(...args))
             am_fail(name + "." + variant.name + " disagrees with reference on " + JSON.stringify(args));
         return answer;
     }
-    if (process.env.AMLANG_TRACE) console.error(name + " -> reference");
+    if ($trace) console.error(name + " -> reference");
     return f.reference(...args);
 }
 function am_assert(condition) { $contract(condition, "assertion failed"); }

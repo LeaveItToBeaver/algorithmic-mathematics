@@ -97,7 +97,7 @@ node am.cjs test compiler/examples/ledger.am
 
 `check` also examines straight-line statements before the first control-flow boundary in each function. A direct call such as `withdraw(100, 150)` in the ledger example fails its second precondition at check time. The conservative evaluator tracks immutable scalar constants, selected integer operations and typed list lengths. It can also reject known negative unsigned inputs, integer overflow and out-of-range constant indices. Unknown facts retain runtime checks. This extra analysis runs in the check command. It never runs user functions. `--strict` additionally rejects dynamic bindings, parameters, expressions and bare arrays, with an exception for the entry point's implicit return type.
 
-`ir` prints the typed program as JSON. This is an experimental inspection format. Expressions carry a kind, type, value, starting UTF-16 offset and child arguments. Functions retain their source path for diagnostics, including imported modules. Only share raw IR if the paths and source details are appropriate to share. Function records carry their body, parameters, preconditions, postconditions and variants.
+`ir` prints the typed program as JSON. This is an experimental inspection format. Expressions carry a kind, type, value, starting UTF-16 offset and child arguments. Functions retain their source path for diagnostics, including imported modules. Only share raw IR if the paths and source details are appropriate to share. Function records carry their body, parameters, preconditions, postconditions and variants. The `scan` field identifies a recognized search loop. It is empty for other bodies.
 
 Write a test beside a function with `test exampleName { assert(1 + 1 == 2); }`. The file-specific test command runs root tests in order, continues after an assertion failure and exits nonzero if any fail. It skips main. Running `node am.cjs test` without a filename runs the compiler's own suite.
 
@@ -118,7 +118,7 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 ### Modules
 
-Use `import std.Stats` followed by `use Stats.sum, Stats.maximum, Stats.countEqual`. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](examples/stats.am). The [adaptive guide](ADAPTIVE.md) covers `half`, `sorted` and `isSorted`.
+Use `import std.Stats` followed by `use Stats.sum, Stats.maximum, Stats.countEqual`. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](examples/stats.am). The [adaptive guide](ADAPTIVE.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](ADAPTIVE.md#when-a-loop-becomes-an-index).
 
 A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. The current module interface exports functions with builtin or dynamic types. See the original [five-file example](../examples/Main.am).
 

@@ -56,7 +56,8 @@ A variant inherits the parameters, return type and contracts of the preceding al
 | Build a native Python package | `node am.cjs python compiler/examples/gcd.am number_theory` |
 | Build a WebAssembly module with the optional Rust target | `node am.cjs wasm compiler/examples/gcd.am gcd.wasm` |
 | Check every tuple in a small specified domain | `node am.cjs verify compiler/examples/search.am hasValue compiler/examples/search.domains.json` |
-| Compare search implementations and targets | `node benchmarks/run.cjs` |
+| Compare search implementations including startup | `node benchmarks/run.cjs` |
+| Measure warmed batches with repeated and unique keys | `node benchmarks/hot.cjs` (also requires Python 3) |
 
 Build commands refuse to overwrite outputs. The [examples](compiler/examples) and [standard modules](std) are small programs you can change. The Node backend has the broadest language coverage. Native, Python and WebAssembly support [a smaller typed subset](compiler/TARGETS.md).
 
