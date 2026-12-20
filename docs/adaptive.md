@@ -2,7 +2,7 @@
 
 An `algorithm` supplies the reference behavior. Each immediately following `variant name when (guard)` supplies a candidate for a subset of calls. The first eligible candidate wins in source order. If none qualify, the reference runs. Variants inherit the algorithm's parameters, type and contracts.
 
-Start with [search.am](examples/search.am), then compare [Search.am](../std/Search.am), which must find the first occurrence even when the collection has duplicates. A binary search that returns any matching element is sufficient for membership and insufficient for the second task.
+Start with [search.am](../examples/search.am), then compare [Search.am](../std/Search.am), which must find the first occurrence even when the collection has duplicates. A binary search that returns any matching element is sufficient for membership and insufficient for the second task.
 
 ## Define the domain
 
@@ -14,7 +14,7 @@ Start with [search.am](examples/search.am), then compare [Search.am](../std/Sear
 
 ## When a loop becomes an index
 
-Write an ordinary membership loop as in [hasValue](examples/search.am) or a first-match loop as in [indexOf](../std/Search.am). Inspect it with `node am.cjs ir std/Search.am`. The compiler checks the entire typed function or algorithm body, independently of its name. For these two exact patterns, IR reports `scan` as `contains` or `firstIndex`. A different increment, extra branch, different return value or other unrecognized shape keeps the original loop.
+Write an ordinary membership loop as in [hasValue](../examples/search.am) or a first-match loop as in [indexOf](../std/Search.am). Inspect it with `node am.cjs ir std/Search.am`. The compiler checks the entire typed function or algorithm body, independently of its name. For these two exact patterns, IR reports `scan` as `contains` or `firstIndex`. A different increment, extra branch, different return value or other unrecognized shape keeps the original loop.
 
 Both patterns use an immutable integer snapshot followed by an integer key. Initially the runtime scans for the first equal element. On snapshots with 64 through 65,536 items, it counts how many elements those searches examined. Once the total reaches eight array lengths, the next lookup builds an index shared by the two operations. A hit on the first element costs one unit toward the threshold. A miss costs the entire length.
 
@@ -27,10 +27,10 @@ An eligible variant still runs and must agree with the reference in checked mode
 ## See what happens
 
 ```sh
-AMLANG_TRACE=1 node am.cjs run compiler/examples/search.am
-node am.cjs test compiler/examples/search.am
-node am.cjs compete compiler/examples/search.am hasValue
-node am.cjs compete compiler/examples/broken-search.am hasValue
+AMLANG_TRACE=1 node am.cjs run examples/search.am
+node am.cjs test examples/search.am
+node am.cjs compete examples/search.am hasValue
+node am.cjs compete examples/broken-search.am hasValue
 ```
 
 The final command intentionally exits with status 1. Its `skipLast` variant returns false on `hasValue([0], 0)`. You can keep a failing tuple as a regression test. The shrinker tries removing chunks of arrays and simplifying scalar arguments while preserving a failure. It has a budget of 256 attempts, so a smaller failure may still exist.
@@ -53,10 +53,10 @@ Validation happens before timing. Inputs that fail a declared precondition are c
 ## Check every combination in a finite domain
 
 ```sh
-node am.cjs verify compiler/examples/search.am hasValue compiler/examples/search.domains.json
+node am.cjs verify examples/search.am hasValue examples/search.domains.json
 ```
 
-The [domain file](examples/search.domains.json) contains one list of choices per parameter. The tool enumerates their Cartesian product, limited to 100,000 rows. The example specifies ten arrays and twelve targets. All 120 calls are checked against the domain. The binary variant qualifies for 48. This only establishes agreement for the qualifying tuples in that file on the Node implementation.
+The [domain file](../examples/search.domains.json) contains one list of choices per parameter. The tool enumerates their Cartesian product, limited to 100,000 rows. The example specifies ten arrays and twelve targets. All 120 calls are checked against the domain. The binary variant qualifies for 48. This only establishes agreement for the qualifying tuples in that file on the Node implementation.
 
 ## Choosing the execution policy
 
@@ -67,7 +67,7 @@ The [domain file](examples/search.domains.json) contains one list of choices per
 | `tune` with explicit trust | Test and time one named family on Node. Build a program using the selected ordering for that family only |
 
 ```sh
-node am.cjs tune compiler/examples/search.am hasValue tuned.cjs --trust-variants
+node am.cjs tune examples/search.am hasValue tuned.cjs --trust-variants
 node tuned.cjs
 ```
 

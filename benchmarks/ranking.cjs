@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const {compile, compiler, temporary} = require("../compiler/host.cjs");
+const {compile, compiler, temporary} = require("../tools/host.cjs");
 
 function sorted(xs, k) {
     return xs.map((x, i) => i).sort((i,j) => xs[j]-xs[i] || i-j).slice(0,k);

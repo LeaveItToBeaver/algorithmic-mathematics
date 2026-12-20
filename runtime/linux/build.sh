@@ -5,7 +5,7 @@ set -eu
 [ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || { echo 'Requires Linux x86-64' >&2; exit 1; }
 [ "$#" = 1 ] || { echo 'Usage: ./am standalone <new-sdk-directory>' >&2; exit 1; }
 root=$(cd "$(dirname "$0")/../.." && pwd)
-src="$root/compiler/linux"
+src="$root/runtime/linux"
 dest=$1
 [ ! -e "$dest" ] && [ ! -L "$dest" ] || { echo "Destination exists: $dest" >&2; exit 1; }
 tmp=$(mktemp -d "$(dirname "$dest")/.am-build.XXXXXXXX")
@@ -36,7 +36,7 @@ fi
 env -i PATH=/nonexistent "$sdk/am" rebuild "$source" "$tmp/amc"
 cmp "$sdk/amc" "$tmp/amc"
 mv "$tmp/amc" "$sdk/amc"
-env -i PATH=/nonexistent "$sdk/am" test "$root/compiler/examples/search.am"
+env -i PATH=/nonexistent "$sdk/am" test "$root/examples/search.am"
 mv -Tn -- "$sdk" "$dest"
 [ ! -d "$sdk" ] || exit 1
 echo "Ready: $dest/am --help"

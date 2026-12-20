@@ -1,13 +1,14 @@
 #!/bin/sh
 # Invoke the SDK in isolation. Shell utilities below are test harness tools.
 set -eu
-root=$(cd "$(dirname "$0")/../.." && pwd)
-sdk=$(cd "${1:?Usage: compiler/linux/test.sh SDK}" && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
+sdk=$(cd "${1:?Usage: tests/native.sh SDK}" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 mkdir "second generation" parts
-cp "$root"/compiler/*.am parts/
+cp -R "$root/compiler/." parts/
+rm -rf parts/out
 cp "$sdk"/am "$sdk"/runtime.* "second generation/"
 cp -R "$sdk/std" "second generation/"
 native() { env -i PATH=/nonexistent "$@"; }
@@ -34,8 +35,8 @@ if command -v node >/dev/null 2>&1; then
 fi
 # An edited compiler must change behavior and converge. Exercise a syntax
 # construct outside the Rust seed grammar in the new compiler, too.
-sed 's/"unknown binding " + id/"unbound name " + id/' parts/Expressions.am > edited
-mv edited parts/Expressions.am
+sed 's/"unknown binding " + id/"unbound name " + id/' parts/frontend/Expressions.am > edited
+mv edited parts/frontend/Expressions.am
 echo '@ExtraDefinition() := 1' >> parts/compiler.am
 am rebuild parts/compiler.am evolved
 if cmp -s third evolved; then echo 'ignored compiler edit' >&2; exit 1; fi
@@ -45,7 +46,7 @@ grep -F 'unbound name missing' stderr > /dev/null
 echo 'Self-compilation, source edits and typed IR passed'
 
 
-ex="$root/compiler/examples"
+ex="$root/examples"
 am build "$ex/hello.am" hello
 [ "$(native ./hello Jason)" = "Hello, Jason!" ]
 reject 'cannot create' build "$ex/gcd.am" hello
@@ -62,8 +63,8 @@ am test "$ex/ledger.am"
 am check "$ex/ledger.am"
 echo 'Programs, standard modules, tests and output protection passed'
 
-am check "$root/compiler/tests/standard.am" --strict
-am test "$root/compiler/tests/standard.am"
+am check "$root/tests/standard.am" --strict
+am test "$root/tests/standard.am"
 am check "$tmp/second generation/std/Json.am" --strict
 for name in review rollup rank; do
     am check "$ex/$name.am" --strict

@@ -46,8 +46,12 @@ test("the compiled compiler can evolve beyond the Rust seed grammar", () => {
         .replace('return join(pieces, "\\n");', 'return @Banner() + join(pieces, "\\n");')
         + '\n@Banner() := "// new generation\\n"\n';
     program(modified, {}, (input, tmp) => {
-        for (const file of fs.readdirSync(__dirname)) {
-            if (file.endsWith(".am")) fs.copyFileSync(path.join(__dirname, file), path.join(tmp, file));
+        // Copy the compiler's part folders beside the modified root.
+        const parts = path.dirname(source);
+        for (const entry of fs.readdirSync(parts, { withFileTypes: true })) {
+            if (entry.isDirectory() && entry.name !== "out") {
+                fs.cpSync(path.join(parts, entry.name), path.join(tmp, entry.name), { recursive: true });
+            }
         }
         const first = path.join(tmp, "new.cjs");
         const second = path.join(tmp, "again.cjs");
@@ -57,12 +61,12 @@ test("the compiled compiler can evolve beyond the Rust seed grammar", () => {
         fs.writeFileSync(second, next);
         assert.equal(compile(input, second), next);
         const app = path.join(tmp, "app.cjs");
-        fs.writeFileSync(app, compile(path.join(__dirname, "examples/gcd.am"), second));
+        fs.writeFileSync(app, compile(path.join(__dirname, "../examples/gcd.am"), second));
         assert.equal(ok(node(app)), "6");
     });
 });
-for (const [file, result] of [["../examples/notation/Main.am", "175"], ["examples/gcd.am", "6"],
-    ["examples/cart.am", "Total in cents: 900"], ["examples/hello.am", "Hello, Jason!"]]) {
+for (const [file, result] of [["../examples/notation/Main.am", "175"], ["../examples/gcd.am", "6"],
+    ["../examples/cart.am", "Total in cents: 900"], ["../examples/hello.am", "Hello, Jason!"]]) {
     test(file, () => {
         const input = path.resolve(__dirname, file);
         assert.equal(compile(input), compile(input, seedOutput));
@@ -163,7 +167,7 @@ test("check does not run user code, build is standalone and refuses overwrites",
 });
 
 // New compiler paths. Every fixture has a fresh directory, including native builds.
-const example = id => path.join(__dirname, "examples", id);
+const example = id => path.join(__dirname, "..", "examples", id);
 const search = example("search.am");
 const broken = example("broken-search.am");
 const fixture = (code, testCase) => program(code, {}, testCase);

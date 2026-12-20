@@ -6,10 +6,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {spawnSync} = require("node:child_process");
-const {temporary} = require("./host.cjs");
+const {temporary} = require("../tools/host.cjs");
 const root = path.dirname(__dirname);
 const sdk = process.env.AMLANG_SDK && path.resolve(process.env.AMLANG_SDK);
-const examples = name => path.join(__dirname, "examples", name);
+const examples = name => path.join(root, "examples", name);
 const env = {PATH: "/nonexistent", AM_TEST: "café", AM_EMPTY: ""};
 
 function run(dir, args, input = "") {
@@ -36,7 +36,7 @@ function fixture(files, action) {
 }
 
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
-    for (const file of [path.join(__dirname, "tests/standard.am"), examples("review.am"), examples("rollup.am"), examples("rank.am")]) {
+    for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"), examples("rank.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }

@@ -5,13 +5,13 @@ const path = require("node:path");
 const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 
-const dir = __dirname;
-const out = path.join(dir, "out");
+const root = path.dirname(__dirname);
+const out = path.join(root, "compiler", "out");
 const compiler = path.join(out, "amc.cjs");
-const source = path.join(dir, "compiler.am");
-const std = path.join(__dirname, "..", "std", "index");
+const source = path.join(root, "compiler", "compiler.am");
+const std = path.join(root, "std", "index");
 const runtime = ["runtime.cjs", "system.cjs"]
-    .map(file => fs.readFileSync(path.join(dir, file), "utf8").replace(/\r\n/g, "\n")).join("\n");
+    .map(file => fs.readFileSync(path.join(root, "runtime", "node", file), "utf8").replace(/\r\n/g, "\n")).join("\n");
 
 function invoke(command, args, inherit = false) {
     const proc = spawnSync(command, args, {

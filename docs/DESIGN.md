@@ -34,4 +34,4 @@ A developer should be able to ask which implementation ran, why it qualified, wh
 
 Use a feed's stable top-k ranking to test ordering and ties. Use spatial queries to test units, layouts and index costs. Use a small simulation to test floating-point tolerances and parallelism. Use an in-memory ledger to test invariants and checked arithmetic. Use a game update loop to measure tail latency and allocations. Use the compiler itself as a large regression program. These are benchmarks and teaching projects, not claims of suitability for production deployments.
 
-The [implementation guide](compiler/README.md) records current behavior. [AGENTS.md](AGENTS.md) gives contributors and future coding sessions a starting point.
+The [implementation guide](compiler.md) records current behavior. [AGENTS.md](../AGENTS.md) gives contributors and future coding sessions a starting point.

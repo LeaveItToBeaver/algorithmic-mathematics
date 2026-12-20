@@ -1,17 +1,30 @@
 # Working on AMLang
 
-Start with [the language charter](DESIGN.md), then [the compiler guide](compiler/README.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at the `legacy-interpreter` tag.
+Start with [the language charter](docs/DESIGN.md), then [the compiler guide](docs/compiler.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. docs/NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at the `legacy-interpreter` tag.
+
+## Direction
+
+These are the owner's decisions. Weigh proposals against them.
+
+- AMLang should eventually build and bootstrap itself with no other language in the stack. Retire dependencies in this order: replace the Rust seed with a committed AMLang stage0; port the Node tooling in tools/ to AMLang; replace the C++ runtime in runtime/linux with AMLang, which requires a low-level tier (bytes, system calls, unboxed numbers, explicit memory). JavaScript can remain an output target after Node stops being a build dependency. Keep Node in CI as a cross-checking oracle until the AMLang replacements have their own coverage.
+- Keep the host-primitive layer (compiler/frontend/System.am, runtime/node/system.cjs, runtime/linux/*.hpp) as small as possible, because every primitive is implemented twice and must eventually be rewritten in AMLang. Put policy, parsing and validation in std/*.am.
+- A game engine is the long-term workload that drives features and performance work. Start small (a terminal game), then a headless simulation, then a window.
+- Every significant language feature should solve a problem hit while writing real AMLang. Record the problem in the commit or handoff.
+
+## Layout
+
+See [the repository layout](README.md#repository-layout). Keep folders organized by role and keep source files small enough to read in one sitting. Put new compiler parts in the matching folder under compiler/ and list them in compiler/compiler.am with a dotted part name, for example `part frontend.Lexer;`. Keep tooling, runtimes and tests out of compiler/ so that folder holds only AMLang sources and the generated snapshot.
 
 ## Where to work
 
-- The active compiler starts at [compiler/compiler.am](compiler/compiler.am). Read the [source map](compiler/README.md#where-to-make-changes) and edit the relevant AMLang part. Keep language decisions in AMLang. Preserve the small Rust bootstrap in bootstrap/ (seed.rs and the lexer it reuses) until an AMLang stage0 replaces it. The seed consumes trusted compiler source only.
-- am.cjs drives builds. compiler/runtime.cjs supplies Node primitives. Generated artifacts belong under compiler/out/ or a temporary directory. Only compiler/out/amc.cjs is tracked there. Regenerate it with the driver and include changes with the sources. Never edit it by hand.
+- The active compiler starts at [compiler/compiler.am](compiler/compiler.am). Read the [source map](docs/compiler.md#where-to-make-changes) and edit the relevant AMLang part. Keep language decisions in AMLang. Preserve the small Rust bootstrap in bootstrap/ (seed.rs and the lexer it reuses) until an AMLang stage0 replaces it. The seed consumes trusted compiler source only.
+- am.cjs drives builds. runtime/node/runtime.cjs supplies Node primitives. Generated artifacts belong under compiler/out/ or a temporary directory. Only compiler/out/amc.cjs is tracked there. Regenerate it with the driver and include changes with the sources. Never edit it by hand.
 - Read the current branch and diff before editing. Preserve unrelated changes. Develop on a feature branch and leave main untouched unless requested otherwise.
 
 ## What to verify
 
 1. On a fresh checkout, `node am.cjs verify-compiler` checks the shipped bytes without executing or replacing them. After changing compiler sources, run `node am.cjs test` to start from Rust and run the compiler tests, then `node am.cjs rebuild` for the self-hosted path. Recompilation must converge. Add a success case and a failing boundary case for each new language rule. Keep bootstrap and installed outputs consistent.
-2. After compiler changes, build a fresh SDK with `./am standalone` and run `compiler/linux/test.sh` against it. Test generated programs on every applicable target, including output and failure behavior.
+2. After compiler changes, build a fresh SDK with `./am standalone` and run `tests/native.sh` against it. Test generated programs on every applicable target, including output and failure behavior.
 3. Check the quick start from a clean directory. Avoid relying on stale generated compilers. Keep benchmarks reproducible with workloads, platform, toolchain and flags. Never turn a timing threshold into a correctness test.
 4. Distinguish static checks, runtime guards, differential tests and proofs in diagnostics and documentation. Preserve regression cases for incorrect results. Never promote a variant based on timing alone.
 
@@ -19,21 +32,21 @@ When handing off, record what shipped, what was actually run, what remains uncer
 
 ## Current milestone
 
-Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [standard library reference](std/README.md) documents the current CLI APIs. Keep public policy in std/*.am. When adding a host primitive, update compiler/System.am, compiler/system.cjs and the matching headers under compiler/linux. Rebuild the generated compiler and a fresh SDK together. Run both compiler/linux/test.sh and the AMLANG_SDK integration tests described in the handoff.
+Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [standard library reference](std/README.md) documents the current CLI APIs. Keep public policy in std/*.am. When adding a host primitive, update compiler/frontend/System.am, runtime/node/system.cjs and the matching headers under runtime/linux. Rebuild the generated compiler and a fresh SDK together. Run both tests/native.sh and the AMLANG_SDK integration tests described in the handoff.
 
 ## Handoff from the adaptive compiler milestone
 
-- The Node compiler is self-hosted. The AMLang parts construct typed trees while checking source. The JS emitter spans JsExpressions.am, JsStatements.am and JsFunctions.am. Inspect a program with `node am.cjs ir compiler/examples/search.am`.
-- The experimental native emitter in compiler/native.cjs lowers a subset through rustc. Python and WebAssembly share the scalar ABI. The separate Linux x86-64 compiler emits machine code in AMLang. No native ownership analysis has been implemented.
-- The optional analysis in compiler/analyze.cjs is intentionally conservative. It has no general solver. The default adaptive dispatcher double-checks answers. The opt-in trusted path can return wrong results for untested inputs. Read [the policy](compiler/ADAPTIVE.md) before changing it.
-- Reproduce validation with the commands above, `node am.cjs test compiler/examples/search.am`, `node am.cjs verify compiler/examples/search.am hasValue compiler/examples/search.domains.json`, and `node benchmarks/run.cjs`. Python and WebAssembly tests can skip if the tools are unavailable. Inspect skip counts. The first full milestone run exercised both.
+- The Node compiler is self-hosted. The AMLang parts construct typed trees while checking source. The JS emitter spans JsExpressions.am, JsStatements.am and JsFunctions.am. Inspect a program with `node am.cjs ir examples/search.am`.
+- The experimental native emitter in tools/native.cjs lowers a subset through rustc. Python and WebAssembly share the scalar ABI. The separate Linux x86-64 compiler emits machine code in AMLang. No native ownership analysis has been implemented.
+- The optional analysis in tools/analyze.cjs is intentionally conservative. It has no general solver. The default adaptive dispatcher double-checks answers. The opt-in trusted path can return wrong results for untested inputs. Read [the policy](docs/adaptive.md) before changing it.
+- Reproduce validation with the commands above, `node am.cjs test examples/search.am`, `node am.cjs verify examples/search.am hasValue examples/search.domains.json`, and `node benchmarks/run.cjs`. Python and WebAssembly tests can skip if the tools are unavailable. Inspect skip counts. The first full milestone run exercised both.
 - Regressions worth preserving include a dynamically indexed 9,007,199,254,740,991 plus two, a duplicate-sensitive first-index search, a stale sortedness fact after mutating an alias, and a candidate that misses the final element.
 - IR functions retain their source path, and nodes retain the starting offset. The diagnostics helper uses them to locate errors. A deterministic 128-case arithmetic test compares the two execution targets. Next, add end offsets and runtime call-site information, move constant checking into the shared front end and expand generated cases to aliasing and variant guards. Keep the native subset explicit. Investigate safe elimination of redundant reference work inside proven domains. Measure that separately from intentionally trusting variants.
-- General type parameters, ownership and lifetime inference, native self-hosting on other architectures, proof-carrying optimizations, parallel hardware dispatch, package distribution and editor tooling remain open. See [DESIGN.md](DESIGN.md) for the intended constraints.
+- General type parameters, ownership and lifetime inference, native self-hosting on other architectures, proof-carrying optimizations, parallel hardware dispatch, package distribution and editor tooling remain open. See [DESIGN.md](docs/DESIGN.md) for the intended constraints.
 
 ## Search performance handoff
 
-- The self-hosted front end recognizes two complete typed loops in `recognizeScan`. Inspect the `scan` field with `node am.cjs ir std/Search.am`. Maintain the original loop in the IR. Node probes for `compete` and `verify` use that loop. The normal Node and Rust backends can share a first-occurrence index across lookups on the same immutable snapshot. The candidate still runs in checked mode. See [the index policy](compiler/ADAPTIVE.md#when-a-loop-becomes-an-index).
+- The self-hosted front end recognizes two complete typed loops in `recognizeScan`. Inspect the `scan` field with `node am.cjs ir std/Search.am`. Maintain the original loop in the IR. Node probes for `compete` and `verify` use that loop. The normal Node and Rust backends can share a first-occurrence index across lookups on the same immutable snapshot. The candidate still runs in checked mode. See [the index policy](docs/adaptive.md#when-a-loop-becomes-an-index).
 - Reproduce with `node benchmarks/hot.cjs` and `node benchmarks/run.cjs`. The first uses Python 3 and measures in-process batches. Keep the unique-key workload, verification of checksums, and independent per-query tests. Changing the input distribution or launch policy changes the comparison. See [measurements and methodology](benchmarks/README.md).
 - A clean checkout passed 104 compiler tests including WebAssembly and Python, the quick starts, strict checking of Search, the finite search domain and both search competitions. The Rust and AMLang bootstraps converged. All seven interpreter tests passed.
 - Next, measure a range of array lifetimes and sizes around the index cutoffs. Include sorted and shuffled values, early hits, misses, one query per snapshot and peak memory. A dense table pays for a whole range and a sparse map pays per distinct value. Profile the sparse path before changing the cutoffs. Add a workload outside search such as checked aggregation over sensor readings. Preserve intermediate overflow failures when optimizing sums.
@@ -41,12 +54,21 @@ Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [stand
 ## Multi-file compiler handoff
 
 - The shared namespace is intentional. Each part owns its source and token cursor. The root owns imports, exports and the part list. Extend the list in compiler/compiler.am and test both compiler generations. The seed handles part declarations, including dotted subfolder names, but never module resolution.
-- Normal Node programs run directly from the bundled compiler without Rust. Keep the isolated distribution test in compiler/parts.test.cjs. When reviewing a snapshot diff, verify it before running any command that replaces it.
+- Normal Node programs run directly from the bundled compiler without Rust. Keep the isolated distribution test in tests/parts.test.cjs. When reviewing a snapshot diff, verify it before running any command that replaces it.
 - The split passed 114 compiler tests and seven interpreter tests. All nine example and standard-library files compared against the prior compiler produced byte-identical JS and IR. Both bootstrap paths converged. Native compilation now resolves private record types in their declaring module.
 
 ## Standalone Linux x86-64 handoff
 
-- Read [the native guide](compiler/linux/README.md). The repository launcher `./am standalone ./sdk` builds the SDK in a new directory with C++17, static libraries, binutils and a seed. Use `compiler/linux/test.sh ./sdk` alongside the original compiler tests. Leave built SDKs out of Git.
+- Read [the native guide](docs/native.md). The repository launcher `./am standalone ./sdk` builds the SDK in a new directory with C++17, static libraries, binutils and a seed. Use `tests/native.sh ./sdk` alongside the original compiler tests. Leave built SDKs out of Git.
 - The compiler and x86-64 emitter are AMLang. The launcher, linker and runtime use C++. Inspect X64Expressions.am, X64Statements.am and X64Functions.am. Keep bootstrap and runtime symbol names synchronized. Regenerate the bundled Node compiler after AMLang changes.
 - The isolated suite compared successive native compilers, rebuilt a source edit beyond the seed grammar, checked typed IR and JS against Node, and exercised failures. All 114 earlier compiler tests and seven Rust tests passed. These checks cover examples and specific boundaries. The SDK does not implement the whole Node CLI.
 - Next, profile self-compilation, strengthen memory and Unicode tests, and compare checked arithmetic across all three backends. The new emitter uses a boxed value stack. Treat the prior search speedups as specific to the Node and Rust targets.
+
+## Repository cleanup handoff
+
+- Replayed on top of the 0.1 preview (ee871c0). Removed about 230 tracked Cargo build files and the REPL history. Archived the original Rust interpreter, Cargo project and interpreter-only examples at the `legacy-interpreter` tag (7ba9268; the interpreter is unchanged after it). The seed and the lexer it reuses live in bootstrap/.
+- Parts accept dotted names that map to subfolders (`part backend.x64.X64Functions;`). The front end and the seed both support them. Each segment must be an identifier, so a part cannot leave the root's folder. Five tests cover the rule.
+- The compiler moved into frontend/, analysis/ and backend/. Node tooling moved to tools/, runtimes and host primitives to runtime/node and runtime/linux, tests (including tests/standard.am) to tests/, documentation to docs/ and all examples and their data to examples/.
+- The regenerated compiler differs from the pre-move one only in a comment inside the linked runtime/node/system.cjs, and a fresh native SDK produced a byte-identical amc. verify-compiler passed, 151 of 153 compiler tests passed with 2 Wasm skips (no wasm32 target installed), tests/native.sh passed, and the AMLANG_SDK standard-library run passed 32 of 32.
+- Next: add CI that runs verify-compiler, `node am.cjs test`, `./am standalone`, tests/native.sh and the AMLANG_SDK standard-library tests on every push. Include benchmarks/run.cjs and a native arithmetic loop as tracked (not gating) timings, since the native backend slowed by about 30% during 0.1 without anyone noticing.
+

@@ -4,8 +4,9 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { compiler, source, out, temporary, invoke, compile, intermediate } = require("./compiler/host.cjs");
-const dir = path.join(__dirname, "compiler");
+const { compiler, source, out, temporary, invoke, compile, intermediate } = require("./tools/host.cjs");
+const tools = path.join(__dirname, "tools");
+const testDir = path.join(__dirname, "tests");
 const usage = [
     "node am.cjs run <source.am> [arguments...]",
     "node am.cjs check <source.am> [--strict]",
@@ -26,7 +27,7 @@ const usage = [
 ].join("\n");
 
 function native(file, target, trust, wasm = false) {
-    const code = require("./compiler/native.cjs").lower(intermediate(file), trust, wasm);
+    const code = require("./tools/native.cjs").lower(intermediate(file), trust, wasm);
     temporary(temp => {
         const rs = path.join(temp, "program.rs");
         const exe = path.join(temp, process.platform === "win32" ? "program.exe" : "program");
@@ -43,7 +44,7 @@ function competition(file, name, mode, cases, target) {
         const tuning = mode === "tune";
         const code = compile(file, compiler, tuning ? "tune" : "probe");
         fs.writeFileSync(probe, code);
-        const args = [path.join(dir, "compete.cjs"), probe, name, mode];
+        const args = [path.join(tools, "compete.cjs"), probe, name, mode];
         if (cases) args.push(path.resolve(cases));
         const proc = spawnSync(process.execPath, args, {
             stdio:["ignore","pipe","inherit"], encoding:"utf8", timeout:30000, maxBuffer:16*1024*1024
@@ -70,7 +71,7 @@ function competition(file, name, mode, cases, target) {
     });
 }
 function bootstrap(mode) {
-    return require("./compiler/bootstrap.cjs").build(mode);
+    return require("./tools/bootstrap.cjs").build(mode);
 }
 function main([command, file, ...args]) {
     if (!command || command === "--help" || command === "help") return console.log(usage);
@@ -80,8 +81,8 @@ function main([command, file, ...args]) {
     }
     if (command === "test" && !file) {
         bootstrap("bootstrap");
-        const tests = ["test.cjs", "parts.test.cjs", "stdlib.test.cjs"];
-        return invoke(process.execPath, ["--test", ...tests.map(file => path.join(dir, file))], true);
+        const tests = ["compiler.test.cjs", "parts.test.cjs", "stdlib.test.cjs"];
+        return invoke(process.execPath, ["--test", ...tests.map(file => path.join(testDir, file))], true);
     }
     const trust = ["build", "native", "tune"].includes(command) && args.at(-1) === "--trust-variants";
     if (trust) args.pop();
@@ -98,7 +99,7 @@ function main([command, file, ...args]) {
     }
     if (!fs.existsSync(compiler)) bootstrap("bootstrap");
     if (command === "ir") return console.log(JSON.stringify(intermediate(file), null, 2));
-    if (command === "python") return require("./compiler/python.cjs").build(intermediate(file), args[0], temporary, invoke);
+    if (command === "python") return require("./tools/python.cjs").build(intermediate(file), args[0], temporary, invoke);
     if (command === "wasm") {
         if (!args[0].endsWith(".wasm")) throw new Error("Expected a .wasm filename");
         return native(file, args[0], false, true);
@@ -108,7 +109,7 @@ function main([command, file, ...args]) {
     if (command === "compete" || command === "verify") return competition(file, args[0], command, args[1]);
     if (command === "check") {
         const program = intermediate(file, strict);
-        require("./compiler/analyze.cjs").check(program);
+        require("./tools/analyze.cjs").check(program);
         if (!program.entry && program.exports.length) {
             const lib = compile(file, compiler, "library");
             return temporary(temp => {

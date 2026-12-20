@@ -21,7 +21,7 @@ function main(): void {
 }
 ```
 
-Save as `sum.am`. Run `printf '12\n-3\n' | ./am run sum.am` to print `9`. For the full examples see [review](../compiler/examples/review.am), [rollup](../compiler/examples/rollup.am) and [rank](../compiler/examples/rank.am). [The executable tests](../compiler/tests/standard.am) include invalid inputs.
+Save as `sum.am`. Run `printf '12\n-3\n' | ./am run sum.am` to print `9`. For the full examples see [review](../examples/review.am), [rollup](../examples/rollup.am) and [rank](../examples/rank.am). [The executable tests](../tests/standard.am) include invalid inputs.
 
 ## Commands and files
 

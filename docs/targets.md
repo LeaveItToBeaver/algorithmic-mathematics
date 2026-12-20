@@ -4,7 +4,7 @@ All commands start in the repository root. Build outputs must be new paths. Keep
 
 | Target | Coverage | Execution dependency |
 | --- | --- | --- |
-| [Standalone SDK](linux/README.md) `am build` | Native compiler, records, dynamic lists, checked algorithms and tests | Linux x86-64 executable |
+| [Standalone SDK](native.md) `am build` | Native compiler, records, dynamic lists, checked algorithms and tests | Linux x86-64 executable |
 | Node driver `run`, `build` | Full compiler preview, dynamic values and legacy math subset | Node |
 | `library` | Node functions from a root `export` declaration | Node |
 | `native` | Checked integer subset, selected strings, arrays, immutable records, algorithms and control flow | Host executable, no Node |
@@ -14,7 +14,7 @@ All commands start in the repository root. Build outputs must be new paths. Keep
 ### Node
 
 ```sh
-node am.cjs library compiler/examples/search.am search.cjs
+node am.cjs library examples/search.am search.cjs
 node -e 'const {hasValue} = require("./search.cjs"); console.log(hasValue([1,2,3], 2))'
 ```
 
@@ -32,8 +32,8 @@ The returned object has `ok` set to true, `indices` equal to `[1, 0]` and an emp
 ### Native executables via Rust
 
 ```sh
-node am.cjs check compiler/examples/stats.am --strict
-node am.cjs native compiler/examples/stats.am stats
+node am.cjs check examples/stats.am --strict
+node am.cjs native examples/stats.am stats
 ./stats
 ```
 
@@ -47,7 +47,7 @@ The native subset excludes dynamic values, floating-point division and powers, m
 
 ```sh
 rustup target add wasm32-unknown-unknown
-node am.cjs wasm compiler/examples/gcd.am gcd.wasm
+node am.cjs wasm examples/gcd.am gcd.wasm
 node -e 'const bytes = require("node:fs").readFileSync("gcd.wasm"); const {exports: api} = new WebAssembly.Instance(new WebAssembly.Module(bytes)); console.log(api.am_gcd(48n, 18n))'
 ```
 
@@ -56,7 +56,7 @@ Exported names carry an `am_` prefix. Pass and receive i64 values as JS BigInts.
 ### Python
 
 ```sh
-node am.cjs python compiler/examples/gcd.am number_theory
+node am.cjs python examples/gcd.am number_theory
 python3 -c 'import number_theory as am; print(am.gcd(48, 18))'
 ```
 

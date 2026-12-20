@@ -257,7 +257,7 @@ function $tests(tests) {
     if (passed !== tests.length) process.exitCode = 1;
 }
 
-// Private host operations behind std/*.am. Keep compiler/linux/system.hpp
+// Private host operations behind std/*.am. Keep runtime/linux/system.hpp
 // in sync. Scalar validation, parsing and CLI policy live in AMLang.
 const $strings = items => $snapshot(items, "List:String");
 const $decode = bytes => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);

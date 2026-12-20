@@ -29,7 +29,7 @@ Results below use the median of three harness runs per revision on Linux x86-64,
 | [Rust partition_point](hot.rs) | 2.023 | 0.751 |
 | [JavaScript lower bound](hot.cjs) | 7.353 | 2.388 |
 
-The handwritten programs assume sorted input and run one search. Checked AMLang compares each eligible variant result with the reference, which can now use an [index of first occurrences](../compiler/ADAPTIVE.md#when-a-loop-becomes-an-index). The index trades memory and construction time for cheaper repeated access to the same immutable snapshot. It is independent of the binary search. Each call from JavaScript with a mutable array makes a fresh snapshot, so batch work inside AMLang to reuse the index.
+The handwritten programs assume sorted input and run one search. Checked AMLang compares each eligible variant result with the reference, which can now use an [index of first occurrences](../docs/adaptive.md#when-a-loop-becomes-an-index). The index trades memory and construction time for cheaper repeated access to the same immutable snapshot. It is independent of the binary search. Each call from JavaScript with a mutable array makes a fresh snapshot, so batch work inside AMLang to reuse the index.
 
 ## Whole processes
 
@@ -44,7 +44,7 @@ The handwritten programs assume sorted input and run one search. Checked AMLang 
 
 For context, [handwritten Rust](search.rs) took 4.937 ms and [handwritten JavaScript](search.cjs) took 89.985 ms alongside the updated [AMLang program](search.am). Small differences in process timing can reverse from run to run. `--trust-variants` skips candidate comparison and carries a correctness risk.
 
-These are search measurements on one shared machine. They do not establish a general language ranking. A checksum can hide individual errors. See [the compiler suite](../compiler/test.cjs) for per-query comparisons and negative tests. Use `node am.cjs compete std/Search.am indexOf` to time the original reference loop and guarded candidate on eligible Node rows separately.
+These are search measurements on one shared machine. They do not establish a general language ranking. A checksum can hide individual errors. See [the compiler suite](../tests/compiler.test.cjs) for per-query comparisons and negative tests. Use `node am.cjs compete std/Search.am indexOf` to time the original reference loop and guarded candidate on eligible Node rows separately.
 
 ## Checked feed ranking
 
@@ -63,4 +63,4 @@ One local run with Node 24.24.0, default flags and an Intel Xeon Platinum 8573C 
 
 The first ascending K=50 implementation took about 15,729 µs on this machine. The revision walks equal-score runs in order, caches the cutoff for unsorted selection and avoids constructing a diagnostic string for every accepted integer. Multiple changes landed together. Isolate their effects before attributing the entire improvement to one optimization.
 
-The specialized JS loop wins most random cases. Profile validation and integer-buffer access, try a checked reusable snapshot, then retest with independent score distributions and hardware. The `position` algorithm's ordered variant is checked separately with `./am verify std/Ranking.am position compiler/examples/ranking.domains.json`. These measurements concern `top` on Node. They do not establish a speedup for automatic variant selection or the Linux emitter.
+The specialized JS loop wins most random cases. Profile validation and integer-buffer access, try a checked reusable snapshot, then retest with independent score distributions and hardware. The `position` algorithm's ordered variant is checked separately with `./am verify std/Ranking.am position examples/ranking.domains.json`. These measurements concern `top` on Node. They do not establish a speedup for automatic variant selection or the Linux emitter.

@@ -4,7 +4,7 @@
 
 ## Goal
 
-Make clear, familiar code useful for real programs. Let developers add explicit types, contracts and faster implementations while keeping observable results and safety checks. Keep the native compiler able to rebuild itself. [DESIGN.md](DESIGN.md) defines the longer-term principles and [AGENTS.md](AGENTS.md) covers contribution and bootstrap rules.
+Make clear, familiar code useful for real programs. Let developers add explicit types, contracts and faster implementations while keeping observable results and safety checks. Keep the native compiler able to rebuild itself. [DESIGN.md](docs/DESIGN.md) defines the longer-term principles and [AGENTS.md](AGENTS.md) covers contribution and bootstrap rules.
 
 ## Execution plan
 
@@ -26,8 +26,8 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 | Deliverable | Current evidence |
 | --- | --- |
 | 0.1 A | Import aliases, privacy, record identity, forbidden writes, arithmetic overflow and dynamic-type rejection have positive and negative tests. |
-| 0.1 B | [review.am](compiler/examples/review.am) accepts Git numstat input through stdin or a file. Both targets reported 17 files, +1,576 and −16 for the same saved diff. CLI tests cover separate output streams, status, environment, invalid UTF-8 and exclusive creation. |
-| 0.1 C | [rollup.am](compiler/examples/rollup.am) totals integer cents from CSV into JSON. [rank.am](compiler/examples/rank.am) selects the best K records from newline-delimited JSON. Shared tests cover Unicode, malformed inputs, immutable snapshots, maps, sets and patterns. Process capture and optional curl-backed GET have integration tests, including a loopback server. |
+| 0.1 B | [review.am](examples/review.am) accepts Git numstat input through stdin or a file. Both targets reported 17 files, +1,576 and −16 for the same saved diff. CLI tests cover separate output streams, status, environment, invalid UTF-8 and exclusive creation. |
+| 0.1 C | [rollup.am](examples/rollup.am) totals integer cents from CSV into JSON. [rank.am](examples/rank.am) selects the best K records from newline-delimited JSON. Shared tests cover Unicode, malformed inputs, immutable snapshots, maps, sets and patterns. Process capture and optional curl-backed GET have integration tests, including a loopback server. |
 | 0.1 D | The Linux SDK ships matching runtime components, compiler sources, std, examples and tests. Check the archive and rebuild as described below. Keep binary artifacts out of Git. |
 | 0.2 started | [Ranking](std/Ranking.am) is a checked computational library with a frozen JS record interface. Typed inputs reject invalid scores. Negative and oversized counts produce recoverable results through `tryTop`. Mutation and lookalike records have regression tests. |
 | 0.3 experiment | The two runtimes agree with an independent full sort on 256 generated inputs. The ordered `position` variant matched 25 eligible calls among 70 finite combinations, with 32 precondition exclusions. The separate `top` implementation uses ordered runs, insertion or a bounded heap. See the [benchmark and tradeoffs](benchmarks/README.md#checked-feed-ranking). |
@@ -36,7 +36,7 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 
 The compiler suite passed 148 tests, including Python and Wasm, with zero skips. The Linux integration suite passed 32 tests without a usable PATH in the child processes. The shared AMLang standard-library file has 12 named groups. The Linux harness checks successive compiler bytes, a source edit, output protection, strictness and failure behavior. Keep the suite counts separate because some cases overlap.
 
-From a clean checkout, use new output paths. The compiler suite requires Rust with the wasm32-unknown-unknown standard library, Python 3 and Node. The optional HTTP integration test requires /usr/bin/curl. See [native build prerequisites](compiler/linux/README.md).
+From a clean checkout, use new output paths. The compiler suite requires Rust with the wasm32-unknown-unknown standard library, Python 3 and Node. The optional HTTP integration test requires /usr/bin/curl. See [native build prerequisites](docs/native.md).
 
 ```sh
 ./am verify-compiler
@@ -44,13 +44,13 @@ From a clean checkout, use new output paths. The compiler suite requires Rust wi
 ./am rebuild
 ./am verify-compiler
 ./am standalone ./sdk
-compiler/linux/test.sh ./sdk
-AMLANG_SDK=./sdk node --test compiler/stdlib.test.cjs
-./am verify std/Ranking.am position compiler/examples/ranking.domains.json
+tests/native.sh ./sdk
+AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs
+./am verify std/Ranking.am position examples/ranking.domains.json
 node benchmarks/ranking.cjs
 ```
 
-From the extracted Linux archive, run the following before sharing a build.
+From the extracted Linux archive, run the following before sharing a build. These paths describe the 0.1 archive. Repackage future archives to mirror the repository layout (tests/standard.am rather than compiler/tests/standard.am).
 
 ```sh
 sha256sum -c SHA256SUMS

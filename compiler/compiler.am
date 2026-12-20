@@ -1,22 +1,23 @@
 // AMLang compiler entry point. The Rust seed accepts these parts in declaration order.
-part Model;
-part Lexer;
-part Builtins;
-part System;
-part Types;
-part Expressions;
-part Statements;
-part Declarations;
-part Scans;
-part Interfaces;
-part Modules;
-part Strict;
-part JsExpressions;
-part JsStatements;
-part JsFunctions;
-part X64Expressions;
-part X64Statements;
-part X64Functions;
+// A dotted name is a path: frontend.Lexer is frontend/Lexer.am.
+part frontend.Model;
+part frontend.Lexer;
+part frontend.Builtins;
+part frontend.System;
+part frontend.Types;
+part frontend.Expressions;
+part frontend.Statements;
+part frontend.Declarations;
+part analysis.Scans;
+part frontend.Interfaces;
+part frontend.Modules;
+part analysis.Strict;
+part backend.js.JsExpressions;
+part backend.js.JsStatements;
+part backend.js.JsFunctions;
+part backend.x64.X64Expressions;
+part backend.x64.X64Statements;
+part backend.x64.X64Functions;
 
 function compile(path: string, source: string, mode: string): string {
     const program = Program(list(), list(), "");

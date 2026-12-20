@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { temporary, compile, out } = require("./host.cjs");
+const { temporary, compile, out } = require("../tools/host.cjs");
 const root = path.dirname(__dirname);
 const cli = path.join(root, "am.cjs");
 
@@ -87,20 +87,21 @@ function copy(dir, files) {
 }
 
 test("bundled compiler runs without a seed, compiler sources, Rust or build output writes", () => temporary(dir => {
-    copy(dir,["am.cjs","compiler/host.cjs","compiler/runtime.cjs","compiler/system.cjs","compiler/out/amc.cjs",
-        "compiler/examples/stats.am","std/Stats.am","std/Search.am"]);
+    copy(dir,["am.cjs","tools/host.cjs","runtime/node/runtime.cjs","runtime/node/system.cjs","compiler/out/amc.cjs",
+        "examples/stats.am","std/Stats.am","std/Search.am"]);
     const bundled = path.join(dir,"compiler/out/amc.cjs");
     const before = fs.statSync(bundled).mtimeMs;
     const env = {...process.env,PATH:dir};
-    assert.equal(ok(run(dir,["am.cjs","run","compiler/examples/stats.am"],env)),"100\n12\n3\n8");
+    assert.equal(ok(run(dir,["am.cjs","run","examples/stats.am"],env)),"100\n12\n3\n8");
     assert.deepEqual(fs.readdirSync(path.dirname(bundled)),["amc.cjs"]);
     assert.equal(fs.statSync(bundled).mtimeMs,before);
 }));
 
 test("verification neither executes nor replaces a mismatched snapshot", () => temporary(dir => {
-    copy(dir,["am.cjs","compiler/host.cjs","compiler/bootstrap.cjs","compiler/runtime.cjs","compiler/system.cjs",
+    copy(dir,["am.cjs","tools/host.cjs","tools/bootstrap.cjs","runtime/node/runtime.cjs","runtime/node/system.cjs",
         "bootstrap/seed.rs","bootstrap/lexer.rs","bootstrap/token.rs","compiler/out/amc.cjs",
-        ...fs.readdirSync(__dirname).filter(file => file.endsWith(".am")).map(file => "compiler/"+file)]);
+        ...fs.readdirSync(path.join(root,"compiler"),{recursive:true})
+            .filter(file => file.endsWith(".am")).map(file => path.join("compiler",file))]);
     const bundled = path.join(dir,"compiler/out/amc.cjs");
     const marker = 'require("node:fs").writeFileSync("executed", "unexpected");';
     fs.writeFileSync(bundled,marker);

@@ -34,8 +34,8 @@ From the repository root, use a new directory. The initial build uses a C++17 co
 
 ```sh
 ./am standalone ./sdk
-compiler/linux/test.sh ./sdk
-./sdk/am run compiler/examples/hello.am Jason
+tests/native.sh ./sdk
+./sdk/am run examples/hello.am Jason
 AMLANG_SEED="$PWD/sdk/amc" ./am standalone ./second-sdk
 cmp ./sdk/amc ./second-sdk/amc
 ```
@@ -44,15 +44,15 @@ The test harness drives the SDK with an empty environment and a nonexistent PATH
 
 ## Standard library checks
 
-The [API guide](../../std/README.md) covers the 18 public modules and their limits. A new SDK includes the entire `std` directory. Keep it matched to the compiler and runtime. The optional HTTP adapter uses curl only when invoked. The native CLI examples, compiler and its tests need no network.
+The [API guide](../std/README.md) covers the 18 public modules and their limits. A new SDK includes the entire `std` directory. Keep it matched to the compiler and runtime. The optional HTTP adapter uses curl only when invoked. The native CLI examples, compiler and its tests need no network.
 
-From a repository checkout, `AMLANG_SDK=./sdk node --test compiler/stdlib.test.cjs` runs the same fixture suite against the Linux SDK with no usable PATH in compiled programs. The harness itself uses Node. The standalone `am test compiler/tests/standard.am` runs directly on the SDK without Node.
+From a repository checkout, `AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs` runs the same fixture suite against the Linux SDK with no usable PATH in compiled programs. The harness itself uses Node. The standalone `am test tests/standard.am` runs directly on the SDK without Node.
 
 ## What is self-hosted
 
-The front end in [compiler.am](../compiler.am) parses and checks the same source files as the existing Node path. [X64Expressions.am](../X64Expressions.am), [X64Statements.am](../X64Statements.am) and [X64Functions.am](../X64Functions.am) generate AMD64 instructions for calls, branches, loops, short-circuiting and returns. The System V calling convention carries arguments to runtime primitives. A separate value stack and local frames hold AMLang values. The original algorithm runs in checked mode, followed by the first eligible variant. A disagreement fails the program.
+The front end in [compiler.am](../compiler/compiler.am) parses and checks the same source files as the existing Node path. [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am) and [X64Functions.am](../compiler/backend/x64/X64Functions.am) generate AMD64 instructions for calls, branches, loops, short-circuiting and returns. The System V calling convention carries arguments to runtime primitives. A separate value stack and local frames hold AMLang values. The original algorithm runs in checked mode, followed by the first eligible variant. A disagreement fails the program.
 
-The AM64-1 object format contains hex instruction bytes, named labels, 32-bit immediates, relative relocations and literal data. [link.hpp](link.hpp) resolves references and fills the reserved executable section of the matched runtime image at build time. [driver.cpp](driver.cpp) runs the companion compiler and handles output and process management. [runtime.cpp](runtime.cpp) and [value.hpp](value.hpp) implement checked values, arrays, records, strings and host operations. These support components are compiled from C++ when creating the SDK. Rebuilding amc reuses them unchanged.
+The AM64-1 object format contains hex instruction bytes, named labels, 32-bit immediates, relative relocations and literal data. [link.hpp](../runtime/linux/link.hpp) resolves references and fills the reserved executable section of the matched runtime image at build time. [driver.cpp](../runtime/linux/driver.cpp) runs the companion compiler and handles output and process management. [runtime.cpp](../runtime/linux/runtime.cpp) and [value.hpp](../runtime/linux/value.hpp) implement checked values, arrays, records, strings and host operations. These support components are compiled from C++ when creating the SDK. Rebuilding amc reuses them unchanged.
 
 ## Preview limits
 

@@ -1,5 +1,5 @@
 #pragma once
-// Linux counterparts of compiler/system.cjs. Return typed snapshots so a
+// Linux counterparts of runtime/node/system.cjs. Return typed snapshots so a
 // dynamically typed alias cannot mutate an array produced by the library.
 #include <chrono>
 #include <ctime>

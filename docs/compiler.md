@@ -1,19 +1,19 @@
 # AMLang compiler · 0.1 preview
 
-Start with ordinary functions, loops and arrays. Add types and contracts where a value has to satisfy a particular rule. The [compiler](compiler.am) uses the same syntax as the [examples](examples).
+Start with ordinary functions, loops and arrays. Add types and contracts where a value has to satisfy a particular rule. The [compiler](../compiler/compiler.am) uses the same syntax as the [examples](../examples).
 
-[Standard library](../std/README.md) · [Adaptive algorithms](ADAPTIVE.md) · [Targets and interop](TARGETS.md) · [Language charter](../DESIGN.md)
+[Standard library](../std/README.md) · [Adaptive algorithms](adaptive.md) · [Targets and interop](targets.md) · [Language charter](DESIGN.md)
 
-The [standalone Linux x86-64 SDK](linux/README.md) can build this compiler from AMLang sources without Node or Rust. The Node commands below remain available for other platforms and the broader tooling suite.
+The [standalone Linux x86-64 SDK](native.md) can build this compiler from AMLang sources without Node or Rust. The Node commands below remain available for other platforms and the broader tooling suite.
 
 ## First run with Node
 
 Use Node.js 22 or 24 from the repository root. The checked-in compiler runs immediately. The examples below require no Rust or npm install.
 
 ```sh
-node am.cjs run compiler/examples/hello.am Jason
-node am.cjs run compiler/examples/gcd.am
-node am.cjs run compiler/examples/cart.am
+node am.cjs run examples/hello.am Jason
+node am.cjs run examples/gcd.am
+node am.cjs run examples/cart.am
 node am.cjs run examples/notation/Main.am
 ```
 
@@ -29,8 +29,8 @@ Total in cents: 900
 `run`, `check` and `build` use `compiler/out/amc.cjs`. If that file is missing, the driver attempts a Rust bootstrap. After editing compiler sources, run `node am.cjs rebuild` to apply changes. Only run trusted programs. They inherit Node's file access and process privileges.
 
 ```sh
-node am.cjs check compiler/examples/cart.am
-node am.cjs build compiler/examples/cart.am cart.cjs
+node am.cjs check examples/cart.am
+node am.cjs build examples/cart.am cart.cjs
 node cart.cjs
 ```
 
@@ -91,9 +91,9 @@ Contracts use `requires(condition)` and `ensures(condition)` after the signature
 ### Check, inspect and test
 
 ```sh
-node am.cjs check compiler/examples/ledger.am --strict
-node am.cjs ir compiler/examples/ledger.am
-node am.cjs test compiler/examples/ledger.am
+node am.cjs check examples/ledger.am --strict
+node am.cjs ir examples/ledger.am
+node am.cjs test examples/ledger.am
 ```
 
 On Node, `check` also examines straight-line statements before the first control-flow boundary in each function. A direct call such as `withdraw(100, 150)` in the ledger example fails its second precondition at check time. The conservative evaluator tracks immutable scalar constants, selected integer operations and typed list lengths. It can also reject known negative unsigned inputs, integer overflow and out-of-range constant indices. Unknown facts retain runtime checks. This extra analysis runs in the check command. It never runs user functions. The shared AMLang `--strict` pass on Node and Linux rejects dynamic bindings, parameters, expressions and bare arrays, with an exception for the entry point's implicit return type.
@@ -119,7 +119,7 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 ### Modules
 
-Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.sum, Stats.maximum, Stats.countEqual` for unqualified calls. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](examples/stats.am). The [adaptive guide](ADAPTIVE.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](ADAPTIVE.md#when-a-loop-becomes-an-index).
+Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.sum, Stats.maximum, Stats.countEqual` for unqualified calls. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](../examples/stats.am). The [adaptive guide](adaptive.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](adaptive.md#when-a-loop-becomes-an-index).
 
 A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records may contain only read-only scalar and typed-array fields. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/notation/Main.am).
 
@@ -153,30 +153,30 @@ Use parts for code that shares a module's private records, imports and names. Us
 
 ## Where to make changes
 
-Start at [compiler.am](compiler.am) for the source list, output modes and entry point. Each part is compiled as AMLang.
+Start at [compiler.am](../compiler/compiler.am) for the source list, output modes and entry point. Each part is compiled as AMLang.
 
 | Change | Source |
 | --- | --- |
-| Records shared by the parser and typed intermediate representation | [Model.am](Model.am) |
-| Tokenization, cursor operations and error locations | [Lexer.am](Lexer.am) |
-| Builtins and private standard-library signatures | [Builtins.am](Builtins.am), [System.am](System.am) |
-| Shared strict type checks and module interfaces | [Strict.am](Strict.am), [Interfaces.am](Interfaces.am) |
-| Public modules and host primitives | [std](../std/README.md), [system.cjs](system.cjs), [system.hpp](linux/system.hpp), [collections.hpp](linux/collections.hpp), [process.hpp](linux/process.hpp) |
-| Bindings, type conversions, operator rules and field types | [Types.am](Types.am) |
-| Operator precedence, calls and indexing | [Expressions.am](Expressions.am) |
-| Control flow, assignments and return paths | [Statements.am](Statements.am) |
-| Signatures, records, contracts and variants | [Declarations.am](Declarations.am) |
-| Import resolution and the two passes across source files | [Modules.am](Modules.am) |
-| Recognition of optimizable search loops | [Scans.am](Scans.am) |
-| JavaScript generation | [JsExpressions.am](JsExpressions.am), [JsStatements.am](JsStatements.am), [JsFunctions.am](JsFunctions.am) |
-| Native AMD64 generation | [X64Expressions.am](X64Expressions.am), [X64Statements.am](X64Statements.am), [X64Functions.am](X64Functions.am) |
-| Static runtime, linker and SDK | [Linux guide](linux/README.md) |
-| Native Rust generation and foreign interfaces | [native.cjs](native.cjs), [python.cjs](python.cjs) |
-| Node invocation, runtime and compiler builds | [host.cjs](host.cjs), [runtime.cjs](runtime.cjs), [bootstrap.cjs](bootstrap.cjs) |
+| Records shared by the parser and typed intermediate representation | [Model.am](../compiler/frontend/Model.am) |
+| Tokenization, cursor operations and error locations | [Lexer.am](../compiler/frontend/Lexer.am) |
+| Builtins and private standard-library signatures | [Builtins.am](../compiler/frontend/Builtins.am), [System.am](../compiler/frontend/System.am) |
+| Shared strict type checks and module interfaces | [Strict.am](../compiler/analysis/Strict.am), [Interfaces.am](../compiler/frontend/Interfaces.am) |
+| Public modules and host primitives | [std](../std/README.md), [system.cjs](../runtime/node/system.cjs), [system.hpp](../runtime/linux/system.hpp), [collections.hpp](../runtime/linux/collections.hpp), [process.hpp](../runtime/linux/process.hpp) |
+| Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
+| Operator precedence, calls and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
+| Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
+| Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |
+| Import resolution and the two passes across source files | [Modules.am](../compiler/frontend/Modules.am) |
+| Recognition of optimizable search loops | [Scans.am](../compiler/analysis/Scans.am) |
+| JavaScript generation | [JsExpressions.am](../compiler/backend/js/JsExpressions.am), [JsStatements.am](../compiler/backend/js/JsStatements.am), [JsFunctions.am](../compiler/backend/js/JsFunctions.am) |
+| Native AMD64 generation | [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am), [X64Functions.am](../compiler/backend/x64/X64Functions.am) |
+| Static runtime, linker and SDK | [Linux guide](native.md) |
+| Native Rust generation and foreign interfaces | [native.cjs](../tools/native.cjs), [python.cjs](../tools/python.cjs) |
+| Node invocation, runtime and compiler builds | [host.cjs](../tools/host.cjs), [runtime.cjs](../runtime/node/runtime.cjs), [bootstrap.cjs](../tools/bootstrap.cjs) |
 
 ## How bootstrapping works
 
-A fresh checkout ships [amc.cjs](out/amc.cjs), the generated compiler with its runtime. It is the only tracked file in `compiler/out/`. Treat it as executable code. The command for checking it from source is `node am.cjs verify-compiler`. It needs Node and rustc with edition 2024 support.
+A fresh checkout ships [amc.cjs](../compiler/out/amc.cjs), the generated compiler with its runtime. It is the only tracked file in `compiler/out/`. Treat it as executable code. The command for checking it from source is `node am.cjs verify-compiler`. It needs Node and rustc with edition 2024 support.
 
 1. The driver builds [seed.rs](../bootstrap/seed.rs) with rustc. This small translator uses the original interpreter's [Rust lexer](../bootstrap/lexer.rs) to read the root's part list and translate the trusted compiler sources into stage 1 JavaScript.
 2. Stage 1 runs on Node and compiles the same AMLang sources into stage 2. Stage 2 repeats the process to produce stage 3.
@@ -187,9 +187,9 @@ A matching rebuild shows that the paths agree on these bytes. It cannot establis
 
 ### Removing host dependencies
 
-The Linux x86-64 SDK uses the same AMLang front end as the Node compiler and emits machine code directly. Its `amc` can compile its own sources repeatedly. The [standalone verification harness](linux/test.sh) also rebuilds a modified compiler to check that source edits take effect.
+The Linux x86-64 SDK uses the same AMLang front end as the Node compiler and emits machine code directly. Its `amc` can compile its own sources repeatedly. The [standalone verification harness](../tests/native.sh) also rebuilds a modified compiler to check that source edits take effect.
 
-A compiler rebuild reuses the SDK's native runtime and linker. Rebuilding those support components from source still needs C++ and binutils. Other architectures need their own backends. Keep the original Rust and Node bootstrap for recovery and cross-checks. See [the native implementation notes](linux/README.md#what-is-self-hosted).
+A compiler rebuild reuses the SDK's native runtime and linker. Rebuilding those support components from source still needs C++ and binutils. Other architectures need their own backends. Keep the original Rust and Node bootstrap for recovery and cross-checks. See [the native implementation notes](native.md#what-is-self-hosted).
 
 ### Changing the compiler
 
@@ -199,4 +199,4 @@ Add support for new syntax first, and rebuild before using the syntax in the com
 node am.cjs test
 ```
 
-This bootstraps from Rust and runs [the compiler suite](test.cjs) with [multi-file and distribution tests](parts.test.cjs) and [standard library checks](stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at the `legacy-interpreter` tag. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
+This bootstraps from Rust and runs [the compiler suite](../tests/compiler.test.cjs) with [multi-file and distribution tests](../tests/parts.test.cjs) and [standard library checks](../tests/stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at the `legacy-interpreter` tag. See [build targets](targets.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
