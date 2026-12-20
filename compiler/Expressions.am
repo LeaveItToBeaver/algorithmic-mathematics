@@ -55,11 +55,14 @@ function call(p, id): Expr {
     if (id == "push" || id == "pop") {
         if (len(args) > 0 && typedList(args[0].ty)) { diagnostic(p.path, p.source, start, "cannot mutate a typed array"); }
     }
-    let prefix = p.prefix;
     const imported = find(p.uses, id);
-    if (imported != false) { prefix = imported.target; }
-    if (def != false && def.kind == "builtin") { prefix = ""; }
-    return Expr(start, "call", ty, prefix + id, args);
+    if (imported != false) { return Expr(start, "call", ty, imported.target, args); }
+    if (def != false && def.kind == "builtin") {
+        if (id == "slice" && (args[0].ty == "String" || typedList(args[0].ty))) { ty = args[0].ty; }
+        if (slice(id, 0, 4) == "sys.") { return Expr(start, "host", ty, slice(id, 4, len(id)), args); }
+        return Expr(start, "call", ty, id, args);
+    }
+    return Expr(start, "call", ty, p.prefix + id, args);
 }
 
 function bracket(p): Expr {
@@ -124,6 +127,10 @@ function primary(p): Expr {
     }
     const id = name(p);
     if (peek(p) == "(") { return call(p, id); }
+    if (peek(p) == "." && p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "(") {
+        take(p);
+        return call(p, id + "." + name(p));
+    }
     const local = find(p.locals, id);
     if (local != false) { return Expr(start, "var", local.ty, id, list()); }
     if (contains(list("pi", "inf", "NaN"), id)) { return Expr(start, "constant", "Number", id, list()); }

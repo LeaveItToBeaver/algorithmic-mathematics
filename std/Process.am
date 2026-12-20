@@ -1,0 +1,19 @@
+module Process
+import std.Text
+export Exit, run
+
+// No PATH search. Inherit standard streams and environment. No shell command
+// construction or interpolation. Only run programs and arguments you trust.
+record Exit(started: boolean, ok: boolean, status: int, error: string);
+function run(file: string, arguments: Array<string>): Exit {
+    if (!contains(file, "/") || contains(file, Text.character(0))) {
+        return Exit(false, false, -1, "expected an explicit executable path");
+    }
+    for (const value of arguments) {
+        if (contains(value, Text.character(0))) { return Exit(false, false, -1, "invalid argument"); }
+    }
+    const code = sys.run(file, arguments);
+    if (code < 0) { return Exit(false, false, -1, "cannot start " + file); }
+    if (code != 0) { return Exit(true, false, code, "child status " + text(code)); }
+    return Exit(true, true, 0, "");
+}

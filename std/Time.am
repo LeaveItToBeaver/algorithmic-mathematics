@@ -1,0 +1,9 @@
+module Time
+export now, monotonic, isoUtc
+
+function now(): uint { return sys.clock(false); }
+function monotonic(): uint { return sys.clock(true); }
+function isoUtc(milliseconds: uint): string {
+    if (milliseconds > 253402300799999) { fail("expected a timestamp in years 1970..9999"); }
+    return sys.iso(milliseconds);
+}

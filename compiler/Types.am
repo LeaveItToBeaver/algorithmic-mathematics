@@ -14,8 +14,11 @@ function element(ty): string {
     if (typedList(ty)) { return slice(ty, 5, len(ty)); }
     return "Any";
 }
+function collection(ty): boolean {
+    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer"), ty);
+}
 function primitive(ty): boolean {
-    return typedList(ty) || numeric(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
+    return typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
 }
 function canonical(ty): string {
     if (ty == "int") { return "Z"; }
@@ -40,7 +43,9 @@ function typeName(ty): string {
 }
 function annotation(p, marker): string {
     if (!eat(p, marker)) { return "Any"; }
-    const ty = canonical(name(p));
+    let ty = name(p);
+    if (eat(p, ".")) { ty = ty + "." + name(p); }
+    ty = canonical(ty);
     if (ty == "List" && eat(p, "<")) {
         const item = canonical(name(p));
         if (!contains(list("Z", "N", "R", "Bool", "String"), item)) {
@@ -49,14 +54,15 @@ function annotation(p, marker): string {
         expect(p, ">");
         return "List:" + item;
     }
-    if (p.checking && !primitive(ty)) {
+    if (!primitive(ty)) {
         const def = find(p.defs, ty);
-        if (def == false || def.kind != "struct") { error(p, "unknown type " + ty); }
+        if (def != false && def.kind == "struct") { return def.ty; }
+        if (p.checking) { error(p, "unknown type " + ty); }
     }
     return ty;
 }
 function runtimeType(p, ty): string {
-    if (primitive(ty)) { return ty; }
+    if (primitive(ty) || contains(ty, "$")) { return ty; }
     return p.prefix + ty;
 }
 function checked(p, value, target, where): Expr {

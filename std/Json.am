@@ -1,0 +1,79 @@
+module Json
+import std.Arrays
+import std.Numbers
+import std.Set
+import std.Text
+export Document, tryParse, parse, get, asString, asInt, asBoolean, object, array
+part JsonStrings;
+part JsonReader;
+
+// Preserve numeric lexemes and the order of keys. Only immediate children
+// are materialized, so the caller can parse a nested value on demand.
+record Document(ok: boolean, kind: string, raw: string, keys: Array<string>,
+                values: Array<string>, error: string);
+record Reader(source: string, let pos: uint, let error: string,
+              keys: StringBuffer, values: StringBuffer);
+
+function reader(source: string): Reader {
+    return Reader(source, 0, "", Arrays.strings(), Arrays.strings());
+}
+function tryParse(source: string): Document {
+    const r = reader(source);
+    skipSpace(r);
+    const start = r.pos;
+    const kind = readValue(r, 0);
+    const end = r.pos;
+    skipSpace(r);
+    if (r.pos != len(source)) { reject(r, "trailing input"); }
+    if (r.error != "") { return Document(false, "", "", [], [], r.error); }
+    return Document(true, kind, slice(source, start, end), Arrays.toStrings(r.keys), Arrays.toStrings(r.values), "");
+}
+function parse(source: string): Document {
+    const doc = tryParse(source);
+    if (!doc.ok) { fail(doc.error); }
+    return doc;
+}
+// A missing key returns the empty string, distinct from JSON "" and null.
+function get(doc: Document, key: string): string {
+    if (doc.kind != "object") { fail("expected JSON object"); }
+    let i = 0;
+    while (i < len(doc.keys)) {
+        if (doc.keys[i] == key) { return doc.values[i]; }
+        i += 1;
+    }
+    return "";
+}
+function asString(raw: string): string {
+    const r = reader(raw);
+    skipSpace(r);
+    const value = readString(r);
+    skipSpace(r);
+    if (r.error != "" || r.pos != len(raw)) { fail("expected JSON string"); }
+    return value;
+}
+function asInt(raw: string): int {
+    const doc = parse(raw);
+    if (doc.kind != "number") { fail("expected JSON integer"); }
+    return Numbers.parseInt(doc.raw);
+}
+function asBoolean(raw: string): boolean {
+    const doc = parse(raw);
+    if (doc.kind != "boolean") { fail("expected JSON boolean"); }
+    return doc.raw == "true";
+}
+// Values are JSON tokens. quote(s) makes a string token, encode(xs) a typed array.
+function object(keys: Array<string>, values: Array<string>): string {
+    if (len(keys) != len(values)) { fail("JSON key/value count mismatch"); }
+    const members = Arrays.strings();
+    let i = 0;
+    while (i < len(keys)) {
+        Arrays.appendString(members, quote(keys[i]) + ":" + parse(values[i]).raw);
+        i += 1;
+    }
+    return parse("{" + join(Arrays.toStrings(members), ",") + "}").raw;
+}
+function array(values: Array<string>): string {
+    const members = Arrays.strings();
+    for (const item of values) { Arrays.appendString(members, parse(item).raw); }
+    return parse("[" + join(Arrays.toStrings(members), ",") + "]").raw;
+}

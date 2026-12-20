@@ -1,0 +1,45 @@
+// Host operations for the standard library. These names never enter the
+// global builtin list. Policies and public signatures belong in std/*.am.
+function systemBindings(defs) {
+    collectionBindings(defs);
+    builtin(defs, "sys.split", list("String", "String"), "List:String");
+    builtin(defs, "sys.lines", list("String"), "List:String");
+    builtin(defs, "sys.indexOf", list("String", "String", "N"), "Z");
+    builtin(defs, "sys.asciiCase", list("String", "Bool"), "String");
+    builtin(defs, "sys.codeUnit", list("String", "N"), "N");
+    builtin(defs, "sys.character", list("N"), "String");
+    builtin(defs, "sys.run", list("String", "List:String"), "Z");
+    builtin(defs, "sys.args", list(), "List:String");
+    builtin(defs, "sys.stdin", list(), "String");
+    builtin(defs, "sys.write", list("String", "Bool"), "Unit");
+    builtin(defs, "sys.exit", list("N"), "Unit");
+    builtin(defs, "sys.env", list("String", "String"), "String");
+    builtin(defs, "sys.tryRead", list("String"), "List:String");
+    builtin(defs, "sys.create", list("String", "String"), "String");
+    builtin(defs, "sys.isFile", list("String"), "Bool");
+    builtin(defs, "sys.entries", list("String"), "List:String");
+    builtin(defs, "sys.clock", list("Bool"), "N");
+    builtin(defs, "sys.iso", list("N"), "String");
+}
+
+function collectionBindings(defs) {
+    builtin(defs, "sys.newMap", list(), "StringMap");
+    builtin(defs, "sys.mapSize", list("StringMap"), "N");
+    builtin(defs, "sys.mapHas", list("StringMap", "String"), "Bool");
+    builtin(defs, "sys.mapSet", list("StringMap", "String", "String"), "Unit");
+    builtin(defs, "sys.mapGet", list("StringMap", "String", "String"), "String");
+    builtin(defs, "sys.mapRemove", list("StringMap", "String"), "Bool");
+    builtin(defs, "sys.mapKeys", list("StringMap"), "List:String");
+    builtin(defs, "sys.newSet", list(), "StringSet");
+    builtin(defs, "sys.setSize", list("StringSet"), "N");
+    builtin(defs, "sys.setHas", list("StringSet", "String"), "Bool");
+    builtin(defs, "sys.setAdd", list("StringSet", "String"), "Bool");
+    builtin(defs, "sys.setRemove", list("StringSet", "String"), "Bool");
+    builtin(defs, "sys.setValues", list("StringSet"), "List:String");
+    builtin(defs, "sys.newStrings", list(), "StringBuffer");
+    builtin(defs, "sys.appendString", list("StringBuffer", "String"), "Unit");
+    builtin(defs, "sys.strings", list("StringBuffer"), "List:String");
+    builtin(defs, "sys.newInts", list(), "IntBuffer");
+    builtin(defs, "sys.appendInt", list("IntBuffer", "Z"), "Unit");
+    builtin(defs, "sys.ints", list("IntBuffer"), "List:Z");
+}

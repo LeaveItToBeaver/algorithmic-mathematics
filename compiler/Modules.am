@@ -69,7 +69,13 @@ function header(p, modules, program) {
             }
             if (eat(p, "as")) { alias = name(p); }
             if (find(imports, alias) != false) { error(p, "duplicate import " + alias); }
-            dependency(p.path, id, modules, program);
+            const dep = dependency(p.path, id, modules, program);
+            let index = 0;
+            while (index < len(dep.exports)) {
+                const member = dep.exports[index];
+                importMember(p, dep, member, alias + "." + member.name);
+                index = index + 1;
+            }
             push(imports, Link(alias, id));
         } else if (eat(p, "use")) {
             let more = true;
@@ -82,8 +88,7 @@ function header(p, modules, program) {
                 const dep = find(modules, link.target);
                 const sig = find(dep.exports, id);
                 if (sig == false) { error(p, alias + " does not export " + id); }
-                declare(p, sig);
-                push(p.uses, Link(id, dep.name + "$"));
+                importMember(p, dep, sig, id);
                 more = eat(p, ",");
             }
         } else {
@@ -109,6 +114,10 @@ function unit(path, source, requested, modules, program) {
         if (id != requested) { error(p, "expected module " + requested); }
         p.prefix = id + "$";
     }
+    if (slice(id, 0, 4) == "std$" || (id != "" && arg(2) != ""
+        && sibling(path, id + ".am") == sibling(arg(2), id + ".am"))) {
+        systemBindings(p.defs);
+    }
     const current = Module(id, list(), false);
     push(modules, current);
     const exports = header(p, modules, program);
@@ -117,15 +126,7 @@ function unit(path, source, requested, modules, program) {
     while (i < len(exports)) {
         const key = exports[i];
         const sig = find(p.defs, key);
-        if (sig == false || sig.kind != "fn" || find(p.uses, key) != false) {
-            error(p, "expected a local function to export: " + key);
-        }
-        if (!primitive(sig.ty)) { error(p, "cannot export a local record type"); }
-        let j = 0;
-        while (j < len(sig.params)) {
-            if (!primitive(sig.params[j].ty)) { error(p, "cannot export a local record type"); }
-            j = j + 1;
-        }
+        checkExport(p, exports, sig, key);
         push(current.exports, sig);
         i = i + 1;
     }

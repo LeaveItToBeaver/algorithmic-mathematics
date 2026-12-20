@@ -1,0 +1,62 @@
+module Csv
+import std.Arrays
+import std.Text
+export Row, next, format
+
+// Consume one record. Advance by row.next, never by splitting on newlines.
+// At end of input, fields is empty. A blank record has one empty field.
+record Row(ok: boolean, fields: Array<string>, next: uint, error: string);
+
+function invalid(pos: uint, reason: string): Row {
+    return Row(false, [], pos, reason + " at offset " + text(pos));
+}
+function next(source: string, offset: uint): Row {
+    if (offset > len(source)) { return invalid(offset, "offset beyond input"); }
+    if (offset == len(source)) { return Row(true, [], offset, ""); }
+    const fields = Arrays.strings();
+    let i = offset;
+    let done = false;
+    while (!done) {
+        const quoted = i < len(source) && source[i] == "\"";
+        if (quoted) { i += 1; }
+        const start = i;
+        if (quoted) {
+            let closed = false;
+            while (i < len(source) && !closed) {
+                const mark = source[i] == "\"";
+                i += 1;
+                if (mark) {
+                    if (i < len(source) && source[i] == "\"") { i += 1; }
+                    else { closed = true; }
+                }
+            }
+            if (!closed) { return invalid(start - 1, "unterminated quoted field"); }
+            Arrays.appendString(fields, Text.replaceAll(slice(source, start, i - 1), "\"\"", "\""));
+        } else {
+            while (i < len(source) && !contains(",\r\n", source[i])) {
+                if (source[i] == "\"") { return invalid(i, "quote inside unquoted field"); }
+                i += 1;
+            }
+            Arrays.appendString(fields, slice(source, start, i));
+        }
+        if (i == len(source)) { done = true; }
+        else if (source[i] == ",") { i += 1; }
+        else if (source[i] == "\n" || source[i] == "\r") {
+            if (source[i] == "\r" && i + 1 < len(source) && source[i + 1] == "\n") { i += 1; }
+            i += 1;
+            done = true;
+        } else { return invalid(i, "expected comma or end of row"); }
+    }
+    return Row(true, Arrays.toStrings(fields), i, "");
+}
+function format(fields: Array<string>): string {
+    if (len(fields) == 0) { fail("CSV needs at least one field"); }
+    const parts = Arrays.strings();
+    for (const field of fields) {
+        if (contains(field, ",") || contains(field, "\"") || contains(field, "\n") ||
+            contains(field, "\r") || (len(fields) == 1 && field == "")) {
+            Arrays.appendString(parts, "\"" + Text.replaceAll(field, "\"", "\"\"") + "\"");
+        } else { Arrays.appendString(parts, field); }
+    }
+    return join(Arrays.toStrings(parts), ",");
+}

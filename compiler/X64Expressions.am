@@ -50,6 +50,9 @@ function xExpr(c, e) {
     else if (k == "check") {
         xExpr(c, a[0]);
         xString(c, "check", a[1]);
+    } else if (k == "host") {
+        xArgs(c, a);
+        xOp(c, "sys_" + v);
     } else if (k == "call") {
         xArgs(c, a);
         if (find(c.functions, v) != false) { xJump(c, "e8", "fn_" + v); }

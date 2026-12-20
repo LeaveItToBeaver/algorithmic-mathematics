@@ -33,6 +33,7 @@ function js(e): string {
         if (e.ty == "Z" && a[0].ty == "N") { return js(a[0]); }
         return "$check(" + js(a[0]) + "," + quote(a[1]) + "," + quote(v) + ")";
     }
+    if (k == "host") { return "$sys." + v + "(" + jsArgs(a) + ")"; }
     if (k == "call") {
         if (v == "len" && (typedList(a[0].ty) || a[0].ty == "String")) {
             return "(" + js(a[0]) + ").length";

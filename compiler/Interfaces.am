@@ -1,0 +1,40 @@
+// Bind both import styles to the same runtime name. Two modules may export
+// records with identical spelling without sharing their runtime identity.
+function memberType(dep, ty): string {
+    if (primitive(ty)) { return ty; }
+    return dep.name + "$" + ty;
+}
+function importMember(p, dep, sig, key) {
+    const params = list();
+    let i = 0;
+    while (i < len(sig.params)) {
+        const field = sig.params[i];
+        push(params, Binding(field.name, memberType(dep, field.ty), false));
+        i = i + 1;
+    }
+    const ty = memberType(dep, sig.ty);
+    declare(p, Signature(key, params, ty, sig.kind));
+    push(p.uses, Link(key, dep.name + "$" + sig.name));
+    if (sig.kind == "struct" && find(p.defs, ty) == false) {
+        // Field lookup uses the canonical type even through an import alias.
+        declare(p, Signature(ty, params, ty, sig.kind));
+    }
+}
+function checkExport(p, exports, sig, key) {
+    if (sig == false || !contains(list("fn", "struct"), sig.kind) || find(p.uses, key) != false) {
+        error(p, "expected a local function to export: " + key);
+    }
+    if (!primitive(sig.ty) && !contains(exports, sig.ty)) { error(p, "cannot export a local record type"); }
+    let i = 0;
+    while (i < len(sig.params)) {
+        const param = sig.params[i];
+        if (sig.kind == "struct") {
+            if (param.writable || collection(param.ty) || !primitive(param.ty) || contains(list("Any", "List", "Unit"), param.ty)) {
+                error(p, "exported records need immutable scalar or typed array fields: " + key + "." + param.name);
+            }
+        } else if (!primitive(param.ty) && !contains(exports, param.ty)) {
+            error(p, "cannot export a local record type");
+        }
+        i = i + 1;
+    }
+}

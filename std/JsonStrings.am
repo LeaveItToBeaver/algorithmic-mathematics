@@ -1,0 +1,69 @@
+// Decode quoted strings while keeping runs of unescaped text intact.
+function hexQuad(r: Reader): uint {
+    let n = 0;
+    let i = 0;
+    while (i < 4) {
+        const char = current(r);
+        if (char == "") { reject(r, "short Unicode escape"); return 0; }
+        const digit = Text.indexOf("0123456789abcdef", Text.lowerAscii(char));
+        if (digit < 0) { reject(r, "invalid Unicode escape"); return 0; }
+        n = n * 16 + digit;
+        r.pos += 1;
+        i += 1;
+    }
+    return n;
+}
+function escapeChar(r: Reader): string {
+    const ch = current(r);
+    if (ch == "") { reject(r, "missing escape"); return ""; }
+    r.pos += 1;
+    if (contains("\"\\/", ch)) { return ch; }
+    if (ch == "b") { return Text.character(8); }
+    if (ch == "f") { return Text.character(12); }
+    if (ch == "r") { return "\r"; }
+    if (ch == "n") { return "\n"; }
+    if (ch == "t") { return "\t"; }
+    if (ch != "u") { reject(r, "unknown escape"); return ""; }
+    const head = hexQuad(r);
+    if (head >= 55296 && head <= 56319) {
+        if (!accept(r, "\\") || !accept(r, "u")) { reject(r, "expected low surrogate"); return ""; }
+        const tail = hexQuad(r);
+        if (tail < 56320 || tail > 57343) { reject(r, "expected low surrogate"); return ""; }
+        return Text.character(65536 + (head - 55296) * 1024 + tail - 56320);
+    }
+    if (head >= 56320 && head <= 57343) { reject(r, "unexpected low surrogate"); return ""; }
+    return Text.character(head);
+}
+function readString(r: Reader): string {
+    if (!accept(r, "\"")) { reject(r, "expected string"); return ""; }
+    const parts = Arrays.strings();
+    let start = r.pos;
+    while (r.pos < len(r.source) && r.error == "") {
+        const ch = current(r);
+        if (ch == "\"") {
+            Arrays.appendString(parts, slice(r.source, start, r.pos));
+            r.pos += 1;
+            return join(Arrays.toStrings(parts), "");
+        }
+        if (ch == "\\") {
+            Arrays.appendString(parts, slice(r.source, start, r.pos));
+            r.pos += 1;
+            Arrays.appendString(parts, escapeChar(r));
+            start = r.pos;
+        } else {
+            const code = Text.codeUnit(r.source, r.pos);
+            if (code < 32) { reject(r, "control character in string"); return ""; }
+            r.pos += 1;
+            if (code >= 55296 && code <= 57343) {
+                if (code >= 56320 || r.pos == len(r.source) ||
+                    Text.codeUnit(r.source, r.pos) < 56320 || Text.codeUnit(r.source, r.pos) > 57343) {
+                    reject(r, "unpaired surrogate");
+                    return "";
+                }
+                r.pos += 1;
+            }
+        }
+    }
+    reject(r, "unterminated string");
+    return "";
+}

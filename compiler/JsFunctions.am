@@ -15,7 +15,7 @@ function jsFunction(f, mode): string {
         push(fields, key + ":" + argName);
         if (param.writable) {
             let t = param.ty;
-            if (!primitive(t)) { t = slice(f.name, 0, split) + t; }
+            if (!primitive(t) && !contains(t, "$")) { t = slice(f.name, 0, split) + t; }
             push(types, key + ":" + quote(t));
         }
         i = i + 1;
@@ -23,7 +23,7 @@ function jsFunction(f, mode): string {
     const args = "(" + join(params, ",") + ")";
     const head = "function am_" + f.name + args;
     if (f.kind == "record") {
-        return head + " {\nreturn Object.seal({$type:" + quote(f.name)
+        return head + " {\nreturn $record({$type:" + quote(f.name)
             + ",$writable:{" + join(types, ",") + "}," + join(fields, ",") + "});\n}\n";
     }
     let scan = f.scan;

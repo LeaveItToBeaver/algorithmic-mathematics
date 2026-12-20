@@ -1,0 +1,14 @@
+module Set
+export create, size, has, add, remove, values, unique
+
+function create(): StringSet { return sys.newSet(); }
+function size(s: StringSet): uint { return sys.setSize(s); }
+function has(s: StringSet, value: string): boolean { return sys.setHas(s, value); }
+function add(s: StringSet, value: string): boolean { return sys.setAdd(s, value); }
+function remove(s: StringSet, value: string): boolean { return sys.setRemove(s, value); }
+function values(s: StringSet): Array<string> { return sys.setValues(s); }
+function unique(items: Array<string>): Array<string> {
+    const result = create();
+    for (const item of items) { add(result, item); }
+    return values(result);
+}

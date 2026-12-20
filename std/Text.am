@@ -1,0 +1,55 @@
+module Text
+import std.Arrays
+export trim, split, lines, startsWith, endsWith, indexOf, indexFrom, replaceAll,
+       lowerAscii, upperAscii, codeUnit, character, characters
+
+function trim(s: string): string {
+    let start = 0;
+    let end = len(s);
+    while (start < end && contains(" \t\r\n", s[start])) { start += 1; }
+    while (end > start && contains(" \t\r\n", s[end - 1])) { end -= 1; }
+    return slice(s, start, end);
+}
+function split(s: string, separator: string): Array<string> {
+    if (separator == "") { fail("empty separator"); }
+    return sys.split(s, separator);
+}
+function lines(s: string): Array<string> { return sys.lines(s); }
+function startsWith(s: string, prefix: string): boolean {
+    return slice(s, 0, len(prefix)) == prefix;
+}
+function endsWith(s: string, suffix: string): boolean {
+    return len(suffix) <= len(s) && slice(s, len(s) - len(suffix), len(s)) == suffix;
+}
+function indexOf(s: string, needle: string): int { return sys.indexOf(s, needle, 0); }
+function indexFrom(s: string, needle: string, start: uint): int { return sys.indexOf(s, needle, start); }
+function replaceAll(s: string, needle: string, replacement: string): string {
+    return join(split(s, needle), replacement);
+}
+function lowerAscii(s: string): string { return sys.asciiCase(s, false); }
+function upperAscii(s: string): string { return sys.asciiCase(s, true); }
+// Strings use UTF-16 offsets on both backends. Only construct Unicode scalars.
+function codeUnit(s: string, index: uint): uint { return sys.codeUnit(s, index); }
+function character(code: uint): string {
+    if (code > 1114111 || (code >= 55296 && code <= 57343)) { fail("invalid Unicode scalar"); }
+    return sys.character(code);
+}
+
+// Iterate by Unicode scalar rather than UTF-16 code unit.
+function characters(s: string): Array<string> {
+    const result = Arrays.strings();
+    let i = 0;
+    while (i < len(s)) {
+        const start = i;
+        const head = codeUnit(s, i);
+        i += 1;
+        if (head >= 55296 && head <= 57343) {
+            if (head >= 56320 || i == len(s) || codeUnit(s, i) < 56320 || codeUnit(s, i) > 57343) {
+                fail("unpaired UTF-16 surrogate");
+            }
+            i += 1;
+        }
+        Arrays.appendString(result, slice(s, start, i));
+    }
+    return Arrays.toStrings(result);
+}

@@ -10,6 +10,7 @@
 #include <limits>
 #include <locale>
 #include <memory>
+#include <map>
 #include <set>
 #include <string>
 #include <variant>
@@ -23,7 +24,15 @@ struct Array;
 struct Record;
 using List = shared_ptr<Array>;
 using Object = shared_ptr<Record>;
-using Value = variant<monostate, bool, double, String, List, Object>;
+struct Collection;
+using Handle = shared_ptr<Collection>;
+using Value = variant<monostate, bool, double, String, List, Object, Handle>;
+struct Collection {
+    string type;
+    map<Text,String> entries;
+    vector<Value> items;
+    explicit Collection(string name):type(move(name)) {}
+};
 struct Array {
     vector<Value> items;
     string type;
@@ -94,6 +103,8 @@ inline Value check(Value v, const string& type) {
             for (const auto& x: xs->items) copy->items.push_back(check(x,type.substr(5)));
             return copy;
         }
+    } else if (auto h=get_if<Handle>(&v)) {
+        if ((*h)->type!=type) fail("expected " + type);
     } else if (recordOf(v)->type != type) fail("expected " + type);
     return v;
 }
@@ -135,6 +146,7 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
         return string(buf,result.ptr);
     }
     if (auto p=get_if<String>(&v)) return json ? quoteText(**p) : utf8(**p);
+    if (holds_alternative<Handle>(v)) fail("use a snapshot to encode a collection");
     const bool list=holds_alternative<List>(v);
     const void* id=list ? static_cast<void*>(arrayOf(v).get()) : static_cast<void*>(recordOf(v).get());
     if (!seen.insert(id).second) fail("cyclic value");

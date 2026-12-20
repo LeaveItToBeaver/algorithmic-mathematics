@@ -184,6 +184,7 @@ void rt_slice() {
     auto i=bound(start), j=max(i,bound(end));
     if (holds_alternative<List>(xs)) {
         auto copy=make_shared<Array>();
+        copy->type=arrayOf(xs)->type;
         auto begin=arrayOf(xs)->items.begin();
         copy->items.assign(begin+i,begin+j);
         give(copy);
@@ -233,3 +234,7 @@ void rt_lowerBound() {
     give(double(lower_bound(v.begin(),v.end(),key,lessNumber)-v.begin()));
 }
 }
+
+// std.* host functions use the same take/give ABI as the core primitives.
+#include "system.hpp"
+#include "collections.hpp"

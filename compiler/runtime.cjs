@@ -22,7 +22,11 @@ function am_pop(xs) {
     if (!$check(xs, "List", "pop").length) am_fail("cannot pop an empty list");
     return xs.pop();
 }
-function am_slice(xs, start, end) { return $seq(xs).slice(start, end); }
+function am_slice(xs, start, end) {
+    const value = $seq(xs).slice(start, end);
+    const ty = $types.get(xs);
+    return ty ? $snapshot(value, ty) : value;
+}
 function am_contains(xs, x) { return $seq(xs).includes(x); }
 function am_join(xs, sep) { return $check(xs, "List", "join").join(sep); }
 function am_sqrt(x) { return Math.sqrt(x); }
@@ -41,6 +45,14 @@ function $index(xs, i) {
         am_fail("index out of bounds: " + i);
     return xs[i];
 }
+// A type tag alone does not establish the origin of a record or collection
+// passed into a compiled library by JavaScript.
+const $records = new WeakSet();
+function $record(value) {
+    $records.add(value);
+    Object.freeze(value.$writable);
+    return Object.keys(value.$writable).length ? Object.seal(value) : Object.freeze(value);
+}
 function $check(x, ty, where) {
     if (ty.startsWith("List:")) return $snapshot(x, ty, where);
     switch (ty) {
@@ -53,7 +65,7 @@ function $check(x, ty, where) {
         case "Bool": if (typeof x === "boolean") return x; break;
         case "List": if (Array.isArray(x)) return x; break;
         case "Unit": if (x === undefined) return x; break;
-        default: if (x?.$type === ty) return x;
+        default: if ($records.has(x) && x.$type === ty) return x;
     }
     const names = { N: "uint", Z: "int", R: "number", Number: "number", Bool: "boolean",
         String: "string", List: "Array", Unit: "void" };
@@ -131,6 +143,7 @@ function am_sorted(xs) {
 function am_encode(value) {
     return JSON.stringify(value, (_, item) => {
         if (!item?.$type) return item;
+        if ($collections.has(item)) am_fail("use a snapshot to encode a collection");
         return Object.fromEntries(Object.keys(item).filter(k => k.startsWith("am_"))
             .map(k => [k.slice(3), item[k]]));
     });

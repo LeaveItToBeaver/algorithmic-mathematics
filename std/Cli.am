@@ -1,0 +1,47 @@
+module Cli
+import std.Fs
+export args, argument, hasFlag, option, env, stdin, input, write, error, exit
+
+function args(): Array<string> { return sys.args(); }
+function argument(index: uint, fallback: string): string {
+    const values = args();
+    if (index >= len(values)) { return fallback; }
+    return values[index];
+}
+function hasFlag(flag: string): boolean {
+    for (const value of args()) {
+        if (value == "--") { return false; }
+        if (value == flag) { return true; }
+    }
+    return false;
+}
+function option(flag: string, fallback: string): string {
+    const values = args();
+    let i = 0;
+    while (i < len(values)) {
+        const value = values[i];
+        if (value == "--") { return fallback; }
+        if (value == flag) {
+            if (i + 1 >= len(values) || values[i + 1] == "--") { fail("missing value for " + flag); }
+            return values[i + 1];
+        }
+        if (slice(value, 0, len(flag) + 1) == flag + "=") { return slice(value, len(flag) + 1, len(value)); }
+        i += 1;
+    }
+    return fallback;
+}
+function env(name: string, fallback: string): string {
+    if (name == "" || contains(name, "=") || contains(name, sys.character(0))) { fail("invalid environment key"); }
+    return sys.env(name, fallback);
+}
+function stdin(): string { return sys.stdin(); }
+function input(path: string): string {
+    if (path == "-") { return stdin(); }
+    return Fs.readText(path);
+}
+function write(message: string): void { sys.write(message, false); }
+function error(message: string): void { sys.write(message, true); }
+function exit(status: uint): void {
+    if (status > 255) { fail("exit status must be in 0..255"); }
+    sys.exit(status);
+}

@@ -2,12 +2,15 @@
 part Model;
 part Lexer;
 part Builtins;
+part System;
 part Types;
 part Expressions;
 part Statements;
 part Declarations;
 part Scans;
+part Interfaces;
 part Modules;
+part Strict;
 part JsExpressions;
 part JsStatements;
 part JsFunctions;
@@ -18,8 +21,9 @@ part X64Functions;
 function compile(path: string, source: string, mode: string): string {
     const program = Program(list(), list(), "");
     unit(path, source, "", list(), program);
-    if (mode == "ir") { return encode(program); }
-    if (mode == "x64" || mode == "x64-test") { return xProgram(program, mode); }
+    if (mode == "ir-strict" || mode == "x64-strict") { checkStrict(program); }
+    if (mode == "ir" || mode == "ir-strict") { return encode(program); }
+    if (contains(list("x64", "x64-test", "x64-check", "x64-strict"), mode)) { return xProgram(program, mode); }
     const pieces = list();
     const tests = list();
     let i = 0;

@@ -1,0 +1,10 @@
+module Map
+export create, size, has, set, get, remove, keys
+
+function create(): StringMap { return sys.newMap(); }
+function size(m: StringMap): uint { return sys.mapSize(m); }
+function has(m: StringMap, key: string): boolean { return sys.mapHas(m, key); }
+function set(m: StringMap, key: string, value: string): void { sys.mapSet(m, key, value); }
+function get(m: StringMap, key: string, fallback: string): string { return sys.mapGet(m, key, fallback); }
+function remove(m: StringMap, key: string): boolean { return sys.mapRemove(m, key); }
+function keys(m: StringMap): Array<string> { return sys.mapKeys(m); }

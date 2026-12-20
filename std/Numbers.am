@@ -1,0 +1,37 @@
+module Numbers
+export IntResult, tryInt, parseInt, intOr
+
+record IntResult(ok: boolean, value: int, error: string);
+
+// Accept a whole signed decimal, with no implicit rounding or partial parse.
+function tryInt(s: string): IntResult {
+    let i = 0;
+    let sign = 1;
+    if (len(s) > 0 && (s[0] == "-" || s[0] == "+")) {
+        if (s[0] == "-") { sign = -1; }
+        i = 1;
+    }
+    if (i == len(s)) { return IntResult(false, 0, "expected decimal digits"); }
+    let value = 0;
+    while (i < len(s)) {
+        const digit = sys.codeUnit(s, i) - 48;
+        if (digit < 0 || digit > 9) { return IntResult(false, 0, "invalid digit at offset " + text(i)); }
+        if (value > 900719925474099 || (value == 900719925474099 && digit > 1)) {
+            return IntResult(false, 0, "integer outside the safe range");
+        }
+        value = value * 10 + digit;
+        i += 1;
+    }
+    if (value == 0) { sign = 1; }
+    return IntResult(true, sign * value, "");
+}
+function parseInt(s: string): int {
+    const result = tryInt(s);
+    if (!result.ok) { fail(result.error + " in " + quote(s)); }
+    return result.value;
+}
+function intOr(s: string, fallback: int): int {
+    const result = tryInt(s);
+    if (!result.ok) { return fallback; }
+    return result.value;
+}

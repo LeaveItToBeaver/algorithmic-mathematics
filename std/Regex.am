@@ -1,0 +1,84 @@
+module Regex
+import std.Arrays
+import std.Text
+export Match, find, matches
+part RegexAtoms;
+
+// A row stores the earliest possible start at each end position. -1 means
+// unreachable. Each token advances the row once, including repetitions.
+record Match(ok: boolean, found: boolean, start: int, end: int, value: string, error: string);
+
+function earlier(a: int, b: int): int {
+    if (a < 0 || (b >= 0 && b < a)) { return b; }
+    return a;
+}
+function advance(chars: Array<string>, previous: Array<int>, token: Atom): Array<int> {
+    const row = Arrays.ints();
+    let last = -1;
+    let i = 0;
+    while (i <= len(chars)) {
+        let start = -1;
+        if (token.optional) { start = previous[i]; }
+        if (i > 0 && accepts(token, chars[i - 1])) {
+            start = earlier(start, previous[i - 1]);
+            if (token.repeat) { start = earlier(start, last); }
+        }
+        Arrays.appendInt(row, start);
+        last = start;
+        i += 1;
+    }
+    return Arrays.toInts(row);
+}
+function invalid(message: string): Match { return Match(false, false, -1, -1, "", message); }
+function search(s: string, pattern: string, full: boolean): Match {
+    if (len(s) > 262144 || len(pattern) > 1024 || len(s) * len(pattern) > 2000000) {
+        return invalid("pattern or input exceeds the matching budget");
+    }
+    const chars = Text.characters(s);
+    const tokens = Text.characters(pattern);
+    const anchored = len(tokens) > 0 && tokens[0] == "^";
+    const initial = Arrays.ints();
+    let i = 0;
+    while (i <= len(chars)) {
+        if (i == 0 || (!anchored && !full)) { Arrays.appendInt(initial, i); }
+        else { Arrays.appendInt(initial, -1); }
+        i += 1;
+    }
+    let row = Arrays.toInts(initial);
+    let pos = 0;
+    if (anchored) { pos = 1; }
+    let endOnly = full;
+    while (pos < len(tokens)) {
+        if (tokens[pos] == "$" && pos + 1 == len(tokens)) {
+            endOnly = true;
+            pos += 1;
+        } else {
+            const token = readAtom(tokens, pos);
+            if (token.error != "") { return invalid(token.error + " at token " + text(pos)); }
+            row = advance(chars, row, token);
+            pos = token.next;
+        }
+    }
+    let best = -1;
+    let end = -1;
+    i = 0;
+    if (endOnly) { i = len(chars); }
+    while (i <= len(chars)) {
+        if (row[i] >= 0 && (best < 0 || row[i] <= best)) {
+            best = row[i];
+            end = i;
+        }
+        i += 1;
+    }
+    if (best < 0) { return Match(true, false, -1, -1, "", ""); }
+    // Report offsets in the same units as slice, even for astral characters.
+    const startOffset = len(join(slice(chars, 0, best), ""));
+    const value = join(slice(chars, best, end), "");
+    return Match(true, true, startOffset, startOffset + len(value), value, "");
+}
+function find(s: string, pattern: string): Match { return search(s, pattern, false); }
+function matches(s: string, pattern: string): boolean {
+    const result = search(s, pattern, true);
+    if (!result.ok) { fail(result.error); }
+    return result.found;
+}

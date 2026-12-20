@@ -1,0 +1,103 @@
+// Review the three largest text changes in Git's line-based --numstat format.
+// Build with the Linux SDK: ./am build review.am review
+//   git diff --numstat | ./review
+//   git diff --cached --numstat | ./review - path/to/one/generated/file
+//   ./review saved-numstat.txt
+// The optional second argument excludes one exact displayed path.
+// Binary files count toward the file total but have no line count.
+
+import std.Text
+import std.Numbers
+import std.Cli
+
+record Change(path: string, lines: uint);
+record Report(let files: uint, let added: uint, let removed: uint,
+              let binaries: uint, let excluded: uint, let first: Change,
+              let second: Change, let third: Change);
+
+// Equal sizes keep Git's original order. Only three entries are retained.
+function rank(report: Report, change: Change): void {
+    if (change.lines > report.first.lines) {
+        report.third = report.second;
+        report.second = report.first;
+        report.first = change;
+    } else if (change.lines > report.second.lines) {
+        report.third = report.second;
+        report.second = change;
+    } else if (change.lines > report.third.lines) {
+        report.third = change;
+    }
+}
+
+function addRow(report: Report, row: string, exclude: string): void {
+    const fields = Text.split(row, "\t");
+    if (len(fields) != 3 || fields[2] == "") { fail("Expected git diff --numstat input, got " + quote(row)); }
+    const path = fields[2];
+    if (path == exclude) {
+        report.excluded += 1;
+        return;
+    }
+    report.files += 1;
+    if (fields[0] == "-" && fields[1] == "-") {
+        report.binaries += 1;
+        return;
+    }
+    const added = Numbers.tryInt(fields[0]);
+    const removed = Numbers.tryInt(fields[1]);
+    if (!added.ok || !removed.ok || added.value < 0 || removed.value < 0) {
+        fail("Invalid Git counts in " + quote(row));
+    }
+    report.added += added.value;
+    report.removed += removed.value;
+    rank(report, Change(path, added.value + removed.value));
+}
+
+function review(input: string, exclude: string): Report {
+    const empty = Change("", 0);
+    const report = Report(0, 0, 0, 0, 0, empty, empty, empty);
+    for (const row of Text.lines(input)) {
+        if (row != "") { addRow(report, row, exclude); }
+    }
+    return report;
+}
+
+function display(change: Change): void {
+    if (change.lines > 0) { print("  " + text(change.lines) + "  " + quote(change.path)); }
+}
+
+function main() {
+    const file = Cli.argument(0, "-");
+    if (file == "--help") {
+        print("git diff --numstat | ./review - [exclude-one-path]");
+        print("./review saved-numstat.txt [exclude-one-path]");
+    } else {
+        const r = review(Cli.input(file), Cli.argument(1, ""));
+        print(text(r.files) + " files  +" + text(r.added) + "  -" + text(r.removed)
+            + "  binary " + text(r.binaries) + "  excluded " + text(r.excluded));
+        if (r.first.lines > 0) {
+            print("Largest changes by lines added and removed");
+            display(r.first);
+            display(r.second);
+            display(r.third);
+        }
+    }
+}
+
+test emptyDiff {
+    assert(review("", "").files == 0);
+}
+test mixedFiles {
+    const r = review("12\t2\tmy file.am\r\n-\t-\timage.png\n1\t0\tlast", "");
+    assert(r.files == 3 && r.binaries == 1);
+    assert(r.added == 13 && r.removed == 2);
+    assert(r.first.path == "my file.am" && r.second.lines == 1);
+}
+test stableOrder {
+    const r = review("2\t0\ta\n2\t0\tb\n1\t0\tc\n5\t0\td\n", "");
+    assert(r.first.path == "d" && r.second.path == "a" && r.third.path == "b");
+}
+test excludeGenerated {
+    const r = review("20\t40\tbundle.js\n2\t1\treadme.md", "bundle.js");
+    assert(r.files == 1 && r.excluded == 1 && r.first.path == "readme.md");
+    assert(r.added == 2 && r.removed == 1);
+}

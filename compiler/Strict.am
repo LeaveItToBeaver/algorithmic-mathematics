@@ -1,0 +1,52 @@
+// Walk the typed IR once so Node and the independent SDK reject the same
+// implicit dynamic types. Structural metadata (e.g. a check's runtime type)
+// is not a child expression.
+function concrete(f, ty, key, offset) {
+    if (ty == "Any" || ty == "List") {
+        diagnostic(f.path, read(f.path), offset, f.name + ": strict mode requires a concrete type for " + key);
+    }
+}
+function inspectNode(f, node) {
+    const children = node.args;
+    const kind = node.kind;
+    let label = node.value;
+    if (label == "") { label = kind; }
+    concrete(f, node.ty, label, node.offset);
+    if (kind == "if" || kind == "while" || kind == "for") {
+        inspectNode(f, children[0]);
+        inspectNodes(f, children[1]);
+        if (kind == "if") { inspectNodes(f, children[2]); }
+    } else if (kind == "set") { inspectNode(f, children[1]); }
+    else if (kind == "check") { inspectNode(f, children[0]); }
+    else { inspectNodes(f, children); }
+}
+function inspectNodes(f, nodes) {
+    let i = 0;
+    while (i < len(nodes)) {
+        inspectNode(f, nodes[i]);
+        i = i + 1;
+    }
+}
+function checkStrict(program) {
+    let i = 0;
+    while (i < len(program.functions)) {
+        const f = program.functions[i];
+        if (f.name != program.entry) { concrete(f, f.ty, f.name, f.offset); }
+        let j = 0;
+        while (j < len(f.params)) {
+            concrete(f, f.params[j].ty, f.params[j].name, f.offset);
+            j = j + 1;
+        }
+        inspectNodes(f, f.pre);
+        inspectNodes(f, f.post);
+        inspectNodes(f, f.body);
+        j = 0;
+        while (j < len(f.alternatives)) {
+            const alt = f.alternatives[j];
+            inspectNode(f, alt.guard);
+            inspectNodes(f, alt.body);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}

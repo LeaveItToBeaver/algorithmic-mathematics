@@ -1,0 +1,42 @@
+module Path
+export isAbsolute, basename, dirname, extension, combine
+
+// Lexical POSIX paths. No filesystem access or '..' resolution.
+function isAbsolute(path: string): boolean { return len(path) > 0 && path[0] == "/"; }
+function cleanEnd(path: string): string {
+    let end = len(path);
+    while (end > 1 && path[end - 1] == "/") { end -= 1; }
+    return slice(path, 0, end);
+}
+function nameStart(path: string): uint {
+    let i = len(path);
+    while (i > 0 && path[i - 1] != "/") { i -= 1; }
+    return i;
+}
+function basename(path: string): string {
+    const value = cleanEnd(path);
+    return slice(value, nameStart(value), len(value));
+}
+function dirname(path: string): string {
+    const value = cleanEnd(path);
+    const pos = nameStart(value);
+    if (pos == 0) { return "."; }
+    return cleanEnd(slice(value, 0, pos));
+}
+function extension(path: string): string {
+    const name = basename(path);
+    if (name == "..") { return ""; }
+    let pos = len(name);
+    while (pos > 1) {
+        pos -= 1;
+        if (name[pos] == ".") { return slice(name, pos, len(name)); }
+    }
+    return "";
+}
+function combine(base: string, child: string): string {
+    if (base == "" || isAbsolute(child)) { return child; }
+    if (child == "") { return base; }
+    const parent = cleanEnd(base);
+    if (parent == "/") { return parent + child; }
+    return parent + "/" + child;
+}

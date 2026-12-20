@@ -77,22 +77,9 @@ function constant(e, env, calls) {
         default: return unknown;
     }
 }
-function check(program, strict) {
+function check(program) {
     const defs = new Map(program.functions.map(f => [f.name, f]));
-    function inspect(node, context) {
-        if (Array.isArray(node)) { for (const child of node) inspect(child, context); return; }
-        if (!node || typeof node !== "object") return;
-        if (node.ty === "Any" || node.ty === "List")
-            throw located(context, node.offset, context.name + ": strict mode requires a concrete type for " + (node.value || node.name || node.kind));
-        if (node.args) inspect(node.args, context);
-    }
     for (const f of defs.values()) {
-        if (strict) {
-            if (f.name !== program.entry) inspect(f, f);
-            inspect(f.params, f);
-            inspect([f.pre, f.post, f.body], f);
-            for (const alt of f.alternatives) inspect([alt.guard, alt.body], f);
-        }
         // Limit local propagation to straight-line code with immutable facts.
         const env = new Map();
         function call(name, values, offset) {

@@ -1,0 +1,126 @@
+// Public APIs only. Run this file unchanged under both SDKs.
+import std.Text as T
+import std.Numbers
+import std.Arrays
+import std.Map
+import std.Set
+import std.Csv
+import std.Json
+import std.Path
+import std.Time
+import std.Random
+import std.Regex
+import std.Stats
+use Numbers.IntResult, Numbers.tryInt
+
+function main(): void {}
+
+test textOperations {
+    assert(T.trim("\n \tvalue\r") == "value" && T.trim(" \r") == "");
+    assert(T.startsWith("hello", "") && T.endsWith("hé", "é"));
+    assert(!T.endsWith("a", "ba") && !T.startsWith("a", "ab"));
+    assert(T.lowerAscii("AÉ") == "aÉ" && T.upperAscii("bß") == "Bß");
+    assert(T.indexOf("A😀B", "B") == 3 && T.indexFrom("abc", "", 4) == -1);
+    assert(T.replaceAll("aa.aa", "aa", "$&") == "$&.$&");
+    assert(T.character(128512) == "😀" && T.codeUnit("A😀", 1) == 55357);
+    assert(join(T.split("a::b::::", "::"), "|") == "a|b||");
+    assert(len(T.lines("")) == 0 && join(T.lines("\r\nx\r\n\n"), "|") == "|x|");
+}
+test signedDecimals {
+    const boundary: IntResult = Numbers.tryInt("-9007199254740991");
+    assert(boundary.ok && boundary.value == -9007199254740991);
+    const maxValue: Numbers.IntResult = tryInt("+9007199254740991");
+    assert(maxValue.ok && maxValue.value == 9007199254740991);
+    assert(!tryInt("9007199254740992").ok && !tryInt("-9007199254740992").ok);
+    assert(!tryInt("").ok && !tryInt("-").ok && !tryInt("1 ").ok && !tryInt("3.5").ok);
+    assert(Numbers.intOr("42x", 7) == 7 && Numbers.parseInt("-000") == 0);
+}
+test snapshots {
+    const b = Arrays.ints();
+    Arrays.appendInt(b, 4);
+    const old = Arrays.toInts(b);
+    Arrays.appendInt(b, 7);
+    assert(len(old) == 1 && Stats.sum(Arrays.toInts(b)) == 11);
+    assert(Stats.sum(slice(Arrays.range(1, 7), 2, 5)) == 12);
+    assert(Arrays.reversed(Arrays.range(2, 5))[0] == 4 && len(Arrays.range(3, 2)) == 0);
+    const parts = Arrays.strings();
+    Arrays.appendString(parts, "a");
+    const first = Arrays.toStrings(parts);
+    Arrays.appendString(parts, "b");
+    assert(join(first, "") == "a" && join(Arrays.toStrings(parts), "") == "ab");
+}
+test mapAndSet {
+    const m = Map.create();
+    Map.set(m, "z", "old");
+    Map.set(m, "__proto__", "");
+    const keys = Map.keys(m);
+    Map.set(m, "z", "new");
+    assert(Map.has(m, "__proto__") && Map.get(m, "__proto__", "-") == "");
+    assert(Map.get(m, "z", "-") == "new" && Map.get(m, "none", "-") == "-");
+    assert(Map.size(m) == 2 && Map.remove(m, "z") && !Map.remove(m, "z"));
+    assert(join(keys, ",") == "__proto__,z");
+    const seen = Set.create();
+    assert(Set.add(seen, "x") && !Set.add(seen, "x") && Set.has(seen, "x"));
+    assert(Set.size(seen) == 1 && Set.remove(seen, "x") && !Set.has(seen, "x"));
+    assert(join(Set.unique(["z", "a", "z"]), "") == "az");
+}
+test csvRecords {
+    const data = "a,\"line\nbreak\",\"\"\"x\"\"\",\r\nlast,";
+    const row = Csv.next(data, 0);
+    assert(row.ok && len(row.fields) == 4 && row.fields[2] == "\"x\"" && row.fields[3] == "");
+    assert(Csv.format(row.fields) == slice(data, 0, row.next - 2));
+    const last = Csv.next(data, row.next);
+    assert(last.ok && last.next == len(data) && len(last.fields) == 2);
+    assert(len(Csv.next(data, last.next).fields) == 0 && !Csv.next(data, last.next + 1).ok);
+    assert(!Csv.next("\"oops", 0).ok && !Csv.next("a\"b", 0).ok && !Csv.next("\"ok\"x", 0).ok);
+    assert(Csv.next(Csv.format([""]), 0).fields[0] == "");
+}
+test jsonDocuments {
+    const doc = Json.parse(" {\"a\": [1, true, null, -12.3e+7], \"x\": \"\\uD83D\\uDE00\\né\", \"\":false} ");
+    const items = Json.parse(Json.get(doc, "a")).values;
+    assert(len(items) == 4 && Json.asInt(items[0]) == 1 && Json.asBoolean(items[1]));
+    assert(items[2] == "null" && items[3] == "-12.3e+7");
+    assert(Json.asString(Json.get(doc, "x")) == "😀\né" && Json.get(doc, "missing") == "");
+    assert(!Json.asBoolean(Json.get(doc, "")) && Json.parse("9007199254740993").raw == "9007199254740993");
+    assert(Json.object(["\""], [Json.array(["1", quote("hello")])]) == "{\"\\\"\":[1,\"hello\"]}");
+}
+test badJson {
+    const cases: Array<string> = ["", " ", "01", "+1", "1.", ".2", "1e", "[1,]", "[1 2]", "{1:2}", "{\"a\" 1}",
+        "{\"a\":1,\"\\u0061\":2}", "{\"a\":1,}", "\"\\uD800\"", "\"\\uDE00\"", "\"\\uG123\"", "\"\\j\"",
+        "\"a\nb\"", "falsex", "nan", "true null", "[}", "-", "\"", "[[]"];
+    for (const value of cases) { assert(!Json.tryParse(value).ok); }
+    let deep = "0";
+    let i = 0;
+    while (i < 64) { deep = "[" + deep + "]"; i += 1; }
+    assert(Json.tryParse(deep).ok && !Json.tryParse("[" + deep + "]").ok);
+}
+test pathsAndTime {
+    assert(Path.isAbsolute("/x") && Path.basename("/a/b///") == "b");
+    assert(Path.dirname("a//b") == "a" && Path.dirname("file") == "." && Path.dirname("/") == "/");
+    assert(Path.combine("/a///", "b") == "/a/b" && Path.combine("a", "/b") == "/b");
+    assert(Path.extension(".hidden") == "" && Path.extension("a.b.c") == ".c");
+    assert(Time.isoUtc(0) == "1970-01-01T00:00:00.000Z");
+    assert(Time.isoUtc(951782400123) == "2000-02-29T00:00:00.123Z");
+    assert(Time.isoUtc(253402300799999) == "9999-12-31T23:59:59.999Z");
+    const start = Time.monotonic();
+    assert(Time.now() > 0 && Time.monotonic() >= start);
+}
+test repeatableRandom {
+    const first = Random.next(1);
+    assert(first == 16807 && Random.next(first) == 282475249);
+    const step = Random.between(1, 20, 30);
+    assert(step.seed == first && step.value == 26);
+}
+
+test boundedPatterns {
+    assert(Regex.matches("task-142", "[a-z]+-\\d+"));
+    assert(Regex.matches("grey", "^gr[ae]y$") && !Regex.matches("a b", "\\w+"));
+    assert(Regex.matches("😀", ".") && Regex.matches("É", "[^0-9]"));
+    assert(Regex.matches("file.txt", "\\w+\\.txt") && Regex.matches("color", "colou?r"));
+    assert(Regex.matches("", "a*") && Regex.matches("aaaa", "a*a+a"));
+    const m = Regex.find("😀 abc42 abc123", "\\w+\\d+");
+    assert(m.ok && m.found && m.start == 3 && m.end == 8 && m.value == "abc42");
+    assert(!Regex.find("é", "^x").found && Regex.find("any", "$").start == 3);
+    assert(!Regex.find("x", "[z-a]").ok && !Regex.find("x", "x**").ok);
+    assert(!Regex.find("x", "(x|y)").ok && !Regex.find("", "\\").ok);
+}

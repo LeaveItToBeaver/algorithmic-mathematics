@@ -1,0 +1,68 @@
+// Keep the first parse error. All cursor positions are UTF-16 offsets.
+function reject(r: Reader, reason: string): void {
+    if (r.error == "") { r.error = "JSON " + reason + " at offset " + text(r.pos); }
+}
+function current(r: Reader): string {
+    if (r.pos >= len(r.source)) { return ""; }
+    return r.source[r.pos];
+}
+function accept(r: Reader, ch: string): boolean {
+    if (current(r) != ch) { return false; }
+    r.pos += 1;
+    return true;
+}
+function skipSpace(r: Reader): void {
+    while (r.pos < len(r.source) && contains(" \r\n\t", current(r))) { r.pos += 1; }
+}
+function isDigit(r: Reader): boolean {
+    return r.pos < len(r.source) && contains("0123456789", current(r));
+}
+function digits(r: Reader): void {
+    if (!isDigit(r)) { reject(r, "expected digit"); }
+    while (isDigit(r)) { r.pos += 1; }
+}
+function readNumber(r: Reader): void {
+    accept(r, "-");
+    if (!accept(r, "0")) { digits(r); }
+    if (accept(r, ".")) { digits(r); }
+    if (accept(r, "e") || accept(r, "E")) {
+        if (!accept(r, "+")) { accept(r, "-"); }
+        digits(r);
+    }
+}
+function readGroup(r: Reader, depth: uint, end: string): void {
+    if (depth >= 64) { reject(r, "exceeded 64 nesting levels"); return; }
+    const seen = Set.create();
+    skipSpace(r);
+    if (accept(r, end)) { return; }
+    while (r.error == "") {
+        if (end == "}") {
+            const key = readString(r);
+            if (!Set.add(seen, key)) { reject(r, "duplicate key"); return; }
+            if (depth == 0) { Arrays.appendString(r.keys, key); }
+            skipSpace(r);
+            if (!accept(r, ":")) { reject(r, "expected colon"); return; }
+            skipSpace(r);
+        }
+        const start = r.pos;
+        readValue(r, depth + 1);
+        if (r.error != "") { return; }
+        if (depth == 0) { Arrays.appendString(r.values, slice(r.source, start, r.pos)); }
+        skipSpace(r);
+        if (accept(r, end)) { return; }
+        if (!accept(r, ",")) { reject(r, "expected comma or " + end); return; }
+        skipSpace(r);
+    }
+}
+function readValue(r: Reader, depth: uint): string {
+    if (accept(r, "{")) { readGroup(r, depth, "}"); return "object"; }
+    if (accept(r, "[")) { readGroup(r, depth, "]"); return "array"; }
+    if (current(r) == "\"") { readString(r); return "string"; }
+    if (isDigit(r) || current(r) == "-") { readNumber(r); return "number"; }
+    const word = slice(r.source, r.pos, r.pos + 4);
+    if (word == "true") { r.pos += 4; return "boolean"; }
+    if (word == "null") { r.pos += 4; return "null"; }
+    if (slice(r.source, r.pos, r.pos + 5) == "false") { r.pos += 5; return "boolean"; }
+    reject(r, "expected value");
+    return "";
+}

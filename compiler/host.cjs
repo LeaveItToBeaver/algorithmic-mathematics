@@ -10,7 +10,8 @@ const out = path.join(dir, "out");
 const compiler = path.join(out, "amc.cjs");
 const source = path.join(dir, "compiler.am");
 const std = path.join(__dirname, "..", "std", "index");
-const runtime = fs.readFileSync(path.join(dir, "runtime.cjs"), "utf8").replace(/\r\n/g, "\n");
+const runtime = ["runtime.cjs", "system.cjs"]
+    .map(file => fs.readFileSync(path.join(dir, file), "utf8").replace(/\r\n/g, "\n")).join("\n");
 
 function invoke(command, args, inherit = false) {
     const proc = spawnSync(command, args, {
@@ -27,8 +28,8 @@ function link(body) { return runtime + "\n" + body; }
 function compile(input, using = compiler, mode = "") {
     return link(invoke(process.execPath, [using, input, mode, std]));
 }
-function intermediate(input) {
-    return JSON.parse(invoke(process.execPath, [compiler, input, "ir", std]));
+function intermediate(input, strict = false) {
+    return JSON.parse(invoke(process.execPath, [compiler, input, strict ? "ir-strict" : "ir", std]));
 }
 function temporary(work) {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "amlang-"));

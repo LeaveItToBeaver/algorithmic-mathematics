@@ -1,0 +1,31 @@
+module Fs
+export ReadResult, WriteResult, tryRead, readText, tryCreate, createText, isFile, entries
+
+record ReadResult(ok: boolean, value: string, error: string);
+record WriteResult(ok: boolean, error: string);
+
+function validPath(path: string): boolean { return path != "" && !contains(path, sys.character(0)); }
+function tryRead(path: string): ReadResult {
+    if (!validPath(path)) { return ReadResult(false, "", "invalid file name"); }
+    const pair = sys.tryRead(path);
+    return ReadResult(pair[1] == "", pair[0], pair[1]);
+}
+function readText(path: string): string {
+    const result = tryRead(path);
+    if (!result.ok) { fail(result.error); }
+    return result.value;
+}
+function tryCreate(path: string, data: string): WriteResult {
+    if (!validPath(path)) { return WriteResult(false, "invalid file name"); }
+    const error = sys.create(path, data);
+    return WriteResult(error == "", error);
+}
+function createText(path: string, data: string): void {
+    const result = tryCreate(path, data);
+    if (!result.ok) { fail(result.error); }
+}
+function isFile(path: string): boolean { return validPath(path) && sys.isFile(path); }
+function entries(path: string): Array<string> {
+    if (!validPath(path)) { fail("invalid file name"); }
+    return sys.entries(path);
+}

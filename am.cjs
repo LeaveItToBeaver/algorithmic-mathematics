@@ -80,7 +80,7 @@ function main([command, file, ...args]) {
     }
     if (command === "test" && !file) {
         bootstrap("bootstrap");
-        return invoke(process.execPath, ["--test", path.join(dir, "test.cjs"), path.join(dir, "parts.test.cjs")], true);
+        return invoke(process.execPath, ["--test", path.join(dir, "test.cjs"), path.join(dir, "parts.test.cjs"), path.join(dir, "stdlib.test.cjs")], true);
     }
     const trust = ["build", "native", "tune"].includes(command) && args.at(-1) === "--trust-variants";
     if (trust) args.pop();
@@ -106,8 +106,8 @@ function main([command, file, ...args]) {
     if (command === "tune") return competition(file, args[0], command, args[2], args[1]);
     if (command === "compete" || command === "verify") return competition(file, args[0], command, args[1]);
     if (command === "check") {
-        const program = intermediate(file);
-        require("./compiler/analyze.cjs").check(program, strict);
+        const program = intermediate(file, strict);
+        require("./compiler/analyze.cjs").check(program);
         if (!program.entry && program.exports.length) {
             const lib = compile(file, compiler, "library");
             return temporary(temp => {

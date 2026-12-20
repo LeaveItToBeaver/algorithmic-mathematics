@@ -58,7 +58,7 @@ function xFunction(c, f) {
             const field = f.params[i];
             xSlot(c, "load", field.name);
             let ty = field.ty;
-            if (!primitive(ty)) { ty = prefix + ty; }
+            if (!primitive(ty) && !contains(ty, "$")) { ty = prefix + ty; }
             if (!field.writable) { ty = ""; }
             xString(c, "define", field.name + " " + ty);
             i = i + 1;
@@ -85,6 +85,9 @@ function xProgram(program, mode): string {
         }
         if (count == 0) { fail("no test blocks"); }
         push(c.lines, "5dc3");
+    } else if ((mode == "x64-check" || mode == "x64-strict") && program.entry == "" && len(program.exports) > 0) {
+        // Resolve every library function without requiring a runnable program.
+        push(c.lines, "c3");
     } else {
         if (program.entry == "") { fail("expected a main() function without parameters"); }
         push(c.lines, "55");

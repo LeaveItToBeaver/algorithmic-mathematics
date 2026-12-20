@@ -59,7 +59,8 @@ function statement(p): Block {
         return single(start, keyword, ty, id, list(code), false);
     }
     const i = p.pos;
-    if (contains(list("=", "+=", "-=", "*=", "/=", "%="), p.tokens[i + 1].raw)) {
+    const assignment = list("=", "+=", "-=", "*=", "/=", "%=");
+    if (contains(assignment, p.tokens[i + 1].raw)) {
         const id = name(p);
         const local = lookup(p, id);
         if (!local.writable) { diagnostic(p.path, p.source, start, "immutable binding " + id + " (use let)"); }
@@ -70,15 +71,20 @@ function statement(p): Block {
         expect(p, ";");
         return single(start, "assign", local.ty, id, list(code), false);
     }
-    if (i + 3 < len(p.tokens) && p.tokens[i + 1].raw == "." && p.tokens[i + 3].raw == "=") {
+    if (i + 3 < len(p.tokens) && p.tokens[i + 1].raw == "." && contains(assignment, p.tokens[i + 3].raw)) {
         if (p.pure) { error(p, "algorithm cannot mutate a field"); }
         const id = name(p);
         const local = lookup(p, id);
         expect(p, ".");
         const key = name(p);
         const ty = fieldType(p, local.ty, key, true);
-        expect(p, "=");
-        const code = checked(p, expression(p, 1), ty, key);
+        const op = take(p);
+        let rhs = expression(p, 1);
+        if (op != "=") {
+            const owner = Expr(start, "var", local.ty, id, list());
+            rhs = binary(p, Expr(start, "field", ty, key, list(owner)), op[0], rhs);
+        }
+        const code = checked(p, rhs, ty, key);
         expect(p, ";");
         return single(start, "set", ty, id, list(key, code), false);
     }
