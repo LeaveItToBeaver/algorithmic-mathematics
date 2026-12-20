@@ -1,0 +1,103 @@
+// AMD64 functions align the native stack at each call. Runtime frames
+// hold local values separately, so branch targets have fixed stack depth.
+function xContracts(c, tests, label) {
+    let i = 0;
+    while (i < len(tests)) {
+        xExpr(c, tests[i]);
+        xString(c, "require", label + " #" + text(i + 1));
+        i = i + 1;
+    }
+}
+function xBody(c, body) {
+    const end = xLabel(c);
+    xBlock(c, body, end);
+    xOp(c, "unit");
+    xMark(c, end);
+}
+function xAlgorithm(c, f) {
+    xContracts(c, f.pre, f.name + " failed requires");
+    xBody(c, f.body);
+    if (len(f.alternatives) > 0) {
+        const done = xLabel(c);
+        let i = 0;
+        while (i < len(f.alternatives)) {
+            const alt = f.alternatives[i];
+            const next = xLabel(c);
+            xExpr(c, alt.guard);
+            xBranch(c, next, false);
+            xOp(c, "dup");
+            xBody(c, alt.body);
+            xString(c, "binary", "==");
+            xString(c, "require", f.name + "." + alt.name + " disagrees with reference");
+            xJump(c, "e9", done);
+            xMark(c, next);
+            i = i + 1;
+        }
+        xMark(c, done);
+    }
+    if (len(f.post) > 0) {
+        xOp(c, "dup");
+        xSlot(c, "store", "result");
+        xContracts(c, f.post, f.name + " failed ensures");
+    }
+}
+function xFunction(c, f) {
+    xMark(c, "fn_" + f.name);
+    push(c.lines, "55"); // push rbp
+    xOp(c, "enter");
+    while (len(c.slots) > 0) { pop(c.slots); }
+    let i = len(f.params);
+    while (i > 0) {
+        i = i - 1;
+        xSlot(c, "store", f.params[i].name);
+    }
+    if (f.kind == "record") {
+        xString(c, "record", f.name);
+        const prefix = slice(f.name, 0, len(f.name) - len(f.ty));
+        while (i < len(f.params)) {
+            const field = f.params[i];
+            xSlot(c, "load", field.name);
+            let ty = field.ty;
+            if (!primitive(ty)) { ty = prefix + ty; }
+            if (!field.writable) { ty = ""; }
+            xString(c, "define", field.name + " " + ty);
+            i = i + 1;
+        }
+    } else { xAlgorithm(c, f); }
+    xOp(c, "leave");
+    push(c.lines, "5dc3"); // pop rbp, ret
+}
+function xProgram(program, mode): string {
+    const c = XCode(list("AM64-1"), list(), program.functions, 0);
+    let i = 0;
+    if (mode == "x64-test") {
+        push(c.lines, "55");
+        let count = 0;
+        while (i < len(program.functions)) {
+            const f = program.functions[i];
+            if (f.kind == "test" && !contains(f.name, "$")) {
+                xJump(c, "e8", "fn_" + f.name);
+                xOp(c, "drop");
+                xString(c, "passed", f.name);
+                count = count + 1;
+            }
+            i = i + 1;
+        }
+        if (count == 0) { fail("no test blocks"); }
+        push(c.lines, "5dc3");
+    } else {
+        if (program.entry == "") { fail("expected a main() function without parameters"); }
+        push(c.lines, "55");
+        xJump(c, "e8", "fn_" + program.entry);
+        if (program.entry == "Main") { xOp(c, "print"); }
+        xOp(c, "drop");
+        push(c.lines, "5dc3");
+    }
+    i = 0;
+    while (i < len(program.functions)) {
+        const f = program.functions[i];
+        if (f.kind != "test" || mode == "x64-test") { xFunction(c, f); }
+        i = i + 1;
+    }
+    return join(c.lines, "\n");
+}

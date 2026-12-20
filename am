@@ -1,2 +1,6 @@
 #!/bin/sh
+if [ "${1:-}" = standalone ]; then
+    shift
+    exec "$(dirname "$0")/compiler/linux/build.sh" "$@"
+fi
 exec node "$(dirname "$0")/am.cjs" "$@"

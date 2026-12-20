@@ -1,0 +1,104 @@
+// Linux AMD64, System V. A line is hex bytes, a symbol definition (:),
+// a signed PC-relative relocation (@), a u32 (#) or a UTF-8 literal (&).
+// Values live on a checked runtime stack. Calls and control flow are native.
+record XCode(lines: Array, slots: Array, functions: Array, let serial: int);
+
+function xLabel(c): string { c.serial = c.serial + 1; return "." + text(c.serial); }
+function xMark(c, label) { push(c.lines, ":" + label); }
+function xJump(c, op, label) {
+    push(c.lines, op);
+    push(c.lines, "@" + label);
+}
+function xOp(c, op) { xJump(c, "e8", "rt_" + op); }
+function xString(c, op, value) {
+    push(c.lines, "488d3d"); // lea rdi,[rip+disp32]
+    push(c.lines, "&" + value);
+    xOp(c, op);
+}
+function xInt(c, op, value) {
+    push(c.lines, "bf"); // mov edi,imm32
+    push(c.lines, "#" + text(value));
+    xOp(c, op);
+}
+function xSlot(c, op, id) {
+    let i = 0;
+    while (i < len(c.slots) && c.slots[i] != id) { i = i + 1; }
+    if (i == len(c.slots)) { push(c.slots, id); }
+    xInt(c, op, i);
+}
+function xBranch(c, label, positive) {
+    xOp(c, "condition");
+    push(c.lines, "85c0"); // test eax,eax
+    if (positive) { xJump(c, "0f85", label); }
+    else { xJump(c, "0f84", label); }
+}
+
+function xArgs(c, args) {
+    let i = 0;
+    while (i < len(args)) {
+        xExpr(c, args[i]);
+        i = i + 1;
+    }
+}
+function xExpr(c, e) {
+    const k = e.kind;
+    const a = e.args;
+    const v = e.value;
+    if (k == "empty") { xOp(c, "unit"); }
+    else if (k == "var") { xSlot(c, "load", v); }
+    else if (k == "literal" || k == "constant") { xString(c, "literal", v); }
+    else if (k == "check") {
+        xExpr(c, a[0]);
+        xString(c, "check", a[1]);
+    } else if (k == "call") {
+        xArgs(c, a);
+        if (find(c.functions, v) != false) { xJump(c, "e8", "fn_" + v); }
+        else if (v == "list") { xInt(c, "list", len(a)); }
+        else { xOp(c, v); }
+    } else if (k == "array") {
+        xArgs(c, a);
+        xInt(c, "list", len(a));
+        if (typedList(e.ty)) { xString(c, "check", e.ty); }
+    } else if (k == "at") {
+        xArgs(c, a);
+        xOp(c, "at");
+    } else if (k == "field") {
+        xExpr(c, a[0]);
+        xString(c, "field", v);
+    } else if (k == "letIn") {
+        xExpr(c, a[0]);
+        xSlot(c, "store", v);
+        xExpr(c, a[1]);
+    } else if (k == "cases") {
+        const done = xLabel(c) + ".end";
+        let i = 0;
+        while (i + 1 < len(a)) {
+            const next = xLabel(c);
+            xExpr(c, a[i]);
+            xBranch(c, next, false);
+            xExpr(c, a[i + 1]);
+            xJump(c, "e9", done);
+            xMark(c, next);
+            i = i + 2;
+        }
+        xExpr(c, a[i]);
+        xMark(c, done);
+    } else if (k == "unary") {
+        xExpr(c, a[0]);
+        xString(c, "unary", v);
+    } else if (k == "binary") {
+        xExpr(c, a[0]);
+        if (v == "&&" || v == "||") {
+            const end = xLabel(c);
+            xOp(c, "dup");
+            xBranch(c, end, v == "||");
+            xOp(c, "drop");
+            xExpr(c, a[1]);
+            xMark(c, end);
+        } else {
+            xExpr(c, a[1]);
+            if (e.ty == "Z" || e.ty == "Any") { xString(c, "checked", v); }
+            else { xString(c, "binary", v); }
+        }
+    } else { fail("x64 expression " + k); }
+}

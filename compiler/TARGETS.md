@@ -4,7 +4,8 @@ All commands start in the repository root. Build outputs must be new paths. Keep
 
 | Target | Coverage | Execution dependency |
 | --- | --- | --- |
-| `run`, `build` | Full compiler preview, dynamic values and legacy math subset | Node |
+| [Standalone SDK](linux/README.md) `am build` | Native compiler, records, dynamic lists, checked algorithms and tests | Linux x86-64 executable |
+| Node driver `run`, `build` | Full compiler preview, dynamic values and legacy math subset | Node |
 | `library` | Node functions from a root `export` declaration | Node |
 | `native` | Checked integer subset, selected strings, arrays, immutable records, algorithms and control flow | Host executable, no Node |
 | `wasm` | Native subset with exported scalar interfaces | A WebAssembly host |
@@ -19,7 +20,7 @@ node -e 'const {hasValue} = require("./search.cjs"); console.log(hasValue([1,2,3
 
 Declare exports at the top of the source, e.g. `export first, second`. A library can omit the entry point. Loading it never calls `main`. The generated wrapper enforces arity and declared input types, including snapshots of typed arrays. Plain `Array` is shared. Avoid untyped boundaries when consuming external data.
 
-### Native executables
+### Native executables via Rust
 
 ```sh
 node am.cjs check compiler/examples/stats.am --strict
@@ -29,7 +30,7 @@ node am.cjs native compiler/examples/stats.am stats
 
 The native emitter consumes the same typed IR as the Node emitter, writes temporary Rust and invokes `rustc --edition=2024 -O -C overflow-checks=yes`. It uses safe Rust for program logic. An explicit `function main()` is required. The ABI for ordinary AMLang calls stays internal.
 
-Use explicit parameter and result types, immutable records, `int`, `uint`, `boolean`, `string`, `void` or `Array<int>`. Integer operations enforce the Node safe-integer range. Integer arrays share immutable storage. Element reads borrow local buffers. `len`, `sorted`, `isSorted`, `half`, scalar `text`, `arg`, `assert` and scalar `print` work in this subset. Host builds have been exercised on x86-64 Linux. Native compilation still requires the Node driver. The self-hosted compiler itself uses dynamic constructs and runs on Node.
+Use explicit parameter and result types, immutable records, `int`, `uint`, `boolean`, `string`, `void` or `Array<int>`. Integer operations enforce the Node safe-integer range. Integer arrays share immutable storage. Element reads borrow local buffers. `len`, `sorted`, `isSorted`, `half`, scalar `text`, `arg`, `assert` and scalar `print` work in this subset. Host builds have been exercised on x86-64 Linux. This Rust-based path uses the Node driver. The independent AMD64 path also supports the dynamic constructs used by the compiler itself.
 
 The native subset excludes dynamic values, floating-point division and powers, most string operations, general array mutation, mutable records and legacy case expressions. The emitter visits the whole program, including unused functions. Unsupported code can fail in the emitter or rustc. It never switches to JS automatically. `check --strict` checks types, while a successful target build is the portability check. Tests run on Node and are omitted from compiled applications. Native failed checks cause a nonzero exit.
 

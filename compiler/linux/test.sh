@@ -1,0 +1,110 @@
+#!/bin/sh
+# Invoke the SDK in isolation. Shell utilities below are test harness tools.
+set -eu
+root=$(cd "$(dirname "$0")/../.." && pwd)
+sdk=$(cd "${1:?Usage: compiler/linux/test.sh SDK}" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cd "$tmp"
+mkdir "second generation" parts
+cp "$root"/compiler/*.am parts/
+cp "$sdk"/am "$sdk"/runtime.* "second generation/"
+cp -R "$sdk/std" "second generation/"
+native() { env -i PATH=/nonexistent "$@"; }
+am() { native "$tmp/second generation/am" "$@"; }
+reject() {
+    pattern=$1
+    shift
+    if am "$@" >stdout 2>stderr; then echo "Unexpected success: $*" >&2; exit 1; fi
+    grep -F "$pattern" stderr >/dev/null || { cat stderr >&2; exit 1; }
+}
+
+native "$sdk/am" build parts/compiler.am "second generation/amc"
+cmp "$sdk/amc" "second generation/amc"
+am rebuild parts/compiler.am third
+cmp third "second generation/amc"
+am ir parts/compiler.am > native.json
+grep -F '"name":"xProgram"' native.json >/dev/null
+if command -v node >/dev/null 2>&1; then
+    node "$root/compiler/out/amc.cjs" parts/compiler.am ir "$root/std/index" > seed.json
+    cmp native.json seed.json
+    native ./third parts/compiler.am "" "$root/std/index" > native.js
+    node "$root/compiler/out/amc.cjs" parts/compiler.am "" "$root/std/index" > seed.js
+    cmp native.js seed.js
+fi
+# An edited compiler must change behavior and converge. Exercise a syntax
+# construct outside the Rust seed grammar in the new compiler, too.
+sed 's/"unknown binding " + id/"unbound name " + id/' parts/Expressions.am > edited
+mv edited parts/Expressions.am
+echo '@ExtraDefinition() := 1' >> parts/compiler.am
+am rebuild parts/compiler.am evolved
+if cmp -s third evolved; then echo 'ignored compiler edit' >&2; exit 1; fi
+echo 'function main(){print(missing);}' > unknown.am
+if native ./evolved unknown.am x64 >stdout 2>stderr; then exit 1; fi
+grep -F 'unbound name missing' stderr > /dev/null
+echo 'Self-compilation, source edits and typed IR passed'
+
+
+ex="$root/compiler/examples"
+am build "$ex/hello.am" hello
+[ "$(native ./hello Jason)" = "Hello, Jason!" ]
+reject 'cannot create' build "$ex/gcd.am" hello
+[ "$(native ./hello Jason)" = "Hello, Jason!" ]
+[ "$(am run "$root/examples/Main.am")" = 175 ]
+[ "$(am run "$ex/cart.am")" = 'Total in cents: 900' ]
+[ "$(am run "$ex/gcd.am")" = 6 ]
+[ "$(am run "$ex/stats.am")" = '100
+12
+3
+8' ]
+am test "$ex/search.am"
+am test "$ex/ledger.am"
+am check "$ex/ledger.am"
+echo 'Programs, standard modules, tests and output protection passed'
+
+cat > checks.am <<'AM'
+part Data;
+function main(){
+    const raw = [3,1,2];
+    const snap:Array<int> = raw;
+    push(raw,9);
+    assert(len(snap)==3);
+    assert(lowerBound(sorted(snap),2)==1);
+    assert(len("A😀")==3);
+    assert(true || snap[5]==0);
+    assert(!false && 2+3*4==14);
+    const obj=Counter(4);
+    obj.n = obj.n+3;
+    let sum=0;
+    for(const x of snap){sum+=x;}
+    print(sum+obj.n);
+}
+AM
+echo 'record Counter(let n:int);' > Data.am
+[ "$(am run checks.am)" = 13 ]
+echo 'record Counter(n:int);' > Data.am
+reject 'read-only field' build checks.am rejected
+[ ! -e rejected ]
+echo 'function broken():int{return "oops";}' > Data.am
+reject 'Data.am:1:' check checks.am
+cat "$ex/broken-search.am" > invalid.am
+echo 'function main(){print(hasValue([0],0));}' >> invalid.am
+reject 'disagrees with reference' run invalid.am
+echo 'function main(){print(9007199254740991+1);}' > invalid.am
+reject 'safe range' run invalid.am
+echo 'function main(){print([10][2]);}' > invalid.am
+reject 'index out of bounds' run invalid.am
+echo 'function f(n:int):int requires(n>0){return n;} function main(){print(f(0));}' > invalid.am
+reject 'failed requires' run invalid.am
+echo 'function f(n:int):int ensures(result>0){return n;} function main(){print(f(-1));}' > invalid.am
+reject 'failed ensures' run invalid.am
+echo 'function main(){const a:Array<int>=[1];const b:Array=a;push(b,2);}' > invalid.am
+reject 'cannot mutate' run invalid.am
+echo 'test bad {assert(false);}' > invalid.am
+reject 'assertion failed' test invalid.am
+echo 'AM64-1
+e8
+@missing' > invalid.obj
+reject 'undefined symbol' --link invalid.obj rejected
+[ ! -e rejected ]
+echo 'Boundary cases and rejection tests passed'

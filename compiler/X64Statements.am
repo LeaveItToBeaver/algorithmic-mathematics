@@ -1,0 +1,69 @@
+// Every expression leaves one value. Statements consume it unless returning.
+function xBlock(c, nodes, exitLabel) {
+    let i = 0;
+    while (i < len(nodes)) {
+        xStatement(c, nodes[i], exitLabel);
+        i = i + 1;
+    }
+}
+function xStatement(c, item, exitLabel) {
+    const k = item.kind;
+    const id = item.value;
+    const a = item.args;
+    if (k == "if") {
+        const other = xLabel(c);
+        const done = xLabel(c);
+        xExpr(c, a[0]);
+        xBranch(c, other, false);
+        xBlock(c, a[1], exitLabel);
+        xJump(c, "e9", done);
+        xMark(c, other);
+        xBlock(c, a[2], exitLabel);
+        xMark(c, done);
+    } else if (k == "while") {
+        const start = xLabel(c);
+        const end = xLabel(c);
+        xMark(c, start);
+        xExpr(c, a[0]);
+        xBranch(c, end, false);
+        xBlock(c, a[1], exitLabel);
+        xJump(c, "e9", start);
+        xMark(c, end);
+    } else if (k == "for") {
+        const start = xLabel(c);
+        const end = xLabel(c);
+        const data = start + ".data";
+        const index = start + ".index";
+        xExpr(c, a[0]);
+        xSlot(c, "store", data);
+        xString(c, "literal", "0");
+        xSlot(c, "store", index);
+        xMark(c, start);
+        xSlot(c, "load", index);
+        xSlot(c, "load", data);
+        xOp(c, "len");
+        xString(c, "binary", "<");
+        xBranch(c, end, false);
+        xSlot(c, "load", data);
+        xSlot(c, "load", index);
+        xOp(c, "at");
+        xSlot(c, "store", id);
+        xBlock(c, a[1], exitLabel);
+        xSlot(c, "load", index);
+        xString(c, "literal", "1");
+        xString(c, "checked", "+");
+        xSlot(c, "store", index);
+        xJump(c, "e9", start);
+        xMark(c, end);
+    } else if (k == "set") {
+        xSlot(c, "load", id);
+        xExpr(c, a[1]);
+        xString(c, "set", a[0]);
+    } else {
+        xExpr(c, a[0]);
+        if (k == "return") { xJump(c, "e9", exitLabel); }
+        else if (k == "eval") { xOp(c, "drop"); }
+        else if (k == "assign" || k == "let" || k == "const") { xSlot(c, "store", id); }
+        else { fail("x64 statement " + k); }
+    }
+}

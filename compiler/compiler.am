@@ -11,11 +11,15 @@ part Modules;
 part JsExpressions;
 part JsStatements;
 part JsFunctions;
+part X64Expressions;
+part X64Statements;
+part X64Functions;
 
 function compile(path: string, source: string, mode: string): string {
     const program = Program(list(), list(), "");
     unit(path, source, "", list(), program);
     if (mode == "ir") { return encode(program); }
+    if (mode == "x64" || mode == "x64-test") { return xProgram(program, mode); }
     const pieces = list();
     const tests = list();
     let i = 0;

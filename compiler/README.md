@@ -4,7 +4,9 @@ Start with ordinary functions, loops and arrays. Add types and contracts where a
 
 [Adaptive algorithms](ADAPTIVE.md) · [Targets and interop](TARGETS.md) · [Language charter](../DESIGN.md)
 
-## First run
+The [standalone Linux x86-64 SDK](linux/README.md) can build this compiler from AMLang sources without Node or Rust. The Node commands below remain available for other platforms and the broader tooling suite.
+
+## First run with Node
 
 Use Node.js 22 or 24 from the repository root. The checked-in compiler runs immediately. The examples below require no Rust or npm install.
 
@@ -165,6 +167,8 @@ Start at [compiler.am](compiler.am) for the source list, output modes and entry 
 | Import resolution and the two passes across source files | [Modules.am](Modules.am) |
 | Recognition of optimizable search loops | [Scans.am](Scans.am) |
 | JavaScript generation | [JsExpressions.am](JsExpressions.am), [JsStatements.am](JsStatements.am), [JsFunctions.am](JsFunctions.am) |
+| Native AMD64 generation | [X64Expressions.am](X64Expressions.am), [X64Statements.am](X64Statements.am), [X64Functions.am](X64Functions.am) |
+| Static runtime, linker and SDK | [Linux guide](linux/README.md) |
 | Native Rust generation and foreign interfaces | [native.cjs](native.cjs), [python.cjs](python.cjs) |
 | Node invocation, runtime and compiler builds | [host.cjs](host.cjs), [runtime.cjs](runtime.cjs), [bootstrap.cjs](bootstrap.cjs) |
 
@@ -181,12 +185,9 @@ A matching rebuild shows that the paths agree on these bytes. It cannot establis
 
 ### Removing host dependencies
 
-The compiler is self-hosted on Node. Normal users already skip bootstrapping. A standalone native compiler is a separate milestone.
+The Linux x86-64 SDK uses the same AMLang front end as the Node compiler and emits machine code directly. Its `amc` can compile its own sources repeatedly. The [standalone verification harness](linux/test.sh) also rebuilds a modified compiler to check that source edits take effect.
 
-1. Extend the native subset to cover the compiler's strings, growing lists, mutable parser state, recursive records, file operations and diagnostics. Use the lexer and its fixtures as the first native port.
-2. Move native generation and driver operations into AMLang. The current backend emits Rust, so a native compiler built with this backend would still need rustc to produce executables.
-3. Build a native compiler with the existing compiler, then have the native compiler rebuild itself twice. Compare deterministic outputs and run the same conformance tests on each generation. Distribute verified executables for each target platform.
-4. To remove rustc from native program builds, add a backend that emits object code or targets a different toolchain. Keep a reproducible source build and the small seed for recovery and auditing.
+A compiler rebuild reuses the SDK's native runtime and linker. Rebuilding those support components from source still needs C++ and binutils. Other architectures need their own backends. Keep the original Rust and Node bootstrap for recovery and cross-checks. See [the native implementation notes](linux/README.md#what-is-self-hosted).
 
 ### Changing the compiler
 

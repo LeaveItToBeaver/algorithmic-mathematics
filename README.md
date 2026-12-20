@@ -4,9 +4,23 @@ Write a readable algorithm, then give it faster implementations for inputs where
 
 [Language charter](DESIGN.md) · [Compiler guide](compiler/README.md) · [Adaptive algorithms](compiler/ADAPTIVE.md) · [Build targets](compiler/TARGETS.md) · [Contributor handoff](AGENTS.md)
 
-## Try it
+## Native compiler preview for Linux x86-64
 
-Use Node 22 or 24. The checkout includes a ready-to-run compiler. These commands need no Rust, npm install or compiler build. On Unix, `./am` is shorthand for `node am.cjs`. Run these commands from the repository root.
+AMLang can now compile itself directly to a Linux executable. The standalone SDK builds, runs and tests programs and rebuilds its own compiler without Node, Rust, C++ tooling or an external linker. The included driver, linker and runtime are precompiled C++ components. Building the SDK from scratch requires additional tools.
+
+```sh
+./am standalone ./sdk
+./sdk/am build compiler/examples/hello.am hello
+./hello Jason
+./sdk/am rebuild compiler/compiler.am next-amc
+cmp sdk/amc next-amc
+```
+
+See the [native guide](compiler/linux/README.md) for prerequisites, the prebuilt SDK layout, the self-hosting test and current limitations. The new backend prioritizes independence. Existing benchmark results cover the earlier Node and Rust backends.
+
+## Try it with Node
+
+Use Node 22 or 24. The checkout includes a ready-to-run compiler. These commands need no Rust, npm install or compiler build. On Unix, the repository launcher `./am` delegates to the Node CLI except for `standalone`. Run these commands from the repository root.
 
 ```sh
 node am.cjs run compiler/examples/search.am
@@ -58,7 +72,7 @@ A variant inherits the parameters, return type and contracts of the preceding al
 | Compare search implementations including startup | `node benchmarks/run.cjs` |
 | Measure warmed batches with repeated and unique keys | `node benchmarks/hot.cjs` (also requires Python 3) |
 
-Build commands refuse to overwrite outputs. The [examples](compiler/examples) and [standard modules](std) are small programs you can change. The Node backend has the broadest language coverage. Native, Python and WebAssembly support [a smaller typed subset](compiler/TARGETS.md).
+Build commands refuse to overwrite outputs. The [examples](compiler/examples) and [standard modules](std) are small programs you can change. The Node backend has the broadest language coverage. The Rust-based `native`, Python and WebAssembly commands support [a smaller typed subset](compiler/TARGETS.md).
 
 ## Working on the compiler
 
@@ -71,7 +85,7 @@ Build commands refuse to overwrite outputs. The [examples](compiler/examples) an
 | Recover a missing or broken compiler | `node am.cjs bootstrap` | Node and rustc |
 | Rebuild from Rust and run the full compiler suite | `node am.cjs test` | Node and rustc, with additional Python and Wasm coverage when available |
 
-The [bundled compiler](compiler/out/amc.cjs) is generated. Edit the AMLang sources and regenerate it. The [bootstrap guide](compiler/README.md#how-bootstrapping-works) explains what the byte comparison establishes and how to work toward a standalone compiler. Native, Python and WebAssembly builds currently use rustc with edition 2024 support.
+The [bundled compiler](compiler/out/amc.cjs) is generated. Edit the AMLang sources and regenerate it. The [bootstrap guide](compiler/README.md#how-bootstrapping-works) explains what the byte comparison establishes and how the standalone compiler is built. The Node driver’s `native`, Python and WebAssembly builds use rustc with edition 2024 support.
 
 ## Scope
 

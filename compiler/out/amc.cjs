@@ -1799,12 +1799,446 @@ return (("module.exports = {"+am_join(v_names,","))+"};");
 }
 }
 
+function am_XCode(v_lines,v_slots,v_functions,v_serial) {
+return Object.seal({$type:"XCode",$writable:{am_serial:"Z"},am_lines:v_lines,am_slots:v_slots,am_functions:v_functions,am_serial:v_serial});
+}
+
+function am_xLabel(v_c){
+{
+$set(v_c,"serial",$dynamic("+",$get(v_c,"serial"),1));
+return ("."+am_text($get(v_c,"serial")));
+}
+}
+
+function am_xMark(v_c,v_label){
+{
+am_push($check($get(v_c,"lines"),"List","push.arg1"),$dynamic("+",":",v_label));
+}
+}
+
+function am_xJump(v_c,v_op,v_label){
+{
+am_push($check($get(v_c,"lines"),"List","push.arg1"),v_op);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),$dynamic("+","@",v_label));
+}
+}
+
+function am_xOp(v_c,v_op){
+{
+am_xJump(v_c,"e8",$dynamic("+","rt_",v_op));
+}
+}
+
+function am_xString(v_c,v_op,v_value){
+{
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"488d3d");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),$dynamic("+","&",v_value));
+am_xOp(v_c,v_op);
+}
+}
+
+function am_xInt(v_c,v_op,v_value){
+{
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"bf");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),("#"+am_text(v_value)));
+am_xOp(v_c,v_op);
+}
+}
+
+function am_xSlot(v_c,v_op,v_id){
+{
+let v_i = 0;
+while (((v_i<am_len($get(v_c,"slots")))&&($at($get(v_c,"slots"),v_i)!==v_id))) {
+v_i = $int((v_i+1));
+}
+if ((v_i===am_len($get(v_c,"slots")))) {
+am_push($check($get(v_c,"slots"),"List","push.arg1"),v_id);
+}
+am_xInt(v_c,v_op,v_i);
+}
+}
+
+function am_xBranch(v_c,v_label,v_positive){
+{
+am_xOp(v_c,"condition");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"85c0");
+if ($check(v_positive,"Bool","if")) {
+am_xJump(v_c,"0f85",v_label);
+}
+else {
+am_xJump(v_c,"0f84",v_label);
+}
+}
+}
+
+function am_xArgs(v_c,v_args){
+{
+let v_i = 0;
+while ((v_i<am_len(v_args))) {
+am_xExpr(v_c,$at(v_args,v_i));
+v_i = $int((v_i+1));
+}
+}
+}
+
+function am_xExpr(v_c,v_e){
+{
+const v_k = $get(v_e,"kind");
+const v_a = $get(v_e,"args");
+const v_v = $get(v_e,"value");
+if ((v_k==="empty")) {
+am_xOp(v_c,"unit");
+}
+else {
+if ((v_k==="var")) {
+am_xSlot(v_c,"load",v_v);
+}
+else {
+if (((v_k==="literal")||(v_k==="constant"))) {
+am_xString(v_c,"literal",v_v);
+}
+else {
+if ((v_k==="check")) {
+am_xExpr(v_c,$at(v_a,0));
+am_xString(v_c,"check",$at(v_a,1));
+}
+else {
+if ((v_k==="call")) {
+am_xArgs(v_c,v_a);
+if ((am_find($get(v_c,"functions"),v_v)!==false)) {
+am_xJump(v_c,"e8",$dynamic("+","fn_",v_v));
+}
+else {
+if ((v_v==="list")) {
+am_xInt(v_c,"list",am_len(v_a));
+}
+else {
+am_xOp(v_c,v_v);
+}
+}
+}
+else {
+if ((v_k==="array")) {
+am_xArgs(v_c,v_a);
+am_xInt(v_c,"list",am_len(v_a));
+if (am_typedList($get(v_e,"ty"))) {
+am_xString(v_c,"check",$get(v_e,"ty"));
+}
+}
+else {
+if ((v_k==="at")) {
+am_xArgs(v_c,v_a);
+am_xOp(v_c,"at");
+}
+else {
+if ((v_k==="field")) {
+am_xExpr(v_c,$at(v_a,0));
+am_xString(v_c,"field",v_v);
+}
+else {
+if ((v_k==="letIn")) {
+am_xExpr(v_c,$at(v_a,0));
+am_xSlot(v_c,"store",v_v);
+am_xExpr(v_c,$at(v_a,1));
+}
+else {
+if ((v_k==="cases")) {
+const v_done = (am_xLabel(v_c)+".end");
+let v_i = 0;
+while (($int((v_i+1))<am_len(v_a))) {
+const v_next = am_xLabel(v_c);
+am_xExpr(v_c,$at(v_a,v_i));
+am_xBranch(v_c,v_next,false);
+am_xExpr(v_c,$at(v_a,$int((v_i+1))));
+am_xJump(v_c,"e9",v_done);
+am_xMark(v_c,v_next);
+v_i = $int((v_i+2));
+}
+am_xExpr(v_c,$at(v_a,v_i));
+am_xMark(v_c,v_done);
+}
+else {
+if ((v_k==="unary")) {
+am_xExpr(v_c,$at(v_a,0));
+am_xString(v_c,"unary",v_v);
+}
+else {
+if ((v_k==="binary")) {
+am_xExpr(v_c,$at(v_a,0));
+if (((v_v==="&&")||(v_v==="||"))) {
+const v_end = am_xLabel(v_c);
+am_xOp(v_c,"dup");
+am_xBranch(v_c,v_end,(v_v==="||"));
+am_xOp(v_c,"drop");
+am_xExpr(v_c,$at(v_a,1));
+am_xMark(v_c,v_end);
+}
+else {
+am_xExpr(v_c,$at(v_a,1));
+if ((($get(v_e,"ty")==="Z")||($get(v_e,"ty")==="Any"))) {
+am_xString(v_c,"checked",v_v);
+}
+else {
+am_xString(v_c,"binary",v_v);
+}
+}
+}
+else {
+am_fail($check($dynamic("+","x64 expression ",v_k),"String","fail.arg1"));
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+}
+
+function am_xBlock(v_c,v_nodes,v_exitLabel){
+{
+let v_i = 0;
+while ((v_i<am_len(v_nodes))) {
+am_xStatement(v_c,$at(v_nodes,v_i),v_exitLabel);
+v_i = $int((v_i+1));
+}
+}
+}
+
+function am_xStatement(v_c,v_item,v_exitLabel){
+{
+const v_k = $get(v_item,"kind");
+const v_id = $get(v_item,"value");
+const v_a = $get(v_item,"args");
+if ((v_k==="if")) {
+const v_other = am_xLabel(v_c);
+const v_done = am_xLabel(v_c);
+am_xExpr(v_c,$at(v_a,0));
+am_xBranch(v_c,v_other,false);
+am_xBlock(v_c,$at(v_a,1),v_exitLabel);
+am_xJump(v_c,"e9",v_done);
+am_xMark(v_c,v_other);
+am_xBlock(v_c,$at(v_a,2),v_exitLabel);
+am_xMark(v_c,v_done);
+}
+else {
+if ((v_k==="while")) {
+const v_start = am_xLabel(v_c);
+const v_end = am_xLabel(v_c);
+am_xMark(v_c,v_start);
+am_xExpr(v_c,$at(v_a,0));
+am_xBranch(v_c,v_end,false);
+am_xBlock(v_c,$at(v_a,1),v_exitLabel);
+am_xJump(v_c,"e9",v_start);
+am_xMark(v_c,v_end);
+}
+else {
+if ((v_k==="for")) {
+const v_start = am_xLabel(v_c);
+const v_end = am_xLabel(v_c);
+const v_data = (v_start+".data");
+const v_index = (v_start+".index");
+am_xExpr(v_c,$at(v_a,0));
+am_xSlot(v_c,"store",v_data);
+am_xString(v_c,"literal","0");
+am_xSlot(v_c,"store",v_index);
+am_xMark(v_c,v_start);
+am_xSlot(v_c,"load",v_index);
+am_xSlot(v_c,"load",v_data);
+am_xOp(v_c,"len");
+am_xString(v_c,"binary","<");
+am_xBranch(v_c,v_end,false);
+am_xSlot(v_c,"load",v_data);
+am_xSlot(v_c,"load",v_index);
+am_xOp(v_c,"at");
+am_xSlot(v_c,"store",v_id);
+am_xBlock(v_c,$at(v_a,1),v_exitLabel);
+am_xSlot(v_c,"load",v_index);
+am_xString(v_c,"literal","1");
+am_xString(v_c,"checked","+");
+am_xSlot(v_c,"store",v_index);
+am_xJump(v_c,"e9",v_start);
+am_xMark(v_c,v_end);
+}
+else {
+if ((v_k==="set")) {
+am_xSlot(v_c,"load",v_id);
+am_xExpr(v_c,$at(v_a,1));
+am_xString(v_c,"set",$at(v_a,0));
+}
+else {
+am_xExpr(v_c,$at(v_a,0));
+if ((v_k==="return")) {
+am_xJump(v_c,"e9",v_exitLabel);
+}
+else {
+if ((v_k==="eval")) {
+am_xOp(v_c,"drop");
+}
+else {
+if ((((v_k==="assign")||(v_k==="let"))||(v_k==="const"))) {
+am_xSlot(v_c,"store",v_id);
+}
+else {
+am_fail($check($dynamic("+","x64 statement ",v_k),"String","fail.arg1"));
+}
+}
+}
+}
+}
+}
+}
+}
+}
+
+function am_xContracts(v_c,v_tests,v_label){
+{
+let v_i = 0;
+while ((v_i<am_len(v_tests))) {
+am_xExpr(v_c,$at(v_tests,v_i));
+am_xString(v_c,"require",$dynamic("+",$dynamic("+",v_label," #"),am_text($int((v_i+1)))));
+v_i = $int((v_i+1));
+}
+}
+}
+
+function am_xBody(v_c,v_body){
+{
+const v_end = am_xLabel(v_c);
+am_xBlock(v_c,v_body,v_end);
+am_xOp(v_c,"unit");
+am_xMark(v_c,v_end);
+}
+}
+
+function am_xAlgorithm(v_c,v_f){
+{
+am_xContracts(v_c,$get(v_f,"pre"),$dynamic("+",$get(v_f,"name")," failed requires"));
+am_xBody(v_c,$get(v_f,"body"));
+if ((am_len($get(v_f,"alternatives"))>0)) {
+const v_done = am_xLabel(v_c);
+let v_i = 0;
+while ((v_i<am_len($get(v_f,"alternatives")))) {
+const v_alt = $at($get(v_f,"alternatives"),v_i);
+const v_next = am_xLabel(v_c);
+am_xExpr(v_c,$get(v_alt,"guard"));
+am_xBranch(v_c,v_next,false);
+am_xOp(v_c,"dup");
+am_xBody(v_c,$get(v_alt,"body"));
+am_xString(v_c,"binary","==");
+am_xString(v_c,"require",$dynamic("+",$dynamic("+",$dynamic("+",$get(v_f,"name"),"."),$get(v_alt,"name"))," disagrees with reference"));
+am_xJump(v_c,"e9",v_done);
+am_xMark(v_c,v_next);
+v_i = $int((v_i+1));
+}
+am_xMark(v_c,v_done);
+}
+if ((am_len($get(v_f,"post"))>0)) {
+am_xOp(v_c,"dup");
+am_xSlot(v_c,"store","result");
+am_xContracts(v_c,$get(v_f,"post"),$dynamic("+",$get(v_f,"name")," failed ensures"));
+}
+}
+}
+
+function am_xFunction(v_c,v_f){
+{
+am_xMark(v_c,$dynamic("+","fn_",$get(v_f,"name")));
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"55");
+am_xOp(v_c,"enter");
+while ((am_len($get(v_c,"slots"))>0)) {
+am_pop($check($get(v_c,"slots"),"List","pop.arg1"));
+}
+let v_i = am_len($get(v_f,"params"));
+while ((v_i>0)) {
+v_i = $check($int((v_i-1)),"N","i");
+am_xSlot(v_c,"store",$get($at($get(v_f,"params"),v_i),"name"));
+}
+if (($get(v_f,"kind")==="record")) {
+am_xString(v_c,"record",$get(v_f,"name"));
+const v_prefix = am_slice($get(v_f,"name"),0,$int((am_len($get(v_f,"name"))-am_len($get(v_f,"ty")))));
+while ((v_i<am_len($get(v_f,"params")))) {
+const v_field = $at($get(v_f,"params"),v_i);
+am_xSlot(v_c,"load",$get(v_field,"name"));
+let v_ty = $get(v_field,"ty");
+if ((!am_primitive(v_ty))) {
+v_ty = $dynamic("+",v_prefix,v_ty);
+}
+if ((!$check($get(v_field,"writable"),"Bool","!"))) {
+v_ty = "";
+}
+am_xString(v_c,"define",$dynamic("+",$dynamic("+",$get(v_field,"name")," "),v_ty));
+v_i = $check($int((v_i+1)),"N","i");
+}
+}
+else {
+am_xAlgorithm(v_c,v_f);
+}
+am_xOp(v_c,"leave");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"5dc3");
+}
+}
+
+function am_xProgram(v_program,v_mode){
+{
+const v_c = am_XCode(am_list("AM64-1"),am_list(),$check($get(v_program,"functions"),"List","XCode.functions"),0);
+let v_i = 0;
+if ((v_mode==="x64-test")) {
+am_push($get(v_c,"lines"),"55");
+let v_count = 0;
+while ((v_i<am_len($get(v_program,"functions")))) {
+const v_f = $at($get(v_program,"functions"),v_i);
+if ((($get(v_f,"kind")==="test")&&(!am_contains($get(v_f,"name"),"$")))) {
+am_xJump(v_c,"e8",$dynamic("+","fn_",$get(v_f,"name")));
+am_xOp(v_c,"drop");
+am_xString(v_c,"passed",$get(v_f,"name"));
+v_count = $int((v_count+1));
+}
+v_i = $int((v_i+1));
+}
+if ((v_count===0)) {
+am_fail("no test blocks");
+}
+am_push($get(v_c,"lines"),"5dc3");
+}
+else {
+if (($get(v_program,"entry")==="")) {
+am_fail("expected a main() function without parameters");
+}
+am_push($get(v_c,"lines"),"55");
+am_xJump(v_c,"e8",$dynamic("+","fn_",$get(v_program,"entry")));
+if (($get(v_program,"entry")==="Main")) {
+am_xOp(v_c,"print");
+}
+am_xOp(v_c,"drop");
+am_push($get(v_c,"lines"),"5dc3");
+}
+v_i = 0;
+while ((v_i<am_len($get(v_program,"functions")))) {
+const v_f = $at($get(v_program,"functions"),v_i);
+if ((($get(v_f,"kind")!=="test")||(v_mode==="x64-test"))) {
+am_xFunction(v_c,v_f);
+}
+v_i = $int((v_i+1));
+}
+return am_join($get(v_c,"lines"),"\n");
+}
+}
+
 function am_compile(v_path,v_source,v_mode){
 {
 const v_program = am_Program(am_list(),am_list(),"");
 am_unit(v_path,v_source,"",am_list(),v_program);
 if ((v_mode==="ir")) {
 return am_encode(v_program);
+}
+if (((v_mode==="x64")||(v_mode==="x64-test"))) {
+return am_xProgram(v_program,v_mode);
 }
 const v_pieces = am_list();
 const v_tests = am_list();
