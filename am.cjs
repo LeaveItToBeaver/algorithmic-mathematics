@@ -1,18 +1,11 @@
 #!/usr/bin/env node
 "use strict";
-// Driver only. Parsing, checking, resolving imports and generating JS live in compiler.am.
+// CLI driver. The self-hosted compiler starts at compiler/compiler.am.
 const fs = require("node:fs");
 const path = require("node:path");
-const os = require("node:os");
 const { spawnSync } = require("node:child_process");
-const { createHash } = require("node:crypto");
-
+const { compiler, source, out, temporary, invoke, compile, intermediate } = require("./compiler/host.cjs");
 const dir = path.join(__dirname, "compiler");
-const out = path.join(dir, "out");
-const compiler = path.join(out, "amc.cjs");
-const source = path.join(dir, "compiler.am");
-const std = path.join(__dirname, "std", "index");
-const runtime = fs.readFileSync(path.join(dir, "runtime.cjs"), "utf8").replace(/\r\n/g, "\n");
 const usage = [
     "node am.cjs run <source.am> [arguments...]",
     "node am.cjs check <source.am> [--strict]",
@@ -26,29 +19,12 @@ const usage = [
     "node am.cjs verify <source.am> <algorithm> <domains.json>",
     "node am.cjs build <source.am> [output.cjs] [--trust-variants]",
     "node am.cjs bootstrap    Build from Rust and verify self-compilation",
-    "node am.cjs rebuild      Recompile with the installed AMLang compiler",
+    "node am.cjs rebuild      Update the compiler with AMLang and Node alone",
+    "node am.cjs verify-compiler    Compare the bundled compiler to a fresh Rust build without installing",
     "node am.cjs test <source.am>    Run named AMLang tests",
     "node am.cjs test         Bootstrap and run the compiler suite",
 ].join("\n");
 
-function invoke(command, args, inherit = false) {
-    const proc = spawnSync(command, args, {
-        encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
-        stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"]
-    });
-    if (proc.error) throw proc.error;
-    if (proc.status !== 0) {
-        throw new Error(proc.stderr?.trim() || "command failed: " + command + " (" + proc.status + ")");
-    }
-    return proc.stdout;
-}
-function link(body) { return runtime + "\n" + body; }
-function compile(input, using = compiler, mode = "") {
-    return link(invoke(process.execPath, [using, input, mode, std]));
-}
-function intermediate(input) {
-    return JSON.parse(invoke(process.execPath, [compiler, input, "ir", std]));
-}
 function native(file, target, trust, wasm = false) {
     const code = require("./compiler/native.cjs").lower(intermediate(file), trust, wasm);
     temporary(temp => {
@@ -93,46 +69,18 @@ function competition(file, name, mode, cases, target) {
         process.exitCode = proc.status ?? 1;
     });
 }
-function temporary(work) {
-    const temp = fs.mkdtempSync(path.join(os.tmpdir(), "amlang-"));
-    try { return work(temp); }
-    finally { fs.rmSync(temp, { recursive: true, force: true }); }
-}
-function install(file, contents) {
-    const tmp = file + "." + process.pid + ".tmp";
-    fs.writeFileSync(tmp, contents, { flag: "wx" });
-    try { fs.renameSync(tmp, file); }
-    finally { fs.rmSync(tmp, { force: true }); }
-}
-function bootstrap(useRust) {
-    temporary(temp => {
-        const first = path.join(temp, "stage1.cjs");
-        const second = path.join(temp, "stage2.cjs");
-        if (useRust) {
-            const seed = path.join(temp, process.platform === "win32" ? "seed.exe" : "seed");
-            invoke("rustc", ["--edition=2024", path.join(dir, "seed.rs"), "-o", seed]);
-            fs.writeFileSync(first, link(invoke(seed, [source])));
-        } else {
-            if (!fs.existsSync(compiler)) throw new Error("No compiler installed. Run node am.cjs bootstrap first.");
-            fs.writeFileSync(first, compile(source));
-        }
-        const stage2 = compile(source, first);
-        fs.writeFileSync(second, stage2);
-        const stage3 = compile(source, second);
-        if (stage2 !== stage3) throw new Error("Stage 2 and 3 differ. Previous compiler kept.");
-        fs.mkdirSync(out, { recursive: true });
-        install(path.join(out, "stage1.cjs"), fs.readFileSync(first));
-        install(compiler, stage2);
-        console.error((useRust ? "Rust" : "AMLang") + " bootstrap passed. Stages 2 and 3 are identical.");
-        console.error("SHA-256 " + createHash("sha256").update(stage2).digest("hex"));
-    });
+function bootstrap(mode) {
+    return require("./compiler/bootstrap.cjs").build(mode);
 }
 function main([command, file, ...args]) {
     if (!command || command === "--help" || command === "help") return console.log(usage);
-    if (command === "bootstrap" || command === "rebuild") return bootstrap(command === "bootstrap");
+    if (["bootstrap", "rebuild", "verify-compiler"].includes(command)) {
+        if (file !== undefined) throw new Error(usage);
+        return bootstrap(command);
+    }
     if (command === "test" && !file) {
-        bootstrap(true);
-        return invoke(process.execPath, ["--test", path.join(dir, "test.cjs")], true);
+        bootstrap("bootstrap");
+        return invoke(process.execPath, ["--test", path.join(dir, "test.cjs"), path.join(dir, "parts.test.cjs")], true);
     }
     const trust = ["build", "native", "tune"].includes(command) && args.at(-1) === "--trust-variants";
     if (trust) args.pop();
@@ -147,7 +95,7 @@ function main([command, file, ...args]) {
         (command === "build" && args.length > 1) || (command === "check" && args.length)) {
         throw new Error(usage);
     }
-    if (!fs.existsSync(compiler)) bootstrap(true);
+    if (!fs.existsSync(compiler)) bootstrap("bootstrap");
     if (command === "ir") return console.log(JSON.stringify(intermediate(file), null, 2));
     if (command === "python") return require("./compiler/python.cjs").build(intermediate(file), args[0], temporary, invoke);
     if (command === "wasm") {

@@ -4,13 +4,13 @@ Start with [the language charter](DESIGN.md), then [the compiler guide](compiler
 
 ## Where to work
 
-- The active compiler lives in compiler/compiler.am. Keep language decisions in AMLang. Preserve a small Rust bootstrap in compiler/seed.rs and the existing interpreter in src/. The seed consumes trusted compiler source only.
-- am.cjs drives builds. compiler/runtime.cjs supplies Node primitives. Generated artifacts belong under compiler/out/ or a temporary directory. Some historical target/ files are tracked. Use a separate Cargo target directory for local builds.
+- The active compiler starts at [compiler/compiler.am](compiler/compiler.am). Read the [source map](compiler/README.md#where-to-make-changes) and edit the relevant AMLang part. Keep language decisions in AMLang. Preserve a small Rust bootstrap in compiler/seed.rs and the existing interpreter in src/. The seed consumes trusted compiler source only.
+- am.cjs drives builds. compiler/runtime.cjs supplies Node primitives. Generated artifacts belong under compiler/out/ or a temporary directory. Only compiler/out/amc.cjs is tracked there. Regenerate it with the driver and include changes with the sources. Never edit it by hand. Some historical target/ files are tracked. Use a separate Cargo target directory for local builds.
 - Read the current branch and diff before editing. Preserve unrelated changes. Develop on a feature branch and leave main untouched unless requested otherwise.
 
 ## What to verify
 
-1. Run `node am.cjs test` to start from Rust and run the compiler tests, then `node am.cjs rebuild` for the self-hosted path. Recompilation must converge. Add a success case and a failing boundary case for each new language rule. Keep bootstrap and installed outputs consistent.
+1. On a fresh checkout, `node am.cjs verify-compiler` checks the shipped bytes without executing or replacing them. After changing compiler sources, run `node am.cjs test` to start from Rust and run the compiler tests, then `node am.cjs rebuild` for the self-hosted path. Recompilation must converge. Add a success case and a failing boundary case for each new language rule. Keep bootstrap and installed outputs consistent.
 2. Run `CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked` for the Rust interpreter. Test generated programs on every applicable target, including output and failure behavior.
 3. Check the quick start from a clean directory. Avoid relying on stale generated compilers. Keep benchmarks reproducible with workloads, platform, toolchain and flags. Never turn a timing threshold into a correctness test.
 4. Distinguish static checks, runtime guards, differential tests and proofs in diagnostics and documentation. Preserve regression cases for incorrect results. Never promote a variant based on timing alone.
@@ -19,7 +19,7 @@ When handing off, record what shipped, what was actually run, what remains uncer
 
 ## Handoff from the adaptive compiler milestone
 
-- The Node compiler is self-hosted. Front-end code in compiler/compiler.am constructs typed trees while checking source. The JavaScript emitter is in the same file. Inspect a program with `node am.cjs ir compiler/examples/search.am`.
+- The Node compiler is self-hosted. The AMLang parts construct typed trees while checking source. The JS emitter spans JsExpressions.am, JsStatements.am and JsFunctions.am. Inspect a program with `node am.cjs ir compiler/examples/search.am`.
 - The experimental native emitter in compiler/native.cjs lowers a subset through rustc. Python and WebAssembly share the scalar ABI. The compiler itself still requires Node. No native ownership analysis has been implemented.
 - The optional analysis in compiler/analyze.cjs is intentionally conservative. It has no general solver. The default adaptive dispatcher double-checks answers. The opt-in trusted path can return wrong results for untested inputs. Read [the policy](compiler/ADAPTIVE.md) before changing it.
 - Reproduce validation with the commands above, `node am.cjs test compiler/examples/search.am`, `node am.cjs verify compiler/examples/search.am hasValue compiler/examples/search.domains.json`, and `node benchmarks/run.cjs`. Python and WebAssembly tests can skip if the tools are unavailable. Inspect skip counts. The first full milestone run exercised both.
@@ -33,3 +33,10 @@ When handing off, record what shipped, what was actually run, what remains uncer
 - Reproduce with `node benchmarks/hot.cjs` and `node benchmarks/run.cjs`. The first uses Python 3 and measures in-process batches. Keep the unique-key workload, verification of checksums, and independent per-query tests. Changing the input distribution or launch policy changes the comparison. See [measurements and methodology](benchmarks/README.md).
 - A clean checkout passed 104 compiler tests including WebAssembly and Python, the quick starts, strict checking of Search, the finite search domain and both search competitions. The Rust and AMLang bootstraps converged. All seven interpreter tests passed.
 - Next, measure a range of array lifetimes and sizes around the index cutoffs. Include sorted and shuffled values, early hits, misses, one query per snapshot and peak memory. A dense table pays for a whole range and a sparse map pays per distinct value. Profile the sparse path before changing the cutoffs. Add a workload outside search such as checked aggregation over sensor readings. Preserve intermediate overflow failures when optimizing sums.
+
+## Multi-file compiler handoff
+
+- The shared namespace is intentional. Each part owns its source and token cursor. The root owns imports, exports and the part list. Extend the list in compiler/compiler.am and test both compiler generations. The seed handles flat part declarations only.
+- Normal Node programs run directly from the bundled compiler without Rust. Keep the isolated distribution test in compiler/parts.test.cjs. When reviewing a snapshot diff, verify it before running any command that replaces it.
+- The split passed 114 compiler tests and seven interpreter tests. All nine example and standard-library files compared against the prior compiler produced byte-identical JS and IR. Both bootstrap paths converged. Native compilation now resolves private record types in their declaring module.
+- The compiler still runs on Node. The next native self-hosting experiment is to compile the lexer and compare token streams and offsets on Unicode and malformed input. See [the roadmap](compiler/README.md#removing-host-dependencies).

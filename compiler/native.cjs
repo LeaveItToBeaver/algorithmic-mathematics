@@ -109,7 +109,10 @@ function lower(program, trust = false, abi = null) {
     }
     function type(ty) {
         if (scalar.has(ty)) return scalar.get(ty);
-        if (defs.get(ty)?.kind === "record") return ident(ty);
+        // Type annotations are local to the module. Constructor names in
+        // the IR already carry the prefix, including across sibling parts.
+        const qualified = current.name.slice(0, current.name.lastIndexOf("$") + 1) + ty;
+        if (defs.get(qualified)?.kind === "record") return ident(qualified);
         unsupported("unsupported type " + ty + ", use explicit scalar or Array<int> annotations");
     }
     function operand(e) {

@@ -1,0 +1,119 @@
+// Function and record signatures, contracts, tests and variants.
+function parameters(p, fields): Array {
+    const params = list();
+    while (!eat(p, ")")) {
+        const writable = fields && eat(p, "let");
+        const id = name(p);
+        if (find(params, id) != false) { error(p, "duplicate parameter or field " + id); }
+        push(params, Binding(id, annotation(p, ":"), writable));
+        if (!eat(p, ",")) { expect(p, ")"); return params; }
+    }
+    return params;
+}
+function declare(p, sig) {
+    if (!p.checking) {
+        if (primitive(canonical(sig.name)) || find(p.defs, sig.name) != false) {
+            error(p, "duplicate or reserved definition " + sig.name);
+        }
+        push(p.defs, sig);
+    }
+}
+function recordDef(p): Fn {
+    const start = position(p);
+    const id = name(p);
+    expect(p, "(");
+    const fields = parameters(p, true);
+    expect(p, ";");
+    declare(p, Signature(id, fields, id, "struct"));
+    return Fn(p.path, start, p.prefix + id, "record", fields, id, list(), list(), list(), list(), "");
+}
+
+function contracts(p, kind): Array {
+    const predicates = list();
+    const wasPure = p.pure;
+    p.pure = true;
+    while (eat(p, kind)) {
+        if (p.math) { expect(p, ":"); }
+        else { expect(p, "("); }
+        push(predicates, checked(p, expression(p, 1), "Bool", kind));
+        if (!p.math) { expect(p, ")"); }
+    }
+    p.pure = wasPure;
+    return predicates;
+}
+
+function requiredBlock(p, id, ty): Array {
+    const body = block(p);
+    if (!body.returns && ty != "Any" && ty != "Unit") {
+        error(p, id + " must return " + typeName(ty) + " on every path");
+    }
+    return body.nodes;
+}
+
+function functionDef(p): Fn {
+    const start = position(p);
+    if (eat(p, "test")) {
+        const testName = name(p);
+        declare(p, Signature(testName, list(), "Unit", "test"));
+        p.output = "Unit";
+        p.math = false;
+        return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list(), "");
+    }
+    const math = eat(p, "@");
+    const adaptive = !math && eat(p, "algorithm");
+    if (!math && !adaptive) { expect(p, "function"); }
+    const id = name(p);
+    expect(p, "(");
+    const params = parameters(p, false);
+    let marker = ":";
+    if (math) { marker = "->"; }
+    const ty = annotation(p, marker);
+    declare(p, Signature(id, params, ty, "fn"));
+    let kind = "function";
+    if (adaptive) {
+        kind = "algorithm";
+        if (!contains(list("Z", "N", "Bool"), ty)) {
+            error(p, "algorithm must return int, uint or boolean");
+        }
+    }
+    let i = 0;
+    while (i < len(params)) {
+        const param = params[i];
+        if (adaptive && !contains(list("Z", "N", "Bool", "List:Z"), param.ty)) {
+            error(p, "use int, uint, boolean or Array<int> for an algorithm parameter");
+        }
+        bind(p, param.name, param.ty, false);
+        i = i + 1;
+    }
+    p.output = ty;
+    p.math = math;
+    p.pure = adaptive;
+    const before = contracts(p, "requires");
+    if (peek(p) == "ensures") { bind(p, "result", ty, false); }
+    const after = contracts(p, "ensures");
+    if (len(after) > 0) { pop(p.locals); }
+    let body = list();
+    if (math) {
+        expect(p, ":=");
+        const value = checked(p, expression(p, 1), ty, id);
+        body = list(Expr(value.offset, "return", ty, "", list(value)));
+        eat(p, ";");
+    } else { body = requiredBlock(p, id, ty); }
+    const alternatives = list();
+    while (adaptive && eat(p, "variant")) {
+        const label = name(p);
+        if (label == "reference" || find(alternatives, label) != false) {
+            error(p, "duplicate or reserved variant " + label);
+        }
+        expect(p, "when");
+        expect(p, "(");
+        const guard = checked(p, expression(p, 1), "Bool", "variant guard");
+        expect(p, ")");
+        push(alternatives, Alternative(label, guard, requiredBlock(p, label, ty)));
+    }
+    p.pure = false;
+    p.locals = list();
+    let scan = "";
+    if (p.checking) { scan = recognizeScan(params, ty, body); }
+    return Fn(p.path, start, p.prefix + id, kind, params, ty, before, after, body, alternatives, scan);
+}

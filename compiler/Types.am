@@ -1,0 +1,130 @@
+// Binding lookup, type names, checked conversions and operator typing.
+function find(items, id) {
+    let i = len(items);
+    while (i > 0) {
+        i = i - 1;
+        if (items[i].name == id) { return items[i]; }
+    }
+    return false;
+}
+function numeric(ty): boolean { return contains(list("N", "Z", "R", "Number"), ty); }
+function typedList(ty): boolean { return slice(ty, 0, 5) == "List:"; }
+function element(ty): string {
+    if (ty == "String") { return "String"; }
+    if (typedList(ty)) { return slice(ty, 5, len(ty)); }
+    return "Any";
+}
+function primitive(ty): boolean {
+    return typedList(ty) || numeric(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
+}
+function canonical(ty): string {
+    if (ty == "int") { return "Z"; }
+    if (ty == "uint") { return "N"; }
+    if (ty == "number") { return "R"; }
+    if (ty == "string") { return "String"; }
+    if (ty == "boolean") { return "Bool"; }
+    if (ty == "void") { return "Unit"; }
+    if (ty == "Array") { return "List"; }
+    return ty;
+}
+function typeName(ty): string {
+    if (typedList(ty)) { return "Array<" + typeName(element(ty)) + ">"; }
+    if (ty == "Z") { return "int"; }
+    if (ty == "N") { return "uint"; }
+    if (ty == "R" || ty == "Number") { return "number"; }
+    if (ty == "String") { return "string"; }
+    if (ty == "Bool") { return "boolean"; }
+    if (ty == "Unit") { return "void"; }
+    if (ty == "List") { return "Array"; }
+    return ty;
+}
+function annotation(p, marker): string {
+    if (!eat(p, marker)) { return "Any"; }
+    const ty = canonical(name(p));
+    if (ty == "List" && eat(p, "<")) {
+        const item = canonical(name(p));
+        if (!contains(list("Z", "N", "R", "Bool", "String"), item)) {
+            error(p, "expected a scalar array element type");
+        }
+        expect(p, ">");
+        return "List:" + item;
+    }
+    if (p.checking && !primitive(ty)) {
+        const def = find(p.defs, ty);
+        if (def == false || def.kind != "struct") { error(p, "unknown type " + ty); }
+    }
+    return ty;
+}
+function runtimeType(p, ty): string {
+    if (primitive(ty)) { return ty; }
+    return p.prefix + ty;
+}
+function checked(p, value, target, where): Expr {
+    if (target == "Any" || value.ty == target) { return value; }
+    if (target == "List" && typedList(value.ty)) { return value; }
+    if (typedList(target) && value.kind == "array") {
+        const items = list();
+        let i = 0;
+        while (i < len(value.args)) {
+            push(items, checked(p, value.args[i], element(target), where + " element"));
+            i = i + 1;
+        }
+        return Expr(value.offset, "array", target, "", items);
+    }
+    if (p.checking && value.ty != "Any" && !(typedList(target) && value.ty == "List")
+        && !(numeric(value.ty) && numeric(target))) {
+        diagnostic(p.path, p.source, value.offset, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
+    }
+    return Expr(value.offset, "check", target, where, list(value, runtimeType(p, target)));
+}
+function bind(p, id, ty, writable) {
+    if (find(p.locals, id) != false) { error(p, "duplicate binding " + id); }
+    push(p.locals, Binding(id, ty, writable));
+}
+function lookup(p, id) {
+    const local = find(p.locals, id);
+    if (local == false) { error(p, "unknown binding " + id); }
+    return local;
+}
+
+function integer(ty): boolean { return ty == "Z" || ty == "N"; }
+function binary(p, left, op, right): Expr {
+    if (op == "=" || op == "==" || op == "!=") {
+        let compared = "==";
+        if (op == "!=") { compared = "!="; }
+        return Expr(left.offset, "binary", "Bool", compared, list(left, right));
+    }
+    if (op == "&&" || op == "||") {
+        return Expr(left.offset, "binary", "Bool", op, list(checked(p, left, "Bool", op), checked(p, right, "Bool", op)));
+    }
+    if (op == "+" && (left.ty == "Any" || right.ty == "Any")) {
+        return Expr(left.offset, "binary", "Any", op, list(left, right));
+    }
+    let operator = op;
+    if (op == "mod") { operator = "%"; }
+    let ty = "Number";
+    const comparison = precedence(op, false) == 4;
+    if ((op == "+" || comparison) && (left.ty == "String" || right.ty == "String")) {
+        ty = "String";
+    }
+    const a = checked(p, left, ty, op);
+    const b = checked(p, right, ty, op);
+    if (comparison) { ty = "Bool"; }
+    if (integer(left.ty) && integer(right.ty) && !comparison && op != "/" && op != "^") {
+        return Expr(left.offset, "binary", "Z", operator, list(left, right));
+    }
+    if (ty == "Number" && (left.ty == "Any" || right.ty == "Any")) {
+        return Expr(left.offset, "binary", "Any", operator, list(a, b));
+    }
+    return Expr(left.offset, "binary", ty, operator, list(a, b));
+}
+
+function fieldType(p, ty, key, writing): string {
+    if (!p.checking || ty == "Any") { return "Any"; }
+    const def = find(p.defs, ty);
+    if (def == false || def.kind != "struct") { error(p, ty + " has no fields"); }
+    const field = find(def.params, key);
+    if (field == false) { error(p, "unknown field " + ty + "." + key); }
+    if (writing && !field.writable) { error(p, "read-only field " + ty + "." + key); }
+    return field.ty;
+}

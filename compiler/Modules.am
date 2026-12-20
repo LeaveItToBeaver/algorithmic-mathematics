@@ -1,0 +1,148 @@
+// Resolve dependencies, then collect and check declarations across a unit.
+function pass(p, program) {
+    while (peek(p) != "") {
+        if (eat(p, "record")) { push(program.functions, recordDef(p)); }
+        else { push(program.functions, functionDef(p)); }
+    }
+}
+// A part has its own source locations and cursor. All parts of one module
+// share declarations, imports and the module prefix, including forward calls.
+function checkParts(root, program) {
+    const files = list();
+    const seen = list();
+    while (eat(root, "part")) {
+        const id = name(root);
+        if (contains(seen, id)) { error(root, "duplicate part " + id); }
+        push(seen, id);
+        expect(root, ";");
+        const file = sibling(root.path, id + ".am");
+        const contents = read(file);
+        const child = Parser(file, contents, lex(file, contents), 0, root.defs, list(),
+            false, false, "Any", root.prefix, root.uses, false);
+        if (contains(list("module", "part", "import", "use", "export"), peek(child))) {
+            error(child, "put the module header and part declarations in the root file");
+        }
+        push(files, child);
+    }
+    push(files, root);
+    let i = 0;
+    while (i < len(files)) {
+        const fileParser = files[i];
+        const start = fileParser.pos;
+        pass(fileParser, Program(list(), list(), ""));
+        fileParser.pos = start;
+        fileParser.checking = true;
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(files)) {
+        pass(files[i], program);
+        i = i + 1;
+    }
+}
+
+// Modules are sibling files. Resolve each once per build, before the two passes.
+// A module's private declarations get a prefix containing '$', outside source syntax.
+function dependency(path, id, modules, program) {
+    const known = find(modules, id);
+    if (known != false) {
+        if (!known.ready) { fail(path + ": circular import of " + id); }
+        return known;
+    }
+    let file = sibling(path, id + ".am");
+    if (slice(id, 0, 4) == "std$") {
+        file = sibling(arg(2), slice(id, 4, len(id)) + ".am");
+    }
+    return unit(file, read(file), id, modules, program);
+}
+
+function header(p, modules, program) {
+    const imports = list();
+    const exports = list();
+    while (contains(list("import", "use", "export"), peek(p))) {
+        if (eat(p, "import")) {
+            let id = name(p);
+            let alias = id;
+            if (id == "std" && eat(p, ".")) {
+                alias = name(p);
+                id = "std$" + alias;
+            }
+            if (eat(p, "as")) { alias = name(p); }
+            if (find(imports, alias) != false) { error(p, "duplicate import " + alias); }
+            dependency(p.path, id, modules, program);
+            push(imports, Link(alias, id));
+        } else if (eat(p, "use")) {
+            let more = true;
+            while (more) {
+                const alias = name(p);
+                const link = find(imports, alias);
+                if (link == false) { error(p, "unknown import " + alias); }
+                expect(p, ".");
+                const id = name(p);
+                const dep = find(modules, link.target);
+                const sig = find(dep.exports, id);
+                if (sig == false) { error(p, alias + " does not export " + id); }
+                declare(p, sig);
+                push(p.uses, Link(id, dep.name + "$"));
+                more = eat(p, ",");
+            }
+        } else {
+            expect(p, "export");
+            let more = true;
+            while (more) {
+                const id = name(p);
+                if (contains(exports, id)) { error(p, "duplicate export " + id); }
+                push(exports, id);
+                more = eat(p, ",");
+            }
+        }
+        eat(p, ";");
+    }
+    return exports;
+}
+function unit(path, source, requested, modules, program) {
+    const p = Parser(path, source, lex(path, source), 0, builtins(), list(), false, false, "Any", "", list(), false);
+    let id = "";
+    if (eat(p, "module")) { id = name(p); eat(p, ";"); }
+    if (requested != "") {
+        if (slice(requested, 0, 4) == "std$") { id = "std$" + id; }
+        if (id != requested) { error(p, "expected module " + requested); }
+        p.prefix = id + "$";
+    }
+    const current = Module(id, list(), false);
+    push(modules, current);
+    const exports = header(p, modules, program);
+    checkParts(p, program);
+    let i = 0;
+    while (i < len(exports)) {
+        const key = exports[i];
+        const sig = find(p.defs, key);
+        if (sig == false || sig.kind != "fn" || find(p.uses, key) != false) {
+            error(p, "expected a local function to export: " + key);
+        }
+        if (!primitive(sig.ty)) { error(p, "cannot export a local record type"); }
+        let j = 0;
+        while (j < len(sig.params)) {
+            if (!primitive(sig.params[j].ty)) { error(p, "cannot export a local record type"); }
+            j = j + 1;
+        }
+        push(current.exports, sig);
+        i = i + 1;
+    }
+    current.ready = true;
+    if (requested == "") {
+        i = 0;
+        while (i < len(current.exports)) {
+            push(program.exports, current.exports[i].name);
+            i = i + 1;
+        }
+        const entry = find(p.defs, "main");
+        const legacy = find(p.defs, "Main");
+        if (entry != false && entry.kind == "fn" && len(entry.params) == 0 && find(p.uses, "main") == false) {
+            program.entry = "main";
+        } else if (legacy != false && legacy.kind == "fn" && len(legacy.params) == 0 && find(p.uses, "Main") == false) {
+            program.entry = "Main";
+        }
+    }
+    return current;
+}

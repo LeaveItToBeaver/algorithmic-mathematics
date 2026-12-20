@@ -1,0 +1,74 @@
+// Emit ECMAScript expressions from typed nodes.
+// JavaScript backend. Keep this independent of lexer and parser state.
+function jsArgs(items): string {
+    const out = list();
+    let i = 0;
+    while (i < len(items)) {
+        push(out, js(items[i]));
+        i = i + 1;
+    }
+    return join(out, ",");
+}
+function js(e): string {
+    const a = e.args;
+    const v = e.value;
+    const k = e.kind;
+    if (k == "empty") { return "undefined"; }
+    if (k == "var") { return "v_" + v; }
+    if (k == "literal") {
+        // Decimal integers up to MAX_SAFE_INTEGER are exact JS literals.
+        if (e.ty == "Z" && (len(v) > 16 || (len(v) == 16 && v > "9007199254740991"))) {
+            return "$int(" + v + ")";
+        }
+        return v;
+    }
+    if (k == "constant") {
+        if (v == "pi") { return "Math.PI"; }
+        if (v == "inf") { return "Infinity"; }
+        return "NaN";
+    }
+    if (k == "check") {
+        // Widening a previously checked scalar cannot introduce a bad value.
+        if (e.ty == "Number" && numeric(a[0].ty)) { return js(a[0]); }
+        if (e.ty == "Z" && a[0].ty == "N") { return js(a[0]); }
+        return "$check(" + js(a[0]) + "," + quote(a[1]) + "," + quote(v) + ")";
+    }
+    if (k == "call") {
+        if (v == "len" && (typedList(a[0].ty) || a[0].ty == "String")) {
+            return "(" + js(a[0]) + ").length";
+        }
+        return "am_" + v + "(" + jsArgs(a) + ")";
+    }
+    if (k == "array") {
+        const code = "[" + jsArgs(a) + "]";
+        if (typedList(e.ty)) { return "$snapshot(" + code + "," + quote(e.ty) + ")"; }
+        return code;
+    }
+    if (k == "field") { return "$get(" + js(a[0]) + "," + quote(v) + ")"; }
+    if (k == "at") {
+        if (typedList(a[0].ty) || a[0].ty == "String") { return "$index(" + jsArgs(a) + ")"; }
+        return "$at(" + jsArgs(a) + ")";
+    }
+    if (k == "letIn") { return "((v_" + v + ")=>" + js(a[1]) + ")(" + js(a[0]) + ")"; }
+    if (k == "cases") {
+        let code = "(";
+        let i = 0;
+        while (i + 1 < len(a)) {
+            code = code + js(a[i]) + "?" + js(a[i + 1]) + ":";
+            i = i + 2;
+        }
+        return code + js(a[i]) + ")";
+    }
+    if (k == "unary") { return "(" + v + js(a[0]) + ")"; }
+    if (k == "binary") {
+        let op = v;
+        if (v == "==" || v == "!=") { op = v + "="; }
+        if (v == "^") { op = "**"; }
+        if (e.ty == "Any") { return "$dynamic(" + quote(v) + "," + jsArgs(a) + ")"; }
+        const code = "(" + js(a[0]) + op + js(a[1]) + ")";
+        if (e.ty == "Z") { return "$int(" + code + ")"; }
+        return code;
+    }
+    fail("unknown expression " + k);
+    return "";
+}

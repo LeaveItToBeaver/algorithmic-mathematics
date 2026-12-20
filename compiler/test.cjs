@@ -46,6 +46,9 @@ test("the compiled compiler can evolve beyond the Rust seed grammar", () => {
         .replace('return join(pieces, "\\n");', 'return @Banner() + join(pieces, "\\n");')
         + '\n@Banner() := "// new generation\\n"\n';
     program(modified, {}, (input, tmp) => {
+        for (const file of fs.readdirSync(__dirname)) {
+            if (file.endsWith(".am")) fs.copyFileSync(path.join(__dirname, file), path.join(tmp, file));
+        }
         const first = path.join(tmp, "new.cjs");
         const second = path.join(tmp, "again.cjs");
         fs.writeFileSync(first, compile(input));

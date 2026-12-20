@@ -6,7 +6,7 @@ mod lexer;
 #[path = "../src/token.rs"]
 mod token;
 
-use std::{env, fs};
+use std::{env, fs, path::PathBuf};
 use token::Token;
 
 struct Seed<'a> {
@@ -112,14 +112,11 @@ impl<'a> Seed<'a> {
                 self.body();
             }
         }
-        println!("am_main();");
     }
 }
 
-fn main() {
-    let src =
-        fs::read_to_string(env::args().nth(1).expect("seed compiler.am")).expect("read compiler");
-    let words = lexer::lex(&src)
+fn tokens(src: &str) -> Seed<'_> {
+    let words = lexer::lex(src)
         .into_iter()
         .map(|t| {
             if let Token::Error(e) = t.tok {
@@ -128,5 +125,22 @@ fn main() {
             &src[t.span.start..t.span.end]
         })
         .collect();
-    Seed { words, pos: 0 }.compile();
+    Seed { words, pos: 0 }
+}
+
+fn main() {
+    let path = PathBuf::from(env::args().nth(1).expect("seed compiler.am"));
+    let src = fs::read_to_string(&path).expect("read compiler");
+    let mut root = tokens(&src);
+    // The trusted seed only needs the flat part list, never module resolution.
+    while root.eat("part") {
+        let id = root.next();
+        assert!(id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'));
+        root.expect(";");
+        let file = path.with_file_name(format!("{id}.am"));
+        let part = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        tokens(&part).compile();
+    }
+    root.compile();
+    println!("am_main();");
 }

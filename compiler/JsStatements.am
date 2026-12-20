@@ -1,0 +1,55 @@
+// Emit statements and preserve contracts around each body.
+function jsLine(item): string {
+    const a = item.args;
+    const k = item.kind;
+    const id = "v_" + item.value;
+    if (k == "if") {
+        let line = "if (" + js(a[0]) + ") " + jsBlock(a[1]);
+        if (len(a[2]) > 0) { line = line + "else " + jsBlock(a[2]); }
+        return line;
+    }
+    if (k == "while") { return "while (" + js(a[0]) + ") " + jsBlock(a[1]); }
+    if (k == "for" && typedList(a[0].ty)) {
+        // Snapshot length is stable. Evaluate the collection once, including in nested loops.
+        return "for (let $xs=" + js(a[0]) + ",$i=0;$i<$xs.length;$i++){const " + id
+            + "=$xs[$i];" + jsBlock(a[1]) + "}\n";
+    }
+    if (k == "for") { return "for (const " + id + " of $seq(" + js(a[0]) + ")) " + jsBlock(a[1]); }
+    if (k == "set") { return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ");\n"; }
+    const rhs = js(a[0]) + ";\n";
+    if (k == "return") { return "return " + rhs; }
+    if (k == "eval") { return rhs; }
+    if (k == "assign") { return id + " = " + rhs; }
+    return k + " " + id + " = " + rhs;
+}
+function jsBlock(nodes): string {
+    const lines = list("{\n");
+    let i = 0;
+    while (i < len(nodes)) {
+        push(lines, jsLine(nodes[i]));
+        i = i + 1;
+    }
+    return join(lines, "") + "}\n";
+}
+function jsContracts(tests, label): string {
+    let code = "";
+    let i = 0;
+    while (i < len(tests)) {
+        code = code + "$contract(" + js(tests[i]) + "," + quote(label + " #" + text(i + 1)) + ");\n";
+        i = i + 1;
+    }
+    return code;
+}
+function jsBody(f, body, scan): string {
+    const before = jsContracts(f.pre, f.name + " failed requires");
+    const after = jsContracts(f.post, f.name + " failed ensures");
+    let blockCode = jsBlock(body);
+    if (scan != "") {
+        let call = "$firstIndex(v_" + f.params[0].name + ",v_" + f.params[1].name + ")";
+        if (scan == "contains") { call = call + ">=0"; }
+        blockCode = "{return " + call + ";}\n";
+    }
+    if (after == "") { return "{\n" + before + blockCode + "}\n"; }
+    return "{\n" + before + "const v_result = (() => " + blockCode + ")();\n"
+        + after + "return v_result;\n}\n";
+}

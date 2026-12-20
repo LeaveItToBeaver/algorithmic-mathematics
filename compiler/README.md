@@ -6,10 +6,9 @@ Start with ordinary functions, loops and arrays. Add types and contracts where a
 
 ## First run
 
-Use Node.js 22 or 24 and Rust with edition 2024 support. Tested on Linux with Node 24 and rustc 1.90. Run these commands from the repository root. No npm install or Cargo dependencies are needed for the compiler.
+Use Node.js 22 or 24 from the repository root. The checked-in compiler runs immediately. The examples below require no Rust or npm install.
 
 ```sh
-node am.cjs bootstrap
 node am.cjs run compiler/examples/hello.am Jason
 node am.cjs run compiler/examples/gcd.am
 node am.cjs run compiler/examples/cart.am
@@ -25,7 +24,7 @@ Total in cents: 900
 175
 ```
 
-`run`, `check` and `build` automatically bootstrap on first use. After that, they use the installed compiler in `compiler/out/amc.cjs`. Run `rebuild` after editing compiler source. Keep the compiler sources and runtime trusted. The seed is a small translator for trusted input, and compiled programs run with Node's file access and process privileges.
+`run`, `check` and `build` use `compiler/out/amc.cjs`. If that file is missing, the driver attempts a Rust bootstrap. After editing compiler sources, run `node am.cjs rebuild` to apply changes. Only run trusted programs. They inherit Node's file access and process privileges.
 
 ```sh
 node am.cjs check compiler/examples/cart.am
@@ -122,20 +121,80 @@ Use `import std.Stats` followed by `use Stats.sum, Stats.maximum, Stats.countEqu
 
 A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. The current module interface exports functions with builtin or dynamic types. See the original [five-file example](../examples/Main.am).
 
+### Splitting a module across files
+
+Place `part Name;` after imports, uses and exports, before definitions. It reads a sibling `Name.am`. Here is a complete two-file example.
+
+**app.am**
+
+```am
+part Pricing;
+
+function main() {
+    print(total(Item(125, 3)));
+}
+```
+
+**Pricing.am**
+
+```am
+record Item(price: int, quantity: int);
+
+function total(item: Item): int {
+    return item.price * item.quantity;
+}
+```
+
+Run `node am.cjs run app.am` to print `375`. Each part contains definitions and tests. The root owns the header, including the complete, flat list of parts. Duplicate part names and duplicate definitions are errors. The compiler collects all signatures before checking bodies, so definitions can refer to one another in either direction. Errors retain the path and location of the original file.
+
+Use parts for code that shares a module's private records, imports and names. Use `import` and `use` for a separate namespace with explicit exports. Including a part gives callers no additional access to private definitions.
+
+## Where to make changes
+
+Start at [compiler.am](compiler.am) for the source list, output modes and entry point. Each part is compiled as AMLang.
+
+| Change | Source |
+| --- | --- |
+| Records shared by the parser and typed intermediate representation | [Model.am](Model.am) |
+| Tokenization, cursor operations and error locations | [Lexer.am](Lexer.am) |
+| Builtin signatures | [Builtins.am](Builtins.am) |
+| Bindings, type conversions, operator rules and field types | [Types.am](Types.am) |
+| Operator precedence, calls and indexing | [Expressions.am](Expressions.am) |
+| Control flow, assignments and return paths | [Statements.am](Statements.am) |
+| Signatures, records, contracts and variants | [Declarations.am](Declarations.am) |
+| Import resolution and the two passes across source files | [Modules.am](Modules.am) |
+| Recognition of optimizable search loops | [Scans.am](Scans.am) |
+| JavaScript generation | [JsExpressions.am](JsExpressions.am), [JsStatements.am](JsStatements.am), [JsFunctions.am](JsFunctions.am) |
+| Native Rust generation and foreign interfaces | [native.cjs](native.cjs), [python.cjs](python.cjs) |
+| Node invocation, runtime and compiler builds | [host.cjs](host.cjs), [runtime.cjs](runtime.cjs), [bootstrap.cjs](bootstrap.cjs) |
+
 ## How bootstrapping works
 
-1. `node am.cjs bootstrap` builds [seed.rs](seed.rs) with rustc. It reuses the original [Rust lexer](../src/lexer.rs) and translates the small, JS-compatible subset used to implement the compiler into a stage 1 compiler.
-2. Stage 1 compiles `compiler.am` into stage 2. The AMLang code handles lexing, module resolution, recursive descent and precedence parsing, checking, typed trees and JavaScript generation. The driver also passes those trees to the native emitter and optional static analysis. It collects signatures before checking bodies so forward references work.
-3. Stage 2 compiles the same file into stage 3. The driver links the same [runtime](runtime.cjs) to both. It installs stage 2 only if the bytes agree. Build products are ignored by Git.
-4. `node am.cjs rebuild` starts from that installed compiler and repeats the process without invoking Rust. The driver and runtime remain JavaScript. A matching rebuild establishes reproducibility for this source and environment. It cannot establish semantic correctness.
+A fresh checkout ships [amc.cjs](out/amc.cjs), the generated compiler with its runtime. It is the only tracked file in `compiler/out/`. Treat it as executable code. The command for checking it from source is `node am.cjs verify-compiler`. It needs Node and rustc with edition 2024 support.
+
+1. The driver builds [seed.rs](seed.rs) with rustc. This small translator uses the original [Rust lexer](../src/lexer.rs) to read the root's part list and translate the trusted compiler sources into stage 1 JavaScript.
+2. Stage 1 runs on Node and compiles the same AMLang sources into stage 2. Stage 2 repeats the process to produce stage 3.
+3. Both outputs include the same linked runtime. The build requires byte-identical stages 2 and 3. Verification also compares those bytes with the committed compiler, without executing or overwriting it. The driver, source, runtime, seed, Node and rustc still have to be trusted.
+4. `node am.cjs bootstrap` installs stage 2 after convergence. `node am.cjs rebuild` starts from the existing compiler instead of the Rust seed and performs the same convergence check. Both update `out/amc.cjs` and leave an ignored stage 1 for tests.
+
+A matching rebuild shows that the paths agree on these bytes. It cannot establish semantic correctness.
+
+### Removing host dependencies
+
+The compiler is self-hosted on Node. Normal users already skip bootstrapping. A standalone native compiler is a separate milestone.
+
+1. Extend the native subset to cover the compiler's strings, growing lists, mutable parser state, recursive records, file operations and diagnostics. Use the lexer and its fixtures as the first native port.
+2. Move native generation and driver operations into AMLang. The current backend emits Rust, so a native compiler built with this backend would still need rustc to produce executables.
+3. Build a native compiler with the existing compiler, then have the native compiler rebuild itself twice. Compare deterministic outputs and run the same conformance tests on each generation. Distribute verified executables for each target platform.
+4. To remove rustc from native program builds, add a backend that emits object code or targets a different toolchain. Keep a reproducible source build and the small seed for recovery and auditing.
 
 ### Changing the compiler
 
-Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep `compiler.am` in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
+Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep the root and its parts in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
 
 ```sh
 node am.cjs test
 CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked
 ```
 
-The first command bootstraps from Rust and runs [the compiler suite](test.cjs). The second covers the original Rust interpreter. The two paths currently share a subset of AMLang syntax. The Rust interpreter remains available for the REPL, SymPy proof mode, sets, lambdas and pattern matching. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
+The first command bootstraps from Rust and runs [the compiler suite](test.cjs) and [multi-file and distribution tests](parts.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The second covers the original Rust interpreter. The two paths currently share a subset of AMLang syntax. The Rust interpreter remains available for the REPL, SymPy proof mode, sets, lambdas and pattern matching. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.

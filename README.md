@@ -6,10 +6,9 @@ Write a readable algorithm, then give it faster implementations for inputs where
 
 ## Try it
 
-Use Node 22 or 24 and Rust with edition 2024 support. The compiler needs no npm install. On Unix, `./am` is shorthand for `node am.cjs`. Run these commands from the repository root.
+Use Node 22 or 24. The checkout includes a ready-to-run compiler. These commands need no Rust, npm install or compiler build. On Unix, `./am` is shorthand for `node am.cjs`. Run these commands from the repository root.
 
 ```sh
-node am.cjs bootstrap
 node am.cjs run compiler/examples/search.am
 node am.cjs test compiler/examples/search.am
 node am.cjs compete compiler/examples/search.am hasValue
@@ -61,16 +60,18 @@ A variant inherits the parameters, return type and contracts of the preceding al
 
 Build commands refuse to overwrite outputs. The [examples](compiler/examples) and [standard modules](std) are small programs you can change. The Node backend has the broadest language coverage. Native, Python and WebAssembly support [a smaller typed subset](compiler/TARGETS.md).
 
-## How the compiler builds itself
+## Working on the compiler
 
-A small [Rust seed](compiler/seed.rs) reuses the interpreter's lexer to translate trusted compiler source. The [AMLang compiler](compiler/compiler.am) parses and checks itself, lowers to typed trees and emits a second JavaScript compiler. That compiler repeats the process. The driver requires byte-identical second and third generations before installation.
+[compiler.am](compiler/compiler.am) lists the source files and coordinates compilation. The [source map](compiler/README.md#where-to-make-changes) covers parsing, type checks, optimization and code generation. AMLang programs can use the same [part declarations](compiler/README.md#splitting-a-module-across-files) to share private definitions across files.
 
-```sh
-node am.cjs test
-node am.cjs rebuild
-```
+| Goal | Command | Toolchain |
+| --- | --- | --- |
+| Rebuild after editing the compiler | `node am.cjs rebuild` | Node and the bundled AMLang compiler |
+| Verify the bundled compiler without running it | `node am.cjs verify-compiler` | Node and rustc |
+| Recover a missing or broken compiler | `node am.cjs bootstrap` | Node and rustc |
+| Rebuild from Rust and run the full compiler suite | `node am.cjs test` | Node and rustc, with additional Python and Wasm coverage when available |
 
-The first command rebuilds from Rust and runs the compiler suite. The second starts with the installed compiler and uses Node alone. Standalone native applications can run without Node. Building the compiler itself still needs Node.
+The [bundled compiler](compiler/out/amc.cjs) is generated. Edit the AMLang sources and regenerate it. The [bootstrap guide](compiler/README.md#how-bootstrapping-works) explains what the byte comparison establishes and how to work toward a standalone compiler. Native, Python and WebAssembly builds currently use rustc with edition 2024 support.
 
 ## Scope
 

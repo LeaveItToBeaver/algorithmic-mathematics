@@ -1,0 +1,16 @@
+// Shared syntax nodes, typed IR and parser state.
+record Token(raw: string, offset: uint);
+record Expr(offset: uint, kind: string, ty: string, value: string, args: Array);
+record Fn(path: string, offset: uint, name: string, kind: string, params: Array, ty: string, pre: Array, post: Array, body: Array, alternatives: Array, scan: string);
+record Alternative(name: string, guard: Expr, body: Array);
+record Program(functions: Array, exports: Array, let entry: string);
+record Binding(name: string, ty: string, writable: boolean);
+record Signature(name: string, params: Array, ty: string, kind: string);
+record Block(nodes: Array, returns: boolean);
+record Module(name: string, exports: Array, let ready: boolean);
+record Link(name: string, target: string);
+record Parser(
+    path: string, source: string, tokens: Array, let pos: uint,
+    defs: Array, let locals: Array, let checking: boolean, let math: boolean,
+    let output: string, let prefix: string, uses: Array, let pure: boolean
+);

@@ -2,7 +2,7 @@
 
 ## Current compiler
 
-Read [AGENTS.md](../AGENTS.md), [DESIGN.md](../DESIGN.md) and [the compiler guide](../compiler/README.md) first. The active compiler is self-hosted in compiler/compiler.am. Start new examples with the function syntax. Run the compiler suite with `node am.cjs test`. The following historical notes apply to the earlier Rust interpreter and its math notation only.
+Read [AGENTS.md](../AGENTS.md), [DESIGN.md](../DESIGN.md) and [the compiler guide](../compiler/README.md) first. The self-hosted compiler starts at compiler/compiler.am. Edit its AMLang parts and regenerate compiler/out/amc.cjs with the driver. Start new examples with the function syntax. Run the compiler suite with `node am.cjs test`. The following historical notes apply to the earlier Rust interpreter and its math notation only.
 
 ## Original interpreter
 

@@ -1,0 +1,152 @@
+// Expressions, calls, indexing and the original math syntax.
+// Pratt parser. Exponentiation is right associative and binds above unary minus.
+function precedence(op, math): number {
+    if (op == "||") { return 1; }
+    if (op == "&&") { return 2; }
+    if (op == "==" || op == "!=" || (math && op == "=")) { return 3; }
+    if (contains(list("<", ">", "<=", ">="), op)) { return 4; }
+    if (op == "+" || op == "-") { return 5; }
+    if (op == "*" || op == "/" || op == "%" || op == "mod") { return 6; }
+    if (op == "^") { return 8; }
+    return 0;
+}
+
+function expression(p, minimum): Expr {
+    let left = atom(p);
+    while (precedence(peek(p), p.math) >= minimum) {
+        const op = take(p);
+        let next = precedence(op, p.math) + 1;
+        if (op == "^") { next = next - 1; }
+        const right = expression(p, next);
+        left = binary(p, left, op, right);
+    }
+    return left;
+}
+
+function call(p, id): Expr {
+    const start = previous(p);
+    const def = find(p.defs, id);
+    if (p.checking && def == false) { diagnostic(p.path, p.source, start, "unknown function " + id); }
+    if (def != false && def.kind == "test") { diagnostic(p.path, p.source, start, "test blocks are not callable"); }
+    if (p.pure && !contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt"), id)) {
+        diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
+    }
+    const args = list();
+    expect(p, "(");
+    if (!eat(p, ")")) {
+        let more = true;
+        while (more) {
+            const value = expression(p, 1);
+            if (def != false && len(args) < len(def.params)) {
+                const param = def.params[len(args)];
+                push(args, checked(p, value, param.ty, id + "." + param.name));
+            } else { push(args, value); }
+            more = eat(p, ",");
+        }
+        expect(p, ")");
+    }
+    let ty = "Any";
+    if (def != false) {
+        if (id != "list" && len(args) != len(def.params)) {
+            diagnostic(p.path, p.source, start, id + " expects " + text(len(def.params)) + " arguments, got " + text(len(args)));
+        }
+        ty = def.ty;
+    }
+    if (id == "push" || id == "pop") {
+        if (len(args) > 0 && typedList(args[0].ty)) { diagnostic(p.path, p.source, start, "cannot mutate a typed array"); }
+    }
+    let prefix = p.prefix;
+    const imported = find(p.uses, id);
+    if (imported != false) { prefix = imported.target; }
+    if (def != false && def.kind == "builtin") { prefix = ""; }
+    return Expr(start, "call", ty, prefix + id, args);
+}
+
+function bracket(p): Expr {
+    const start = previous(p);
+    if (eat(p, "]")) { return Expr(start, "array", "List", "", list()); }
+    const first = expression(p, 1);
+    if (!eat(p, "->")) {
+        const items = list(first);
+        while (eat(p, ",")) { push(items, expression(p, 1)); }
+        expect(p, "]");
+        return Expr(start, "array", "List", "", items);
+    }
+    const cases = list(checked(p, first, "Bool", "case"), expression(p, 1));
+    expect(p, ";");
+    while (!eat(p, "else")) {
+        push(cases, checked(p, expression(p, 1), "Bool", "case"));
+        expect(p, "->");
+        push(cases, expression(p, 1));
+        expect(p, ";");
+    }
+    expect(p, "->");
+    push(cases, expression(p, 1));
+    expect(p, "]");
+    return Expr(start, "cases", "Any", "", cases);
+}
+
+function primary(p): Expr {
+    const start = position(p);
+    const token = peek(p);
+    if (token == "") { diagnostic(p.path, p.source, start, "expected an expression"); }
+    if (eat(p, "(")) {
+        const value = expression(p, 1);
+        expect(p, ")");
+        return value;
+    }
+    if (eat(p, "[")) { return bracket(p); }
+    if (eat(p, "!")) {
+        return Expr(start, "unary", "Bool", "!", list(checked(p, expression(p, 7), "Bool", "!")));
+    }
+    if (eat(p, "-")) {
+        const operand = expression(p, 7);
+        if (integer(operand.ty)) { return Expr(start, "unary", "Z", "-", list(operand)); }
+        return Expr(start, "unary", "Number", "-", list(checked(p, operand, "Number", "-")));
+    }
+    if (digit(token[0])) {
+        take(p);
+        if (contains(token, ".")) { return Expr(start, "literal", "Number", token, list()); }
+        return Expr(start, "literal", "Z", token, list());
+    }
+    if (token[0] == "\"") { return Expr(start, "literal", "String", take(p), list()); }
+    if (token == "true" || token == "false") { return Expr(start, "literal", "Bool", take(p), list()); }
+    if (eat(p, "@")) { return call(p, name(p)); }
+    if (eat(p, "let")) {
+        const id = name(p);
+        expect(p, "=");
+        const value = expression(p, 1);
+        expect(p, "in");
+        bind(p, id, value.ty, false);
+        const body = expression(p, 1);
+        pop(p.locals);
+        return Expr(start, "letIn", body.ty, id, list(value, body));
+    }
+    const id = name(p);
+    if (peek(p) == "(") { return call(p, id); }
+    const local = find(p.locals, id);
+    if (local != false) { return Expr(start, "var", local.ty, id, list()); }
+    if (contains(list("pi", "inf", "NaN"), id)) { return Expr(start, "constant", "Number", id, list()); }
+    diagnostic(p.path, p.source, start, "unknown binding " + id);
+    return Expr(start, "empty", "Unit", "", list());
+}
+
+function atom(p): Expr {
+    let value = primary(p);
+    while (peek(p) == "." || peek(p) == "[") {
+        if (eat(p, ".")) {
+            const key = name(p);
+            const ty = fieldType(p, value.ty, key, false);
+            value = Expr(value.offset, "field", ty, key, list(value));
+        } else {
+            expect(p, "[");
+            const index = checked(p, expression(p, 1), "Number", "index");
+            expect(p, "]");
+            if (p.checking && !typedList(value.ty) && !contains(list("String", "List", "Any"), value.ty)) {
+                error(p, "cannot index " + value.ty);
+            }
+            value = Expr(value.offset, "at", element(value.ty), "", list(value, index));
+        }
+    }
+    return value;
+}

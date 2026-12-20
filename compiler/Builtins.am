@@ -1,0 +1,40 @@
+// Signatures available in every compilation unit.
+// Builtins and user declarations share one call checker.
+function builtin(defs, id, args, ty) {
+    const params = list();
+    let i = 0;
+    while (i < len(args)) {
+        push(params, Binding("arg" + text(i + 1), args[i], false));
+        i = i + 1;
+    }
+    push(defs, Signature(id, params, ty, "builtin"));
+}
+function builtins(): Array {
+    const defs = list();
+    builtin(defs, "encode", list("Any"), "String");
+    builtin(defs, "lowerBound", list("List:Z", "Z"), "N");
+    builtin(defs, "isSorted", list("List:Z"), "Bool");
+    builtin(defs, "sorted", list("List:Z"), "List:Z");
+    builtin(defs, "half", list("N"), "N");
+    builtin(defs, "assert", list("Bool"), "Unit");
+    builtin(defs, "print", list("Any"), "Unit");
+    builtin(defs, "fail", list("String"), "Unit");
+    builtin(defs, "sibling", list("String", "String"), "String");
+    builtin(defs, "read", list("String"), "String");
+    builtin(defs, "arg", list("N"), "String");
+    builtin(defs, "text", list("Any"), "String");
+    builtin(defs, "quote", list("String"), "String");
+    builtin(defs, "list", list(), "List");
+    builtin(defs, "len", list("Any"), "N");
+    builtin(defs, "push", list("List", "Any"), "Unit");
+    builtin(defs, "pop", list("List"), "Any");
+    builtin(defs, "slice", list("Any", "Number", "Number"), "Any");
+    builtin(defs, "contains", list("Any", "Any"), "Bool");
+    builtin(defs, "join", list("List", "String"), "String");
+    builtin(defs, "sqrt", list("Number"), "Number");
+    builtin(defs, "abs", list("Number"), "Number");
+    builtin(defs, "floor", list("Number"), "Number");
+    builtin(defs, "min", list("Number", "Number"), "Number");
+    builtin(defs, "max", list("Number", "Number"), "Number");
+    return defs;
+}

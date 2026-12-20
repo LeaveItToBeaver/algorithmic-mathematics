@@ -1,0 +1,35 @@
+// Recognize exact typed search loops for the two backends.
+// Match the complete checked loop, never a function name or a sample of results.
+// Bindings cannot shadow one another. The counter only advances once per item,
+// so the snapshot's length bounds every addition.
+function matchesNode(node, kind, value): boolean {
+    return node.kind == kind && node.value == value;
+}
+function recognizeScan(params, ty, body): string {
+    if (len(params) != 2 || params[0].ty != "List:Z" || !integer(params[1].ty)) { return ""; }
+    const indexed = ty == "Z" && len(body) == 3;
+    if (!indexed && !(ty == "Bool" && len(body) == 2)) { return ""; }
+    const loop = body[len(body) - 2];
+    const miss = body[len(body) - 1];
+    if (loop.kind != "for" || miss.kind != "return" || !matchesNode(loop.args[0], "var", params[0].name)) { return ""; }
+    const steps = loop.args[1];
+    if (len(steps) != len(body) - 1 || steps[0].kind != "if") { return ""; }
+    const condition = steps[0].args;
+    const equal = condition[0];
+    if (!matchesNode(equal, "binary", "==") || !matchesNode(equal.args[0], "var", loop.value)
+        || !matchesNode(equal.args[1], "var", params[1].name)) { return ""; }
+    if (len(condition[2]) != 0 || len(condition[1]) != 1 || condition[1][0].kind != "return") { return ""; }
+    const hit = condition[1][0].args[0];
+    if (!indexed) {
+        if (matchesNode(hit, "literal", "true") && matchesNode(miss.args[0], "literal", "false")) { return "contains"; }
+        return "";
+    }
+    const counter = body[0];
+    if (counter.kind != "let" || counter.ty != "Z" || !matchesNode(counter.args[0], "literal", "0")
+        || !matchesNode(hit, "var", counter.value) || !matchesNode(steps[1], "assign", counter.value)) { return ""; }
+    const add = steps[1].args[0];
+    if (!matchesNode(add, "binary", "+") || !matchesNode(add.args[0], "var", counter.value)
+        || !matchesNode(add.args[1], "literal", "1")) { return ""; }
+    if (!matchesNode(miss.args[0], "unary", "-") || !matchesNode(miss.args[0].args[0], "literal", "1")) { return ""; }
+    return "firstIndex";
+}

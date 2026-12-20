@@ -1,0 +1,68 @@
+// Emit functions, algorithm dispatch and library exports.
+function jsFunction(f, mode): string {
+    const params = list();
+    const fields = list();
+    const types = list();
+    const inputs = list();
+    const split = len(f.name) - len(f.ty);
+    let i = 0;
+    while (i < len(f.params)) {
+        const param = f.params[i];
+        const key = "am_" + param.name;
+        const argName = "v_" + param.name;
+        push(params, argName);
+        push(inputs, quote(param.ty));
+        push(fields, key + ":" + argName);
+        if (param.writable) {
+            let t = param.ty;
+            if (!primitive(t)) { t = slice(f.name, 0, split) + t; }
+            push(types, key + ":" + quote(t));
+        }
+        i = i + 1;
+    }
+    const args = "(" + join(params, ",") + ")";
+    const head = "function am_" + f.name + args;
+    if (f.kind == "record") {
+        return head + " {\nreturn Object.seal({$type:" + quote(f.name)
+            + ",$writable:{" + join(types, ",") + "}," + join(fields, ",") + "});\n}\n";
+    }
+    let scan = f.scan;
+    if (mode == "probe") { scan = ""; }
+    if (f.kind != "algorithm") { return head + jsBody(f, f.body, scan); }
+    const variants = list();
+    i = 0;
+    while (i < len(f.alternatives)) {
+        const alt = f.alternatives[i];
+        push(variants, "{name:" + quote(alt.name) + ",guard:" + args + "=>" + js(alt.guard)
+            + ",run:" + args + "=>" + jsBody(f, alt.body, "") + "}");
+        i = i + 1;
+    }
+    const valid = jsContracts(f.pre, f.name + " failed requires");
+    let dispatch = head + "{return $dispatch(" + quote(f.name) + ",[" + join(params, ",") + "]);}\n";
+    if (len(f.params) == 2 && len(f.alternatives) > 0) {
+        const family = "$family_" + f.name;
+        dispatch = "const " + family + "=$families.get(" + quote(f.name) + ");\n"
+            + head + "{return $dispatchPair(" + family + "," + join(params, ",") + ");}\n";
+    }
+    return "$families.set(" + quote(f.name) + ",{name:" + quote(f.name) + ",types:[" + join(inputs, ",") + "],validate:"
+        + args + "=>{" + valid + "},reference:" + args + "=>" + jsBody(f, f.body, scan)
+        + ",variants:[" + join(variants, ",") + "]});\n"
+        + dispatch;
+}
+function jsLibrary(program): string {
+    const names = list();
+    let i = 0;
+    while (i < len(program.exports)) {
+        const id = program.exports[i];
+        const f = find(program.functions, id);
+        const args = list();
+        let j = 0;
+        while (j < len(f.params)) {
+            push(args, quote(f.params[j].ty));
+            j = j + 1;
+        }
+        push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "])");
+        i = i + 1;
+    }
+    return "module.exports = {" + join(names, ",") + "};";
+}

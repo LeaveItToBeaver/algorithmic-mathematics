@@ -1,0 +1,127 @@
+// Source locations, tokenization and token cursor operations.
+function diagnostic(path, source, offset, message) {
+    let start = 0;
+    let line = 1;
+    let i = 0;
+    while (i < offset) {
+        if (source[i] == "\n") {
+            line = line + 1;
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    while (i < len(source) && source[i] != "\n") { i = i + 1; }
+    let pad = "";
+    let j = start;
+    while (j < offset) {
+        if (source[j] == "\t") { pad = pad + "\t"; }
+        else { pad = pad + " "; }
+        j = j + 1;
+    }
+    fail(path + ":" + text(line) + ":" + text(offset - start + 1) + ": " + message
+        + "\n" + slice(source, start, i) + "\n" + pad + "^");
+}
+
+function digit(c): boolean { return c >= "0" && c <= "9"; }
+function letter(c): boolean {
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_";
+}
+
+function lex(path: string, src: string): Array {
+    const tokens = list();
+    const pairs = list("+=", "-=", "*=", "/=", "%=", "->", ":=", "==", "!=", "<=", ">=", "&&", "||");
+    let i = 0;
+    const n = len(src);
+    while (i < n) {
+        const start = i;
+        const c = src[i];
+        const pair = slice(src, i, i + 2);
+        let emit = true;
+        i = i + 1;
+        if (contains(" \n\t\r", c)) {
+            emit = false;
+        } else if (pair == "//") {
+            while (i < n && src[i] != "\n") { i = i + 1; }
+            emit = false;
+        } else if (pair == "/*") {
+            let depth = 1;
+            i = i + 1;
+            while (i < n && depth > 0) {
+                const next = slice(src, i, i + 2);
+                if (next == "/*") { depth = depth + 1; i = i + 2; }
+                else if (next == "*/") { depth = depth - 1; i = i + 2; }
+                else { i = i + 1; }
+            }
+            if (depth > 0) { diagnostic(path, src, start, "unclosed comment"); }
+            emit = false;
+        } else if (letter(c)) {
+            while (i < n && (letter(src[i]) || digit(src[i]))) { i = i + 1; }
+        } else if (digit(c)) {
+            while (i < n && digit(src[i])) { i = i + 1; }
+            if (c == "0" && i > start + 1) { diagnostic(path, src, start, "leading zero"); }
+            if (i + 1 < n && src[i] == "." && digit(src[i + 1])) {
+                i = i + 1;
+                while (i < n && digit(src[i])) { i = i + 1; }
+            }
+        } else if (c == "\"") {
+            while (i < n && src[i] != "\"") {
+                if (src[i] == "\\") {
+                    i = i + 1;
+                    if (i == n || !contains("\"\\nrt", src[i])) {
+                        diagnostic(path, src, i - 1, "unsupported escape");
+                    }
+                } else if (src[i] == "\n" || src[i] == "\r") {
+                    diagnostic(path, src, start, "unclosed string");
+                }
+                i = i + 1;
+            }
+            if (i == n) { diagnostic(path, src, start, "unclosed string"); }
+            i = i + 1;
+        } else if ((pair == "==" || pair == "!=") && i + 1 < n && src[i + 1] == "=") {
+            push(tokens, Token(pair, start));
+            emit = false;
+            i = i + 2;
+        } else if (pair == ">=" && len(tokens) >= 3 && tokens[len(tokens) - 3].raw == "Array"
+            && tokens[len(tokens) - 2].raw == "<") {
+            push(tokens, Token(">", start));
+            emit = false;
+        } else if (contains(pairs, pair)) {
+            i = i + 1;
+        } else if (!contains("@(){}[],;.:+-*/%^!=<>", c)) {
+            diagnostic(path, src, start, "unexpected character " + c);
+        }
+        if (emit) { push(tokens, Token(slice(src, start, i), start)); }
+    }
+    push(tokens, Token("", n));
+    return tokens;
+}
+
+function peek(p): string { return p.tokens[p.pos].raw; }
+function position(p): uint { return p.tokens[p.pos].offset; }
+function previous(p): uint { return p.tokens[p.pos - 1].offset; }
+function error(p, message) {
+    diagnostic(p.path, p.source, p.tokens[p.pos].offset, message);
+}
+function take(p): string {
+    const word = peek(p);
+    if (word == "") { error(p, "unexpected end of input"); }
+    p.pos = p.pos + 1;
+    return word;
+}
+function eat(p, word): boolean {
+    if (peek(p) != word) { return false; }
+    take(p);
+    return true;
+}
+function expect(p, word) {
+    if (!eat(p, word)) { error(p, "expected '" + word + "'"); }
+}
+function name(p): string {
+    const word = peek(p);
+    const reserved = list("function", "record", "const", "let", "of", "return", "if", "else",
+        "while", "for", "true", "false", "requires", "ensures", "mod", "in");
+    if (word == "" || !letter(word[0]) || contains(reserved, word)) {
+        error(p, "expected an identifier");
+    }
+    return take(p);
+}

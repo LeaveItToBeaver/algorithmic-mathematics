@@ -1,0 +1,103 @@
+// Statements, blocks and return-path tracking.
+// Statements are typed nodes. Control-flow information stays separate from emission.
+function single(start, kind, ty, key, args, returns): Block {
+    return Block(list(Expr(start, kind, ty, key, args)), returns);
+}
+function branch(p): Block {
+    const start = previous(p);
+    const test = checked(p, expression(p, 1), "Bool", "if");
+    const yes = block(p);
+    let no = Block(list(), false);
+    if (eat(p, "else")) {
+        if (eat(p, "if")) { no = branch(p); }
+        else { no = block(p); }
+    }
+    return single(start, "if", "Unit", "", list(test, yes.nodes, no.nodes), yes.returns && no.returns);
+}
+function statement(p): Block {
+    const start = position(p);
+    if (eat(p, "if")) { return branch(p); }
+    if (eat(p, "for")) {
+        expect(p, "(");
+        expect(p, "const");
+        const id = name(p);
+        expect(p, "of");
+        const items = expression(p, 1);
+        expect(p, ")");
+        if (p.checking && !typedList(items.ty) && !contains(list("String", "List", "Any"), items.ty)) {
+            error(p, "expected List or String in for loop");
+        }
+        const ty = element(items.ty);
+        bind(p, id, ty, false);
+        const body = block(p);
+        pop(p.locals);
+        return single(start, "for", ty, id, list(items, body.nodes), false);
+    }
+    if (eat(p, "while")) {
+        const test = checked(p, expression(p, 1), "Bool", "while");
+        return single(start, "while", "Unit", "", list(test, block(p).nodes), false);
+    }
+    if (eat(p, "return")) {
+        let value = Expr(start, "empty", "Unit", "", list());
+        if (peek(p) != ";") { value = expression(p, 1); }
+        const result = checked(p, value, p.output, "return");
+        expect(p, ";");
+        return single(start, "return", p.output, "", list(result), true);
+    }
+    if (peek(p) == "const" || peek(p) == "let") {
+        const writable = take(p) == "let";
+        const id = name(p);
+        let ty = annotation(p, ":");
+        expect(p, "=");
+        const value = expression(p, 1);
+        if (ty == "Any") { ty = value.ty; }
+        const code = checked(p, value, ty, id);
+        expect(p, ";");
+        bind(p, id, ty, writable);
+        let keyword = "const";
+        if (writable) { keyword = "let"; }
+        return single(start, keyword, ty, id, list(code), false);
+    }
+    const i = p.pos;
+    if (contains(list("=", "+=", "-=", "*=", "/=", "%="), p.tokens[i + 1].raw)) {
+        const id = name(p);
+        const local = lookup(p, id);
+        if (!local.writable) { diagnostic(p.path, p.source, start, "immutable binding " + id + " (use let)"); }
+        const op = take(p);
+        let rhs = expression(p, 1);
+        if (op != "=") { rhs = binary(p, Expr(start, "var", local.ty, id, list()), op[0], rhs); }
+        const code = checked(p, rhs, local.ty, id);
+        expect(p, ";");
+        return single(start, "assign", local.ty, id, list(code), false);
+    }
+    if (i + 3 < len(p.tokens) && p.tokens[i + 1].raw == "." && p.tokens[i + 3].raw == "=") {
+        if (p.pure) { error(p, "algorithm cannot mutate a field"); }
+        const id = name(p);
+        const local = lookup(p, id);
+        expect(p, ".");
+        const key = name(p);
+        const ty = fieldType(p, local.ty, key, true);
+        expect(p, "=");
+        const code = checked(p, expression(p, 1), ty, key);
+        expect(p, ";");
+        return single(start, "set", ty, id, list(key, code), false);
+    }
+    const value = expression(p, 1);
+    expect(p, ";");
+    return single(start, "eval", value.ty, "", list(value), false);
+}
+function block(p): Block {
+    expect(p, "{");
+    const count = len(p.locals);
+    const lines = list();
+    let done = false;
+    while (!eat(p, "}")) {
+        if (peek(p) == "") { error(p, "expected '}'"); }
+        if (done) { error(p, "unreachable statement"); }
+        const item = statement(p);
+        push(lines, item.nodes[0]);
+        done = item.returns;
+    }
+    while (len(p.locals) > count) { pop(p.locals); }
+    return Block(lines, done);
+}
