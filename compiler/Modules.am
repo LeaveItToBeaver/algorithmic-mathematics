@@ -11,11 +11,18 @@ function checkParts(root, program) {
     const files = list();
     const seen = list();
     while (eat(root, "part")) {
-        const id = name(root);
+        // part frontend.Lexer; reads frontend/Lexer.am next to the root file.
+        let id = name(root);
+        let relative = id;
+        while (eat(root, ".")) {
+            const segment = name(root);
+            id = id + "." + segment;
+            relative = relative + "/" + segment;
+        }
         if (contains(seen, id)) { error(root, "duplicate part " + id); }
         push(seen, id);
         expect(root, ";");
-        const file = sibling(root.path, id + ".am");
+        const file = sibling(root.path, relative + ".am");
         const contents = read(file);
         const child = Parser(file, contents, lex(file, contents), 0, root.defs, list(),
             false, false, "Any", root.prefix, root.uses, false);

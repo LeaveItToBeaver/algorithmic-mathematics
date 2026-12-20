@@ -40,7 +40,7 @@ Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [stand
 
 ## Multi-file compiler handoff
 
-- The shared namespace is intentional. Each part owns its source and token cursor. The root owns imports, exports and the part list. Extend the list in compiler/compiler.am and test both compiler generations. The seed handles flat part declarations only.
+- The shared namespace is intentional. Each part owns its source and token cursor. The root owns imports, exports and the part list. Extend the list in compiler/compiler.am and test both compiler generations. The seed handles part declarations, including dotted subfolder names, but never module resolution.
 - Normal Node programs run directly from the bundled compiler without Rust. Keep the isolated distribution test in compiler/parts.test.cjs. When reviewing a snapshot diff, verify it before running any command that replaces it.
 - The split passed 114 compiler tests and seven interpreter tests. All nine example and standard-library files compared against the prior compiler produced byte-identical JS and IR. Both bootstrap paths converged. Native compilation now resolves private record types in their declaring module.
 

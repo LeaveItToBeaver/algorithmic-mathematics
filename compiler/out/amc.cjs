@@ -1647,13 +1647,19 @@ function am_checkParts(v_root,v_program){
 const v_files = am_list();
 const v_seen = am_list();
 while (am_eat(v_root,"part")) {
-const v_id = am_name(v_root);
+let v_id = am_name(v_root);
+let v_relative = v_id;
+while (am_eat(v_root,".")) {
+const v_segment = am_name(v_root);
+v_id = ((v_id+".")+v_segment);
+v_relative = ((v_relative+"/")+v_segment);
+}
 if (am_contains(v_seen,v_id)) {
 am_error(v_root,("duplicate part "+v_id));
 }
 am_push(v_seen,v_id);
 am_expect(v_root,";");
-const v_file = am_sibling($check($get(v_root,"path"),"String","sibling.arg1"),(v_id+".am"));
+const v_file = am_sibling($check($get(v_root,"path"),"String","sibling.arg1"),(v_relative+".am"));
 const v_contents = am_read(v_file);
 const v_child = am_Parser(v_file,v_contents,am_lex(v_file,v_contents),$check(0,"N","Parser.pos"),$check($get(v_root,"defs"),"List","Parser.defs"),am_list(),false,false,"Any",$check($get(v_root,"prefix"),"String","Parser.prefix"),$check($get(v_root,"uses"),"List","Parser.uses"),false);
 if (am_contains(am_list("module","part","import","use","export"),am_peek(v_child))) {

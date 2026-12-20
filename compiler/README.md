@@ -125,7 +125,7 @@ A sibling file named `Stats.am` can start with `module Stats` and `export Mean` 
 
 ### Splitting a module across files
 
-Place `part Name;` after imports, uses and exports, before definitions. It reads a sibling `Name.am`. Here is a complete two-file example.
+Place `part Name;` after imports, uses and exports, before definitions. It reads a sibling `Name.am`. A dotted name reads from a subfolder of the root file's folder: `part pricing.Rules;` reads `pricing/Rules.am`. Each segment must be an identifier, so a part cannot reach outside that folder. Here is a complete two-file example.
 
 **app.am**
 
@@ -147,7 +147,7 @@ function total(item: Item): int {
 }
 ```
 
-Run `node am.cjs run app.am` to print `375`. Each part contains definitions and tests. The root owns the header, including the complete, flat list of parts. Duplicate part names and duplicate definitions are errors. The compiler collects all signatures before checking bodies, so definitions can refer to one another in either direction. Errors retain the path and location of the original file.
+Run `node am.cjs run app.am` to print `375`. Each part contains definitions and tests. The root owns the header, including the complete list of parts. Parts cannot declare further parts. Duplicate part names and duplicate definitions are errors. The compiler collects all signatures before checking bodies, so definitions can refer to one another in either direction. Errors retain the path and location of the original file.
 
 Use parts for code that shares a module's private records, imports and names. Use `import` and `use` for a separate namespace with explicit exports. Including a part gives callers no additional access to private definitions.
 

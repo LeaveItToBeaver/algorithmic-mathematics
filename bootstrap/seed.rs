@@ -130,12 +130,21 @@ fn main() {
     let path = PathBuf::from(env::args().nth(1).expect("seed compiler.am"));
     let src = fs::read_to_string(&path).expect("read compiler");
     let mut root = tokens(&src);
-    // The trusted seed only needs the flat part list, never module resolution.
+    // The trusted seed only needs the part list, never module resolution.
+    // `part frontend.Lexer;` names frontend/Lexer.am beside the root file.
     while root.eat("part") {
-        let id = root.next();
-        assert!(id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'));
+        let mut relative = PathBuf::new();
+        loop {
+            let id = root.next();
+            assert!(id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'));
+            relative.push(id);
+            if !root.eat(".") {
+                break;
+            }
+        }
         root.expect(";");
-        let file = path.with_file_name(format!("{id}.am"));
+        relative.set_extension("am");
+        let file = path.parent().map_or(relative.clone(), |dir| dir.join(&relative));
         let part = fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         tokens(&part).compile();
     }

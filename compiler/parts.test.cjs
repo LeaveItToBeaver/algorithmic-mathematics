@@ -19,7 +19,11 @@ function ok(result) {
 }
 function fixture(files, check) {
     temporary(dir => {
-        for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name + ".am"), text);
+        for (const [name, text] of Object.entries(files)) {
+            const file = path.join(dir, name + ".am");
+            fs.mkdirSync(path.dirname(file), { recursive: true });
+            fs.writeFileSync(file, text);
+        }
         check(dir, path.join(dir, "app.am"));
     });
 }
@@ -41,6 +45,17 @@ test("parts share forward calls, imports and private records across both passes"
     assert.equal(ok(spawnSync(exe,[],{encoding:"utf8",timeout:5000})), "42");
 }));
 
+test("dotted part names read from subfolders in both compiler generations", () => fixture({
+    app: "part pricing.Rules; part pricing.tax.Rate; function main(){print(total(3));}",
+    "pricing/Rules": "function total(n:int):int{return n*price();}",
+    "pricing/tax/Rate": "function price():int{return 125;}"
+}, (dir, input) => {
+    assert.equal(compile(input), compile(input, path.join(out, "stage1.cjs")));
+    const ir = JSON.parse(ok(run(dir,[cli,"ir",input])));
+    assert.equal(ir.functions.find(f => f.name === "price").path, path.join(dir,"pricing","tax","Rate.am"));
+    assert.equal(ok(run(dir,[cli,"run",input])), "375");
+}));
+
 test("parts may call the root and contribute test blocks", () => fixture({
     app: "part Specs; function twice(x:int):int{return x*2;}",
     Specs: "test checkDouble {assert(twice(2)==4);}"
@@ -52,6 +67,10 @@ for (const [name, files, pattern] of [
     ["nested part", {app:"part More;",More:"part More;"}, /More\.am:1:1:.*root file/],
     ["duplicate declaration", {app:"part A; part B;",A:"function f(){}",B:"function f(){}"}, /B\.am:.*duplicate or reserved definition f/],
     ["missing file", {app:"part Missing;"}, /Missing\.am/],
+    ["missing subfolder file", {app:"part lib.Missing;"}, /lib[\\/]Missing\.am/],
+    ["repeated dotted part", {app:"part lib.More; part lib.More;","lib/More":""}, /duplicate part lib\.More/],
+    ["empty part segment", {app:"part lib.;"}, /expected an identifier/],
+    ["parent folder part", {app:"part ..Escape;"}, /expected an identifier/],
     ["part visibility", {app:"import Lib use Lib.hidden",Lib:"module Lib part Private;",Private:"function hidden(){}"}, /does not export hidden/]
 ]) test(name, () => fixture(files, dir => {
     const result = run(dir,[cli,"ir","app.am"]);
