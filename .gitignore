@@ -2,3 +2,4 @@
 .idea/
 /compiler/out/*
 !/compiler/out/amc.cjs
+.amlang_history
