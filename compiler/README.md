@@ -1,8 +1,8 @@
-# AMLang compiler preview
+# AMLang compiler · 0.1 preview
 
 Start with ordinary functions, loops and arrays. Add types and contracts where a value has to satisfy a particular rule. The [compiler](compiler.am) uses the same syntax as the [examples](examples).
 
-[Adaptive algorithms](ADAPTIVE.md) · [Targets and interop](TARGETS.md) · [Language charter](../DESIGN.md)
+[Standard library](../std/README.md) · [Adaptive algorithms](ADAPTIVE.md) · [Targets and interop](TARGETS.md) · [Language charter](../DESIGN.md)
 
 The [standalone Linux x86-64 SDK](linux/README.md) can build this compiler from AMLang sources without Node or Rust. The Node commands below remain available for other platforms and the broader tooling suite.
 
@@ -84,7 +84,7 @@ The compiler infers local types from initializers when possible. Unannotated par
 
 Integer literals and integer addition, subtraction, multiplication and remainder use checked safe-integer results. The dynamic path also checks these operations when both runtime operands are integers. Division, powers and floating-point operations use binary64 arithmetic on Node. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
 
-Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The native subset uses Rust, including shared immutable storage for integer arrays. It has no ownership or lifetime checker, concurrency guarantees or sandbox. Run only code you trust.
+Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type, including compound assignments such as `cursor.index += 1`. Slices of strings and typed arrays retain their types. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The native subset uses Rust, including shared immutable storage for integer arrays. It has no ownership or lifetime checker, concurrency guarantees or sandbox. Run only code you trust.
 
 Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Multiple clauses are checked in declaration order. Calls in contracts are restricted to selected pure builtins. A successful runtime check covers the actual call only.
 
@@ -96,7 +96,7 @@ node am.cjs ir compiler/examples/ledger.am
 node am.cjs test compiler/examples/ledger.am
 ```
 
-`check` also examines straight-line statements before the first control-flow boundary in each function. A direct call such as `withdraw(100, 150)` in the ledger example fails its second precondition at check time. The conservative evaluator tracks immutable scalar constants, selected integer operations and typed list lengths. It can also reject known negative unsigned inputs, integer overflow and out-of-range constant indices. Unknown facts retain runtime checks. This extra analysis runs in the check command. It never runs user functions. `--strict` additionally rejects dynamic bindings, parameters, expressions and bare arrays, with an exception for the entry point's implicit return type.
+On Node, `check` also examines straight-line statements before the first control-flow boundary in each function. A direct call such as `withdraw(100, 150)` in the ledger example fails its second precondition at check time. The conservative evaluator tracks immutable scalar constants, selected integer operations and typed list lengths. It can also reject known negative unsigned inputs, integer overflow and out-of-range constant indices. Unknown facts retain runtime checks. This extra analysis runs in the check command. It never runs user functions. The shared AMLang `--strict` pass on Node and Linux rejects dynamic bindings, parameters, expressions and bare arrays, with an exception for the entry point's implicit return type.
 
 `ir` prints the typed program as JSON. This is an experimental inspection format. Expressions carry a kind, type, value, starting UTF-16 offset and child arguments. Functions retain their source path for diagnostics, including imported modules. Only share raw IR if the paths and source details are appropriate to share. Function records carry their body, parameters, preconditions, postconditions and variants. The `scan` field identifies a recognized search loop. It is empty for other bodies.
 
@@ -119,9 +119,9 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 ### Modules
 
-Use `import std.Stats` followed by `use Stats.sum, Stats.maximum, Stats.countEqual`. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](examples/stats.am). The [adaptive guide](ADAPTIVE.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](ADAPTIVE.md#when-a-loop-becomes-an-index).
+Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.sum, Stats.maximum, Stats.countEqual` for unqualified calls. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](examples/stats.am). The [adaptive guide](ADAPTIVE.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](ADAPTIVE.md#when-a-loop-becomes-an-index).
 
-A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. The current module interface exports functions with builtin or dynamic types. See the original [five-file example](../examples/Main.am).
+A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records may contain only read-only scalar and typed-array fields. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/Main.am).
 
 ### Splitting a module across files
 
@@ -159,7 +159,9 @@ Start at [compiler.am](compiler.am) for the source list, output modes and entry 
 | --- | --- |
 | Records shared by the parser and typed intermediate representation | [Model.am](Model.am) |
 | Tokenization, cursor operations and error locations | [Lexer.am](Lexer.am) |
-| Builtin signatures | [Builtins.am](Builtins.am) |
+| Builtins and private standard-library signatures | [Builtins.am](Builtins.am), [System.am](System.am) |
+| Shared strict type checks and module interfaces | [Strict.am](Strict.am), [Interfaces.am](Interfaces.am) |
+| Public modules and host primitives | [std](../std/README.md), [system.cjs](system.cjs), [system.hpp](linux/system.hpp), [collections.hpp](linux/collections.hpp), [process.hpp](linux/process.hpp) |
 | Bindings, type conversions, operator rules and field types | [Types.am](Types.am) |
 | Operator precedence, calls and indexing | [Expressions.am](Expressions.am) |
 | Control flow, assignments and return paths | [Statements.am](Statements.am) |
@@ -198,4 +200,4 @@ node am.cjs test
 CARGO_TARGET_DIR="$(mktemp -d)" cargo test --locked
 ```
 
-The first command bootstraps from Rust and runs [the compiler suite](test.cjs) and [multi-file and distribution tests](parts.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The second covers the original Rust interpreter. The two paths currently share a subset of AMLang syntax. The Rust interpreter remains available for the REPL, SymPy proof mode, sets, lambdas and pattern matching. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
+The first command bootstraps from Rust and runs [the compiler suite](test.cjs) with [multi-file and distribution tests](parts.test.cjs) and [standard library checks](stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The second covers the original Rust interpreter. The two paths currently share a subset of AMLang syntax. The Rust interpreter remains available for the REPL, SymPy proof mode, sets, lambdas and pattern matching. See [build targets](TARGETS.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.

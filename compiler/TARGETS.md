@@ -20,6 +20,15 @@ node -e 'const {hasValue} = require("./search.cjs"); console.log(hasValue([1,2,3
 
 Declare exports at the top of the source, e.g. `export first, second`. A library can omit the entry point. Loading it never calls `main`. The generated wrapper enforces arity and declared input types, including snapshots of typed arrays. Plain `Array` is shared. Avoid untyped boundaries when consuming external data.
 
+Exported immutable record results become frozen objects with ordinary JavaScript field names. Use the constructor exported by the same library for a record argument. A caller cannot substitute a lookalike plain object. A typed input array is checked and copied. Typed output arrays are frozen.
+
+```sh
+node am.cjs library std/Ranking.am ranking.cjs
+node -e 'const r = require("./ranking.cjs"); console.log(r.tryTop([8, 11, 8], 2))'
+```
+
+The returned object has `ok` set to true, `indices` equal to `[1, 0]` and an empty `error`. The library validates each score. The separate Rust emitter, Wasm and Python bridges do not implement the new standard-library host operations.
+
 ### Native executables via Rust
 
 ```sh

@@ -45,3 +45,22 @@ The handwritten programs assume sorted input and run one search. Checked AMLang 
 For context, [handwritten Rust](search.rs) took 4.937 ms and [handwritten JavaScript](search.cjs) took 89.985 ms alongside the updated [AMLang program](search.am). Small differences in process timing can reverse from run to run. `--trust-variants` skips candidate comparison and carries a correctness risk.
 
 These are search measurements on one shared machine. They do not establish a general language ranking. A checksum can hide individual errors. See [the compiler suite](../compiler/test.cjs) for per-query comparisons and negative tests. Use `node am.cjs compete std/Search.am indexOf` to time the original reference loop and guarded candidate on eligible Node rows separately.
+
+## Checked feed ranking
+
+Run `node benchmarks/ranking.cjs` from the repository root. This in-process comparison includes argument checks and a new immutable snapshot on every AMLang library call. The JavaScript baselines use an ordinary full sort and a specialized insertion loop. The benchmark compares the exact ordered indices before timing, rotates method order, warms four batches and reports the median of eleven batches with checksums. It excludes compilation and JSON parsing. Never gate tests on timings.
+
+One local run with Node 24.24.0, default flags and an Intel Xeon Platinum 8573C on Linux x86-64 produced these microseconds per call for 16,384 scores. The input generator is deterministic. The data are synthetic.
+
+| Input | K | Checked AMLang | JS full sort | JS insertion |
+| --- | ---: | ---: | ---: | ---: |
+| Random | 10 | 409 | 5,410 | 55 |
+| Many ties | 10 | 506 | 3,201 | 53 |
+| Ascending | 10 | 473 | 541 | 459 |
+| Random | 50 | 674 | 5,251 | 90 |
+| Many ties | 50 | 588 | 3,035 | 61 |
+| Ascending | 50 | 478 | 613 | 2,214 |
+
+The first ascending K=50 implementation took about 15,729 µs on this machine. The revision walks equal-score runs in order, caches the cutoff for unsorted selection and avoids constructing a diagnostic string for every accepted integer. Multiple changes landed together. Isolate their effects before attributing the entire improvement to one optimization.
+
+The specialized JS loop wins most random cases. Profile validation and integer-buffer access, try a checked reusable snapshot, then retest with independent score distributions and hardware. The `position` algorithm's ordered variant is checked separately with `./am verify std/Ranking.am position compiler/examples/ranking.domains.json`. These measurements concern `top` on Node. They do not establish a speedup for automatic variant selection or the Linux emitter.

@@ -4,6 +4,18 @@ Write a readable algorithm, then give it faster implementations for inputs where
 
 [Language charter](DESIGN.md) · [Compiler guide](compiler/README.md) · [Adaptive algorithms](compiler/ADAPTIVE.md) · [Build targets](compiler/TARGETS.md) · [Contributor handoff](AGENTS.md)
 
+## AMLang 0.1 preview
+
+The [standard library](std/README.md) has 18 modules for command-line work, structured data and computation. The [living handoff](HANDOFF.md) tracks the plan, results and open work. From a checkout with Node 22 or 24, try these three tools.
+
+```sh
+git diff --numstat | ./am run compiler/examples/review.am
+./am run compiler/examples/rollup.am --input compiler/examples/expenses.csv
+./am run compiler/examples/rank.am --input compiler/examples/feed.ndjson --limit 2
+```
+
+The first reviews a Git diff. The second totals cents from CSV and prints JSON. The third ranks JSON records by score while preserving the order of ties. Use `./am check compiler/examples/rank.am --strict` to check the program and its imports. With the Linux SDK below, substitute `./sdk/am` for `./am` in these commands.
+
 ## Native compiler preview for Linux x86-64
 
 AMLang can now compile itself directly to a Linux executable. The standalone SDK builds, runs and tests programs and rebuilds its own compiler without Node, Rust, C++ tooling or an external linker. The included driver, linker and runtime are precompiled C++ components. Building the SDK from scratch requires additional tools.

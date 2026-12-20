@@ -1,0 +1,86 @@
+# AMLang standard library · 0.1 preview
+
+Write `import std.Text`, then call `Text.lines(input)`. Use `import std.Text as T` for a shorter name or `use Text.lines` for an unqualified call. Both Node and the standalone Linux x86-64 SDK resolve these modules relative to the installed compiler. No package manager is needed.
+
+```am
+import std.Cli
+import std.Numbers
+import std.Text
+
+function main(): void {
+    let total = 0;
+    for (const row of Text.lines(Cli.stdin())) {
+        const n = Numbers.tryInt(Text.trim(row));
+        if (!n.ok) {
+            Cli.error(n.error + " in " + quote(row) + "\n");
+            Cli.exit(2);
+        }
+        total += n.value;
+    }
+    print(total);
+}
+```
+
+Save as `sum.am`. Run `printf '12\n-3\n' | ./am run sum.am` to print `9`. For the full examples see [review](../compiler/examples/review.am), [rollup](../compiler/examples/rollup.am) and [rank](../compiler/examples/rank.am). [The executable tests](../compiler/tests/standard.am) include invalid inputs.
+
+## Commands and files
+
+| Module | Calls and behavior |
+| --- | --- |
+| [Cli](Cli.am) | `args()` returns a typed snapshot. `argument(i, fallback)` distinguishes absent and empty values. `hasFlag(flag)` and `option(flag, fallback)` stop at `--`. The first exact option wins, using `--key=value` or `--key value`. A missing value fails. These are independent lookups, with no flag schema. |
+| Cli | `env(key, fallback)`, `stdin()`, `input(path)` where `-` reads stdin, `write(text)`, `error(text)` and `exit(0..255)`. Writes add no newline. `print` adds one. Reads consume the whole UTF-8 input. |
+| [Fs](Fs.am) | `tryRead(path)` returns `{ok, value, error}` for a UTF-8 regular file. `tryCreate(path, data)` returns `{ok, error}`. `readText` and `createText` fail on errors. Creation is exclusive, including when the path already names a symlink. A failed write can leave a partial new file. `entries(dir)` lists names in UTF-16 order. `isFile(path)` follows symlinks. |
+| [Path](Path.am) | `basename(path)`, `dirname(path)`, `extension(path)`, `isAbsolute(path)` and `combine(base, child)` use POSIX separators. Extensions include the final dot and suffix. An absolute child replaces the base. These operations leave `..` intact. They do not confine access to a directory. |
+| [Process](Process.am) | `run(file, args)` inherits standard streams and returns `{started, ok, status, error}`. `capture(file, args)` discards stdin and stderr and returns `{ok, status, output, error}` with at most 4 MiB of UTF-8 stdout. Both wait for completion and require an explicit path containing `/`. No shell or PATH lookup. Status −1 denotes launch or capture failure. A signal maps to 128 plus its number on Linux. Choose trusted executables. Bound their run time separately. |
+| [Http](Http.am) | Optional `get(url)` uses `/usr/bin/curl`. `getWith(curlPath, url)` selects another installation. Returns `{ok, status, body, error}` for a UTF-8 HTTP or HTTPS GET. Status 0 means a transport or adapter error. Only 2xx is successful. No automatic redirects. Limit 15 seconds and 4,194,300 body bytes. URL arguments can appear in process listings. Avoid secrets and untrusted destinations. |
+
+## Strings, dates and numbers
+
+| Module | Calls and behavior |
+| --- | --- |
+| [Text](Text.am) | `trim(s)` removes surrounding spaces, tabs, CR and LF. `lines(s)` splits LF, removes a final CR per line and suppresses the extra line after a final LF. `split(s, sep)` keeps empty fields. `replaceAll(s, needle, replacement)` is literal. Empty separators and needles fail for split and replacement. `join(items, sep)` is a builtin. |
+| Text | `startsWith(s, prefix)`, `endsWith(s, suffix)`, `indexOf(s, needle)` and `indexFrom(s, needle, start)`. Missing positions return −1. `lowerAscii` and `upperAscii` preserve non-ASCII text. `codeUnit(s, i)` uses UTF-16 offsets like `slice`. `character(n)` creates a Unicode scalar. `characters(s)` returns an array of scalar strings. Combining marks remain separate. |
+| [Regex](Regex.am) | `find(s, pattern)` returns `{ok, found, start, end, value, error}`. A valid miss has `ok` true and offsets −1. A hit uses leftmost-longest selection and an exclusive end in UTF-16 units. `matches(s, pattern)` tests the whole string and fails for unsupported patterns. See the subset below. |
+| [Numbers](Numbers.am) | `tryInt(s)` returns `{ok, value, error}`. `parseInt(s)` fails on invalid input. `intOr(s, fallback)` substitutes a fallback. Decimal digits only, optional leading sign, no whitespace or implicit rounding. The inclusive range is ±9,007,199,254,740,991. `tryNumber`, `parseNumber` and `numberOr` allow fractional and exponent parts. These use finite binary64, with possible rounding and underflow to zero. |
+| [Time](Time.am) | `now()` gives Unix milliseconds. Use differences of `monotonic()` readings for elapsed milliseconds. `isoUtc(ms)` formats timestamps in 1970 through 9999 with three fractional digits. |
+| [Random](Random.am) | `next(seed)` advances the Park–Miller stream. `between(seed, low, high)` returns `{seed, value}` in the half-open range, rejecting the short bucket. Seeds and widths are 1 through 2,147,483,646. Intended for repeatable simulations. Never use for secrets. |
+
+### Pattern subset
+
+Use literals, starting `^`, ending `$`, dot (one scalar except CR/LF), `*`, `+`, `?`, bracket sets, negation and ASCII ranges. Use `\\d`, `\\w`, `\\s` in AMLang string literals for ASCII digits, word characters or whitespace. Escaped metacharacters and `\\n`, `\\r`, `\\t` are supported. There are no groups, alternation, backreferences, counted repetitions or lookarounds. The matcher keeps two rows of reachable positions. Limits in UTF-16 units are 262,144 per input, 1,024 per pattern and 2,000,000 for the length product.
+
+## Collections and algorithms
+
+Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. There are no generic collection type parameters yet.
+
+| Module | Calls and behavior |
+| --- | --- |
+| [Arrays](Arrays.am) | `strings()`, `appendString(b, s)`, `toStrings(b)` and the corresponding `ints()`, `appendInt(b, n)`, `toInts(b)`. `intAt(b, i)` and `setInt(b, i, n)` check the existing bounds. `range(start, end)` counts up, excluding the end. `reversed(items)` returns reversed integers. `slice(xs, start, end)` preserves typed snapshots. |
+| [Map](Map.am) | `create()`, `set(m, key, value)`, `get(m, key, fallback)`, `has(m, key)`, `size(m)`, `remove(m, key)` and `keys(m)`. Keys and values are strings. Empty values remain distinct from missing keys. Keys are sorted by UTF-16 code units. |
+| [Set](Set.am) | `create()`, `add(s, value)`, `remove(s, value)`, `size(s)`, `has(s, value)` and `values(s)`. Add and remove report a change. `unique(items)` returns sorted unique strings. |
+| [Stats](Stats.am) and [Search](Search.am) | `Stats.sum(xs)`, `Stats.maximum(xs)`, `Stats.countEqual(xs, n)` and `Search.indexOf(xs, n)` accept integer snapshots. Maximum needs a nonempty array. Search returns the first index or −1. |
+| [Ranking](Ranking.am) | `position(scores, item)` gives the zero-based rank of a valid index. `top(scores, count)` returns the best original indices, highest score first, with stable input order on ties. Count must be between zero and the array length. `tryTop` returns `{ok, indices, error}` for callers that want to recover from an invalid count. |
+
+## Structured data
+
+`Csv.next(source, offset)` reads one [CSV](Csv.am) record. Start at 0, check `row.ok`, use `row.fields` and advance to `row.next`. Stop at the input length. A call at the end returns zero fields. A blank record has one empty field. Errors include the offset. Quoted fields may contain commas, doubled quotes and line breaks. Outside quotes, CRLF, CR and LF terminate records. `Csv.format(fields)` writes one record without a terminator. Add the newline yourself. Formatting does not neutralize spreadsheet formulas.
+
+`Json.tryParse(source)` returns a [Document](Json.am) with `ok`, `kind`, `raw`, `keys`, `values` and `error`. `Json.parse` fails on invalid input. Kinds are `object`, `array`, `string`, `number`, `boolean` and `null`. Child values remain JSON text, preserving number spellings. Use `Json.get(doc, key)` on objects or `doc.values[i]` on arrays. A missing key returns an empty string, distinct from the JSON tokens `""` and `null`. Parse nested values on demand.
+
+```am
+import std.Json
+
+function main(): void {
+    const doc = Json.parse("{\"name\":\"Ari\",\"scores\":[7,10]}");
+    const scores = Json.parse(Json.get(doc, "scores"));
+    print(Json.asString(Json.get(doc, "name")));
+    print(Json.asInt(scores.values[1]));
+    print(Json.object(["name", "scores"], [quote("Ari"), scores.raw]));
+}
+```
+
+`Json.asBoolean`, `Json.asString`, `Json.asNumber` and `Json.asInt` require the expected kind. Integer conversion rejects decimals, exponents and out-of-range values. `Json.array(tokens)` and `Json.object(keys, tokens)` validate each raw token. Use `quote(s)` for string values. Duplicate keys, unpaired surrogates, malformed escapes and more than 64 nested containers are rejected.
+
+## Boundaries
+
+The standard library targets Node and the standalone Linux SDK. The separate Rust emitter, Python and Wasm paths cover a smaller subset. Check the actual target build before relying on a module. Typed results are ordinary immutable records. The caller must inspect `ok`. No compiler rule forces error handling. Whole-file reads and parsing require memory proportional to the input. This preview has no streaming file API, resource sandbox or general ownership analysis.

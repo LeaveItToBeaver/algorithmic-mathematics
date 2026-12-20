@@ -17,6 +17,10 @@ Start with [the language charter](DESIGN.md), then [the compiler guide](compiler
 
 When handing off, record what shipped, what was actually run, what remains uncertain and the next small experiment. Do not present a proposed API as available.
 
+## Current milestone
+
+Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [standard library reference](std/README.md) documents the current CLI APIs. Keep public policy in std/*.am. When adding a host primitive, update compiler/System.am, compiler/system.cjs and the matching headers under compiler/linux. Rebuild the generated compiler and a fresh SDK together. Run both compiler/linux/test.sh and the AMLANG_SDK integration tests described in the handoff.
+
 ## Handoff from the adaptive compiler milestone
 
 - The Node compiler is self-hosted. The AMLang parts construct typed trees while checking source. The JS emitter spans JsExpressions.am, JsStatements.am and JsFunctions.am. Inspect a program with `node am.cjs ir compiler/examples/search.am`.

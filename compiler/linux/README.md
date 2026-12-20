@@ -21,7 +21,7 @@ The stats example prints 100, 12, 3 and 8. Copy the resulting executable to anot
 | --- | --- |
 | `am build file.am new-file` | Compile and link a new executable. Refuse to overwrite an existing path. |
 | `am run file.am [args...]` | Build a temporary executable and run it with the supplied arguments. |
-| `am check file.am` | Check the shared front end and native linking, including the entry point. |
+| `am check file.am [--strict]` | Check and link a program or exported library. Strict mode rejects dynamic types throughout the imported code. |
 | `am test file.am` | Compile root test blocks instead of main. Stop at the first failure. |
 | `am ir file.am` | Print typed JSON, including for library sources. |
 | `am rebuild compiler/compiler.am new-amc` | Build and execute two new compiler generations. Write the result only if stages two and three agree. |
@@ -41,6 +41,12 @@ cmp ./sdk/amc ./second-sdk/amc
 ```
 
 The test harness drives the SDK with an empty environment and a nonexistent PATH. It tests self-compilation in a directory containing only AMLang sources and SDK components, changes compiler behavior, verifies diagnostics, and checks representative native programs and failures. When Node is available it also compares the compiler's own typed IR and JavaScript output byte for byte. The convergence check assumes a fixed runtime and linker. Different toolchains and host libraries may change the runtime bytes.
+
+## Standard library checks
+
+The [API guide](../../std/README.md) covers the 18 public modules and their limits. A new SDK includes the entire `std` directory. Keep it matched to the compiler and runtime. The optional HTTP adapter uses curl only when invoked. The native CLI examples, compiler and its tests need no network.
+
+From a repository checkout, `AMLANG_SDK=./sdk node --test compiler/stdlib.test.cjs` runs the same fixture suite against the Linux SDK with no usable PATH in compiled programs. The harness itself uses Node. The standalone `am test compiler/tests/standard.am` runs directly on the SDK without Node.
 
 ## What is self-hosted
 
