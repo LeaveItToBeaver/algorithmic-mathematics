@@ -3,9 +3,7 @@
 function systemBindings(defs) {
     collectionBindings(defs);
     builtin(defs, "sys.split", list("String", "String"), "List:String");
-    builtin(defs, "sys.lines", list("String"), "List:String");
     builtin(defs, "sys.indexOf", list("String", "String", "N"), "Z");
-    builtin(defs, "sys.asciiCase", list("String", "Bool"), "String");
     builtin(defs, "sys.decimal", list("String"), "Number");
     builtin(defs, "sys.codeUnit", list("String", "N"), "N");
     builtin(defs, "sys.character", list("N"), "String");

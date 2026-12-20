@@ -272,15 +272,7 @@ function $writeAll(fd, contents) {
 }
 const $sys = {
     split: (s, sep) => $strings(s.split(sep)),
-    lines(s) {
-        const lines = s.split("\n");
-        if (lines.at(-1) === "") lines.pop();
-        return $strings(lines.map(line => line.endsWith("\r") ? line.slice(0, -1) : line));
-    },
     indexOf: (s, needle, start) => start > s.length ? -1 : s.indexOf(needle, start),
-    asciiCase: (s, upper) => upper
-        ? s.replace(/[a-z]/g, c => c.toUpperCase())
-        : s.replace(/[A-Z]/g, c => c.toLowerCase()),
     decimal: s => Number(s),
     codeUnit: (s, i) => $index(s, i).charCodeAt(0),
     character: n => String.fromCodePoint(n),
@@ -694,9 +686,7 @@ function am_systemBindings(v_defs){
 {
 am_collectionBindings(v_defs);
 am_builtin(v_defs,"sys.split",am_list("String","String"),"List:String");
-am_builtin(v_defs,"sys.lines",am_list("String"),"List:String");
 am_builtin(v_defs,"sys.indexOf",am_list("String","String","N"),"Z");
-am_builtin(v_defs,"sys.asciiCase",am_list("String","Bool"),"String");
 am_builtin(v_defs,"sys.decimal",am_list("String"),"Number");
 am_builtin(v_defs,"sys.codeUnit",am_list("String","N"),"N");
 am_builtin(v_defs,"sys.character",am_list("N"),"String");

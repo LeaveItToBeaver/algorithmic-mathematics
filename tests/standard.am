@@ -16,6 +16,13 @@ use Numbers.IntResult, Numbers.tryInt
 
 function main(): void {}
 
+test textPolicy {
+    assert(T.lowerAscii("AZ😀[az]Ä") == "az😀[az]Ä" && T.upperAscii("a😀z") == "A😀Z");
+    assert(T.upperAscii("") == "" && T.lowerAscii("123") == "123");
+    assert(len(T.lines("\n")) == 1 && T.lines("\r\n")[0] == "");
+    assert(join(T.lines("one\r\ntwo\n\nthree\r"), "|") == "one|two||three");
+    assert(join(T.lines("x\ry\r\r\n"), "") == "x\ry\r");
+}
 test textOperations {
     assert(T.trim("\n \tvalue\r") == "value" && T.trim(" \r") == "");
     assert(T.startsWith("hello", "") && T.endsWith("hé", "é"));

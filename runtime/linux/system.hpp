@@ -11,14 +11,13 @@ static List strings() {
     xs->type="List:String";
     return xs;
 }
-static void splitText(const Text& s,const Text& sep,bool lines) {
+static void splitText(const Text& s,const Text& sep) {
     if (sep.empty()) fail("empty separator");
     auto xs=strings();
     size_t start=0;
-    while (!lines || start<s.size()) {
+    while (true) {
         auto pos=s.find(sep,start);
         auto end=pos==Text::npos ? s.size() : pos;
-        if (lines && end>start && s[end-1]=='\r') --end;
         xs->items.push_back(str(s.substr(start,end-start)));
         if (pos==Text::npos) break;
         start=pos+sep.size();
@@ -60,23 +59,13 @@ static bool createNew(const string& path,const string& data) {
 extern "C" {
 void rt_sys_split() {
     auto sep=take();
-    splitText(stringOf(take()),stringOf(sep),false);
+    splitText(stringOf(take()),stringOf(sep));
 }
-void rt_sys_lines() { splitText(stringOf(take()),u"\n",true); }
 void rt_sys_indexOf() {
     size_t start=size_t(num(take()));
     auto needle=take();
     auto pos=stringOf(take()).find(stringOf(needle),start);
     give(pos==Text::npos ? -1. : double(pos));
-}
-void rt_sys_asciiCase() {
-    bool upper=boolean(take());
-    Text s=stringOf(take());
-    for (auto& ch:s) {
-        if (upper && ch>='a' && ch<='z') ch-=32;
-        if (!upper && ch>='A' && ch<='Z') ch+=32;
-    }
-    give(str(move(s)));
 }
 void rt_sys_decimal() {
     const auto input=utf8(stringOf(take()));

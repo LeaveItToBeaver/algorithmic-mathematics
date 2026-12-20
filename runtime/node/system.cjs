@@ -13,15 +13,7 @@ function $writeAll(fd, contents) {
 }
 const $sys = {
     split: (s, sep) => $strings(s.split(sep)),
-    lines(s) {
-        const lines = s.split("\n");
-        if (lines.at(-1) === "") lines.pop();
-        return $strings(lines.map(line => line.endsWith("\r") ? line.slice(0, -1) : line));
-    },
     indexOf: (s, needle, start) => start > s.length ? -1 : s.indexOf(needle, start),
-    asciiCase: (s, upper) => upper
-        ? s.replace(/[a-z]/g, c => c.toUpperCase())
-        : s.replace(/[A-Z]/g, c => c.toLowerCase()),
     decimal: s => Number(s),
     codeUnit: (s, i) => $index(s, i).charCodeAt(0),
     character: n => String.fromCodePoint(n),

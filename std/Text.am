@@ -14,7 +14,19 @@ function split(s: string, separator: string): Array<string> {
     if (separator == "") { fail("empty separator"); }
     return sys.split(s, separator);
 }
-function lines(s: string): Array<string> { return sys.lines(s); }
+function lines(s: string): Array<string> {
+    if (s == "") { return []; }
+    let end = len(s);
+    if (s[end - 1] == "\n") { end -= 1; }
+    const rows = split(slice(s, 0, end), "\n");
+    if (!contains(s, "\r")) { return rows; }
+    const result = Arrays.strings();
+    for (const row of rows) {
+        if (endsWith(row, "\r")) { Arrays.appendString(result, slice(row, 0, len(row) - 1)); }
+        else { Arrays.appendString(result, row); }
+    }
+    return Arrays.toStrings(result);
+}
 function startsWith(s: string, prefix: string): boolean {
     return slice(s, 0, len(prefix)) == prefix;
 }
@@ -26,8 +38,26 @@ function indexFrom(s: string, needle: string, start: uint): int { return sys.ind
 function replaceAll(s: string, needle: string, replacement: string): string {
     return join(split(s, needle), replacement);
 }
-function lowerAscii(s: string): string { return sys.asciiCase(s, false); }
-function upperAscii(s: string): string { return sys.asciiCase(s, true); }
+// Copy unchanged spans as a unit, including non-ASCII text.
+function mapAscii(s: string, first: uint, delta: int): string {
+    const parts = Arrays.strings();
+    let start = 0;
+    let i = 0;
+    while (i < len(s)) {
+        const n = codeUnit(s, i);
+        if (n >= first && n < first + 26) {
+            if (start < i) { Arrays.appendString(parts, slice(s, start, i)); }
+            Arrays.appendString(parts, character(n + delta));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    if (start == 0) { return s; }
+    if (start < len(s)) { Arrays.appendString(parts, slice(s, start, len(s))); }
+    return join(Arrays.toStrings(parts), "");
+}
+function lowerAscii(s: string): string { return mapAscii(s, 65, 32); }
+function upperAscii(s: string): string { return mapAscii(s, 97, -32); }
 // Strings use UTF-16 offsets on both backends. Only construct Unicode scalars.
 function codeUnit(s: string, index: uint): uint { return sys.codeUnit(s, index); }
 function character(code: uint): string {
