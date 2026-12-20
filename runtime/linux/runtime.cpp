@@ -1,6 +1,7 @@
 // Runtime ABI for the AMLang AMD64 emitter. The build reserves a separate
 // executable section for the static linker. No code is generated at run time.
 #include "value.hpp"
+#include <cstdint>
 using namespace am;
 #include <unordered_map>
 extern "C" void am_entry();
@@ -84,6 +85,12 @@ void rt_store(unsigned i) {
     if (i>=frame.size()) frame.resize(size_t(i)+1);
     frame[i]=take();
 }
+// Private emitter ABI. Negative zero cannot round-trip through an integer.
+int64_t rt_unbox_i64() {
+    const double d=integer(num(take()));
+    return d==0 && signbit(d) ? INT64_MIN : static_cast<int64_t>(d);
+}
+void rt_box_i64(int64_t value) { give(integer(static_cast<double>(value))); }
 void rt_drop() { take(); }
 void rt_dup() { Value v=take(); give(v); give(v); }
 void rt_unit() { give(monostate{}); }

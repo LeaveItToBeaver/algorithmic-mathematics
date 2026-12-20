@@ -9,6 +9,7 @@ part frontend.Expressions;
 part frontend.Statements;
 part frontend.Declarations;
 part analysis.Scans;
+part analysis.IntegerLoops;
 part frontend.Interfaces;
 part frontend.Modules;
 part analysis.Strict;
@@ -16,6 +17,7 @@ part backend.js.JsExpressions;
 part backend.js.JsStatements;
 part backend.js.JsFunctions;
 part backend.x64.X64Expressions;
+part backend.x64.X64Integers;
 part backend.x64.X64Statements;
 part backend.x64.X64Functions;
 

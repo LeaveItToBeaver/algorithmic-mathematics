@@ -23,6 +23,7 @@ function xStatement(c, item, exitLabel) {
     } else if (k == "while") {
         const start = xLabel(c);
         const end = xLabel(c);
+        xIntegerLoop(c, a[0], a[1], end);
         xMark(c, start);
         xExpr(c, a[0]);
         xBranch(c, end, false);
@@ -36,7 +37,7 @@ function xStatement(c, item, exitLabel) {
         const index = start + ".index";
         xExpr(c, a[0]);
         xSlot(c, "store", data);
-        xString(c, "literal", "0");
+        xInt(c, "box_i64", 0);
         xSlot(c, "store", index);
         xMark(c, start);
         xSlot(c, "load", index);
@@ -50,7 +51,7 @@ function xStatement(c, item, exitLabel) {
         xSlot(c, "store", id);
         xBlock(c, a[1], exitLabel);
         xSlot(c, "load", index);
-        xString(c, "literal", "1");
+        xInt(c, "box_i64", 1);
         xString(c, "checked", "+");
         xSlot(c, "store", index);
         xJump(c, "e9", start);

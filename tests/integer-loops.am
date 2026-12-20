@@ -1,0 +1,91 @@
+// Exercise the same source with Node, the original boxed path and AMD64.
+function mixed(seed: int, stop: int): int {
+    let i = 0;
+    let value = seed;
+    while (i < stop) {
+        const term = (value * 31 + i * 7) % 1000000007;
+        if (term >= 0) { value = term - 83; }
+        else { value = term + 79; }
+        i += 1;
+    }
+    return value;
+}
+
+function boxed(seed: int, stop: int): int {
+    let i = 0;
+    let value = seed;
+    while (i < stop) {
+        // A call rules out speculation. Evaluate exactly the same arithmetic.
+        const term = mix(value, i);
+        if (term >= 0) { value = term - 83; }
+        else { value = term + 79; }
+        i += 1;
+    }
+    return value;
+}
+function mix(value: int, i: int): int { return (value * 31 + i * 7) % 1000000007; }
+
+test differentInputs {
+    let n = 0;
+    while (n < 128) {
+        const seed = n * 1777 - 55891;
+        assert(mixed(seed, n) == boxed(seed, n));
+        n += 1;
+    }
+}
+
+test predicatesAndSlots {
+    let a = 1;
+    let b = 2;
+    let c = 3;
+    while (a <= 10) {
+        const saved = c;
+        c = b;
+        b = saved + a;
+        a += 1;
+    }
+    assert(a == 11 && b == 32 && c == 28);
+    while (a >= 8) { a -= 1; }
+    while (a > 3) { a -= 1; }
+    while (a == 3) { a -= 1; }
+    while (a != -2) { a -= 1; }
+    while (a < -2) { a = 999; }
+    assert(a == -2);
+}
+test safeEndpoints {
+    let high = 9007199254740990;
+    let low = -9007199254740990;
+    let step: uint = 2;
+    while (step > 0) {
+        if (step == 2) { high += 1; low -= 1; }
+        else { high = high * 1; low = low * 1; }
+        step -= 1;
+    }
+    assert(high == 9007199254740991 && low == -9007199254740991);
+    let word = 0;
+    while (word == 0) { word = 4294967295; }
+    assert(word == 4294967295);
+}
+
+test replayRetainsNegativeZero {
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    let i = 0;
+    while (i < 3) {
+        a = (i - 2) * -1;
+        b = (i - 6) % 4;
+        c = -(2 - i);
+        i += 1;
+    }
+    assert(i == 3 && 1 / a == -inf && 1 / b == -inf && 1 / c == -inf);
+    let input = -0;
+    while (i < 4) { input *= 1; i += 1; }
+    assert(1 / input == -inf && i == 4);
+}
+
+test outerFrame {
+    assert(4 + mixed(12, 100) == 4 + boxed(12, 100));
+    assert(mixed(-12, 0) == -12);
+    assert(mixed(12, 1) + mixed(3, 90) == boxed(12, 1) + boxed(3, 90));
+}

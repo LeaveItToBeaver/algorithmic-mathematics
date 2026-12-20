@@ -196,6 +196,10 @@ sample("generic boolean and string arrays",
     'function main(){ const xs:Array<boolean>=[true]; const ys:Array<string>=["ok"]; if(xs[0]){ print(ys[0]); }}', "ok");
 sample("multiple postconditions",
     "function f(x:int):int ensures(result>=x) ensures(result==x+1){return x+1;} function main(){print(f(3));}", "4");
+test("integer loop reference and fallback agree on Node", () => {
+    const file = path.resolve(__dirname, "integer-loops.am");
+    assert.match(ok(node(cli,"test",file)), /PASS replayRetainsNegativeZero/);
+});
 test("strict checking and statically false precondition", () => {
     fixture("function pay(a:uint,b:uint):uint requires(b>0) requires(a>=b) {return a-b;} " +
         "function main(){const x=100; print(pay(x,150));}", file => {

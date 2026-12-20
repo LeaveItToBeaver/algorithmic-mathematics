@@ -7,8 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 mkdir "second generation" parts
-cp -R "$root/compiler/." parts/
-rm -rf parts/out
+cp -R "$root/compiler/compiler.am" "$root/compiler/frontend" "$root/compiler/analysis" "$root/compiler/backend" parts/
 cp "$sdk"/am "$sdk"/runtime.* "second generation/"
 cp -R "$sdk/std" "second generation/"
 native() { env -i PATH=/nonexistent "$@"; }
@@ -44,6 +43,27 @@ echo 'function main(){print(missing);}' > unknown.am
 if native ./evolved unknown.am x64 >stdout 2>stderr; then exit 1; fi
 grep -F 'unbound name missing' stderr > /dev/null
 echo 'Self-compilation, source edits and typed IR passed'
+
+# Verify selection independently of timings. Computation that could change
+# visible state must never be replayed after an exceptional result.
+am test "$root/tests/integer-loops.am"
+native ./third "$root/benchmarks/arithmetic.am" x64 > arithmetic.obj
+grep -Fx '@rt_unbox_i64' arithmetic.obj >/dev/null
+echo 'function main(){let i=0;while(i<3){print(i);i+=1;}}' > effect.am
+native ./third effect.am x64 > effect.obj
+if grep -Fx '@rt_unbox_i64' effect.obj >/dev/null; then exit 1; fi
+[ "$(am run effect.am)" = '0
+1
+2' ]
+echo 'function main(){let x=9007199254740990;let i=0;while(i<2){x=1+((x+1)-1);i+=1;}}' > invalid.am
+reject 'safe range' run invalid.am
+echo 'function main(){let x=4294967296;while(x>0){x=x*x;}}' > invalid.am
+reject 'safe range' run invalid.am
+echo 'function main(){let x=1;while(x>0){x=42+(x%0);}}' > invalid.am
+reject 'safe range' run invalid.am
+echo 'function main(){let x:uint=1;while(x>0){x-=2;}}' > invalid.am
+reject 'expected uint' run invalid.am
+echo 'Integer loop selection and checked replay passed'
 
 
 ex="$root/examples"

@@ -1,0 +1,59 @@
+// A speculative loop can restart only if all its writes are private until
+// commit. Reject calls, fields, arrays, dynamic values and control transfers.
+// Limit code growth and scratch space per loop, including nested expressions.
+record IntegerLoop(names: Array, locals: Array, writes: Array, let nodes: int);
+
+function loopName(plan, id) {
+    if (!contains(plan.names, id)) { push(plan.names, id); }
+}
+function wordLiteral(e): boolean {
+    return e.kind == "literal" && e.ty == "Z"
+        && (len(e.value) < 10 || (len(e.value) == 10 && e.value <= "4294967295"));
+}
+function loopOperand(plan, e): boolean {
+    plan.nodes = plan.nodes + 1;
+    if (plan.nodes > 64) { return false; }
+    if (e.kind == "check" && (integer(e.ty) || e.ty == "Number")) {
+        return loopOperand(plan, e.args[0]);
+    }
+    if (!integer(e.ty)) { return false; }
+    if (e.kind == "var") {
+        loopName(plan, e.value);
+        return true;
+    }
+    // A positive decimal immediate must fit in a 32-bit object word.
+    if (e.kind == "literal") { return wordLiteral(e); }
+    if (e.kind == "unary" && e.value == "-") { return loopOperand(plan, e.args[0]); }
+    return e.kind == "binary" && contains(list("+", "-", "*", "%"), e.value)
+        && loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+}
+function loopCondition(plan, condition): boolean {
+    return condition.kind == "binary" && contains(list("<", "<=", ">", ">=", "==", "!="), condition.value)
+        && loopOperand(plan, condition.args[0]) && loopOperand(plan, condition.args[1]);
+}
+function loopStatements(plan, body, declarations): boolean {
+    let i = 0;
+    while (i < len(body)) {
+        const line = body[i];
+        if (line.kind == "if") {
+            // An inner declaration would need a branch-local scratch slot.
+            if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1], false)
+                || !loopStatements(plan, line.args[2], false)) { return false; }
+        } else {
+            if (line.kind != "assign" && !(declarations && (line.kind == "let" || line.kind == "const"))) {
+                return false;
+            }
+            if (!integer(line.ty) || !loopOperand(plan, line.args[0])) { return false; }
+            const id = line.value;
+            loopName(plan, id);
+            if (line.kind != "assign") { push(plan.locals, id); }
+            if (!contains(plan.locals, id) && !contains(plan.writes, id)) { push(plan.writes, id); }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+function integerLoop(plan, condition, body): boolean {
+    return loopCondition(plan, condition) && loopStatements(plan, body, true)
+        && len(plan.writes) > 0 && len(plan.names) <= 16;
+}

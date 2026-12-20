@@ -24,7 +24,7 @@ temporary(tmp => {
         const js = path.join(tmp, mode + ".cjs");
         run(node,cli,"build",input,js,...flag);
         run(node,cli,"native",input,bin(mode),...flag);
-        trials.push(["AMLang node " + mode,[node,js]],["AMLang native " + mode,[bin(mode)]]);
+        trials.push(["AMLang node " + mode,[node,js]],["AMLang rustc " + mode,[bin(mode)]]);
     }
     const expected = run(...trials[0][1]);
     const results = Object.fromEntries(trials.map(([name]) => [name, []]));
