@@ -1,6 +1,7 @@
 "use strict";
 // Lower the checked, portable subset to safe Rust. No runtime JS or Rust
 // dependencies beyond the standard library are needed by the resulting binary.
+const { located } = require("./diagnostics.cjs");
 const prelude = String.raw`
 #![forbid(unsafe_code)]
 #![allow(non_snake_case, non_camel_case_types, unused, unused_parens)]
@@ -50,9 +51,9 @@ function lower(program, trust = false, abi = null) {
     if (!abi && !program.entry) throw new Error("native target requires main()");
     const defs = new Map(program.functions.map(f => [f.name, f]));
     const names = new Set();
-    let current;
+    let current, offset;
     function unsupported(msg) {
-        throw new Error("native target (" + current.name + "): " + msg + ". Use the Node target for this program.");
+        throw located(current, offset, "native target (" + current.name + "): " + msg + ". Use the Node target for this program.");
     }
     function type(ty) {
         if (scalar.has(ty)) return scalar.get(ty);
@@ -63,6 +64,7 @@ function lower(program, trust = false, abi = null) {
         return e.kind === "check" && e.ty === "Number" ? e.args[0] : e;
     }
     function expression(e) {
+        offset = e.offset;
         const {kind:k, args:a, value:v, ty} = e;
         const arg = i => expression(a[i]);
         // Read-only operations borrow a local buffer, avoiding a reference count
@@ -159,6 +161,7 @@ function lower(program, trust = false, abi = null) {
     }
     function emit(f) {
         current = f;
+        offset = f.offset;
         const name = ident(f.name);
         if (names.has(name)) unsupported("symbol collision");
         names.add(name);

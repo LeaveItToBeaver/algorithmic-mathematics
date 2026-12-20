@@ -1,8 +1,8 @@
 // AMLang compiler. The Rust seed understands just the syntax used in this file.
 // The front end produces typed trees. Emitters consume these after name and type checks.
 record Token(raw: string, offset: uint);
-record Expr(kind: string, ty: string, value: string, args: Array);
-record Fn(name: string, kind: string, params: Array, ty: string, pre: Array, post: Array, body: Array, alternatives: Array);
+record Expr(offset: uint, kind: string, ty: string, value: string, args: Array);
+record Fn(path: string, offset: uint, name: string, kind: string, params: Array, ty: string, pre: Array, post: Array, body: Array, alternatives: Array);
 record Alternative(name: string, guard: Expr, body: Array);
 record Program(functions: Array, exports: Array, let entry: string);
 record Binding(name: string, ty: string, writable: boolean);
@@ -114,6 +114,8 @@ function lex(path: string, src: string): Array {
 }
 
 function peek(p): string { return p.tokens[p.pos].raw; }
+function position(p): uint { return p.tokens[p.pos].offset; }
+function previous(p): uint { return p.tokens[p.pos - 1].offset; }
 function error(p, message) {
     diagnostic(p.path, p.source, p.tokens[p.pos].offset, message);
 }
@@ -250,13 +252,13 @@ function checked(p, value, target, where): Expr {
             push(items, checked(p, value.args[i], element(target), where + " element"));
             i = i + 1;
         }
-        return Expr("array", target, "", items);
+        return Expr(value.offset, "array", target, "", items);
     }
     if (p.checking && value.ty != "Any" && !(typedList(target) && value.ty == "List")
         && !(numeric(value.ty) && numeric(target))) {
-        error(p, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
+        diagnostic(p.path, p.source, value.offset, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
     }
-    return Expr("check", target, where, list(value, runtimeType(p, target)));
+    return Expr(value.offset, "check", target, where, list(value, runtimeType(p, target)));
 }
 function bind(p, id, ty, writable) {
     if (find(p.locals, id) != false) { error(p, "duplicate binding " + id); }
@@ -284,13 +286,13 @@ function binary(p, left, op, right): Expr {
     if (op == "=" || op == "==" || op == "!=") {
         let compared = "==";
         if (op == "!=") { compared = "!="; }
-        return Expr("binary", "Bool", compared, list(left, right));
+        return Expr(left.offset, "binary", "Bool", compared, list(left, right));
     }
     if (op == "&&" || op == "||") {
-        return Expr("binary", "Bool", op, list(checked(p, left, "Bool", op), checked(p, right, "Bool", op)));
+        return Expr(left.offset, "binary", "Bool", op, list(checked(p, left, "Bool", op), checked(p, right, "Bool", op)));
     }
     if (op == "+" && (left.ty == "Any" || right.ty == "Any")) {
-        return Expr("binary", "Any", op, list(left, right));
+        return Expr(left.offset, "binary", "Any", op, list(left, right));
     }
     let operator = op;
     if (op == "mod") { operator = "%"; }
@@ -303,12 +305,12 @@ function binary(p, left, op, right): Expr {
     const b = checked(p, right, ty, op);
     if (comparison) { ty = "Bool"; }
     if (integer(left.ty) && integer(right.ty) && !comparison && op != "/" && op != "^") {
-        return Expr("binary", "Z", operator, list(left, right));
+        return Expr(left.offset, "binary", "Z", operator, list(left, right));
     }
     if (ty == "Number" && (left.ty == "Any" || right.ty == "Any")) {
-        return Expr("binary", "Any", operator, list(a, b));
+        return Expr(left.offset, "binary", "Any", operator, list(a, b));
     }
-    return Expr("binary", ty, operator, list(a, b));
+    return Expr(left.offset, "binary", ty, operator, list(a, b));
 }
 function expression(p, minimum): Expr {
     let left = atom(p);
@@ -323,11 +325,12 @@ function expression(p, minimum): Expr {
 }
 
 function call(p, id): Expr {
+    const start = previous(p);
     const def = find(p.defs, id);
-    if (p.checking && def == false) { error(p, "unknown function " + id); }
-    if (def != false && def.kind == "test") { error(p, "test blocks are not callable"); }
+    if (p.checking && def == false) { diagnostic(p.path, p.source, start, "unknown function " + id); }
+    if (def != false && def.kind == "test") { diagnostic(p.path, p.source, start, "test blocks are not callable"); }
     if (p.pure && !contains(list("len", "isSorted", "half", "min", "max", "abs", "floor", "sqrt"), id)) {
-        error(p, "algorithm or contract cannot call " + id);
+        diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
     }
     const args = list();
     expect(p, "(");
@@ -346,28 +349,29 @@ function call(p, id): Expr {
     let ty = "Any";
     if (def != false) {
         if (id != "list" && len(args) != len(def.params)) {
-            error(p, id + " expects " + text(len(def.params)) + " arguments, got " + text(len(args)));
+            diagnostic(p.path, p.source, start, id + " expects " + text(len(def.params)) + " arguments, got " + text(len(args)));
         }
         ty = def.ty;
     }
     if (id == "push" || id == "pop") {
-        if (len(args) > 0 && typedList(args[0].ty)) { error(p, "cannot mutate a typed array"); }
+        if (len(args) > 0 && typedList(args[0].ty)) { diagnostic(p.path, p.source, start, "cannot mutate a typed array"); }
     }
     let prefix = p.prefix;
     const imported = find(p.uses, id);
     if (imported != false) { prefix = imported.target; }
     if (def != false && def.kind == "builtin") { prefix = ""; }
-    return Expr("call", ty, prefix + id, args);
+    return Expr(start, "call", ty, prefix + id, args);
 }
 
 function bracket(p): Expr {
-    if (eat(p, "]")) { return Expr("array", "List", "", list()); }
+    const start = previous(p);
+    if (eat(p, "]")) { return Expr(start, "array", "List", "", list()); }
     const first = expression(p, 1);
     if (!eat(p, "->")) {
         const items = list(first);
         while (eat(p, ",")) { push(items, expression(p, 1)); }
         expect(p, "]");
-        return Expr("array", "List", "", items);
+        return Expr(start, "array", "List", "", items);
     }
     const cases = list(checked(p, first, "Bool", "case"), expression(p, 1));
     expect(p, ";");
@@ -380,7 +384,7 @@ function bracket(p): Expr {
     expect(p, "->");
     push(cases, expression(p, 1));
     expect(p, "]");
-    return Expr("cases", "Any", "", cases);
+    return Expr(start, "cases", "Any", "", cases);
 }
 
 function fieldType(p, ty, key, writing): string {
@@ -394,8 +398,9 @@ function fieldType(p, ty, key, writing): string {
 }
 
 function primary(p): Expr {
+    const start = position(p);
     const token = peek(p);
-    if (token == "") { error(p, "expected an expression"); }
+    if (token == "") { diagnostic(p.path, p.source, start, "expected an expression"); }
     if (eat(p, "(")) {
         const value = expression(p, 1);
         expect(p, ")");
@@ -403,20 +408,20 @@ function primary(p): Expr {
     }
     if (eat(p, "[")) { return bracket(p); }
     if (eat(p, "!")) {
-        return Expr("unary", "Bool", "!", list(checked(p, expression(p, 7), "Bool", "!")));
+        return Expr(start, "unary", "Bool", "!", list(checked(p, expression(p, 7), "Bool", "!")));
     }
     if (eat(p, "-")) {
         const operand = expression(p, 7);
-        if (integer(operand.ty)) { return Expr("unary", "Z", "-", list(operand)); }
-        return Expr("unary", "Number", "-", list(checked(p, operand, "Number", "-")));
+        if (integer(operand.ty)) { return Expr(start, "unary", "Z", "-", list(operand)); }
+        return Expr(start, "unary", "Number", "-", list(checked(p, operand, "Number", "-")));
     }
     if (digit(token[0])) {
         take(p);
-        if (contains(token, ".")) { return Expr("literal", "Number", token, list()); }
-        return Expr("literal", "Z", token, list());
+        if (contains(token, ".")) { return Expr(start, "literal", "Number", token, list()); }
+        return Expr(start, "literal", "Z", token, list());
     }
-    if (token[0] == "\"") { return Expr("literal", "String", take(p), list()); }
-    if (token == "true" || token == "false") { return Expr("literal", "Bool", take(p), list()); }
+    if (token[0] == "\"") { return Expr(start, "literal", "String", take(p), list()); }
+    if (token == "true" || token == "false") { return Expr(start, "literal", "Bool", take(p), list()); }
     if (eat(p, "@")) { return call(p, name(p)); }
     if (eat(p, "let")) {
         const id = name(p);
@@ -426,15 +431,15 @@ function primary(p): Expr {
         bind(p, id, value.ty, false);
         const body = expression(p, 1);
         pop(p.locals);
-        return Expr("letIn", body.ty, id, list(value, body));
+        return Expr(start, "letIn", body.ty, id, list(value, body));
     }
     const id = name(p);
     if (peek(p) == "(") { return call(p, id); }
     const local = find(p.locals, id);
-    if (local != false) { return Expr("var", local.ty, id, list()); }
-    if (contains(list("pi", "inf", "NaN"), id)) { return Expr("constant", "Number", id, list()); }
-    error(p, "unknown binding " + id);
-    return Expr("empty", "Unit", "", list());
+    if (local != false) { return Expr(start, "var", local.ty, id, list()); }
+    if (contains(list("pi", "inf", "NaN"), id)) { return Expr(start, "constant", "Number", id, list()); }
+    diagnostic(p.path, p.source, start, "unknown binding " + id);
+    return Expr(start, "empty", "Unit", "", list());
 }
 
 function atom(p): Expr {
@@ -443,7 +448,7 @@ function atom(p): Expr {
         if (eat(p, ".")) {
             const key = name(p);
             const ty = fieldType(p, value.ty, key, false);
-            value = Expr("field", ty, key, list(value));
+            value = Expr(value.offset, "field", ty, key, list(value));
         } else {
             expect(p, "[");
             const index = checked(p, expression(p, 1), "Number", "index");
@@ -451,17 +456,18 @@ function atom(p): Expr {
             if (p.checking && !typedList(value.ty) && !contains(list("String", "List", "Any"), value.ty)) {
                 error(p, "cannot index " + value.ty);
             }
-            value = Expr("at", element(value.ty), "", list(value, index));
+            value = Expr(value.offset, "at", element(value.ty), "", list(value, index));
         }
     }
     return value;
 }
 
 // Statements are typed nodes. Control-flow information stays separate from emission.
-function single(kind, ty, key, args, returns): Block {
-    return Block(list(Expr(kind, ty, key, args)), returns);
+function single(start, kind, ty, key, args, returns): Block {
+    return Block(list(Expr(start, kind, ty, key, args)), returns);
 }
 function branch(p): Block {
+    const start = previous(p);
     const test = checked(p, expression(p, 1), "Bool", "if");
     const yes = block(p);
     let no = Block(list(), false);
@@ -469,9 +475,10 @@ function branch(p): Block {
         if (eat(p, "if")) { no = branch(p); }
         else { no = block(p); }
     }
-    return single("if", "Unit", "", list(test, yes.nodes, no.nodes), yes.returns && no.returns);
+    return single(start, "if", "Unit", "", list(test, yes.nodes, no.nodes), yes.returns && no.returns);
 }
 function statement(p): Block {
+    const start = position(p);
     if (eat(p, "if")) { return branch(p); }
     if (eat(p, "for")) {
         expect(p, "(");
@@ -487,18 +494,18 @@ function statement(p): Block {
         bind(p, id, ty, false);
         const body = block(p);
         pop(p.locals);
-        return single("for", ty, id, list(items, body.nodes), false);
+        return single(start, "for", ty, id, list(items, body.nodes), false);
     }
     if (eat(p, "while")) {
         const test = checked(p, expression(p, 1), "Bool", "while");
-        return single("while", "Unit", "", list(test, block(p).nodes), false);
+        return single(start, "while", "Unit", "", list(test, block(p).nodes), false);
     }
     if (eat(p, "return")) {
-        let value = Expr("empty", "Unit", "", list());
+        let value = Expr(start, "empty", "Unit", "", list());
         if (peek(p) != ";") { value = expression(p, 1); }
         const result = checked(p, value, p.output, "return");
         expect(p, ";");
-        return single("return", p.output, "", list(result), true);
+        return single(start, "return", p.output, "", list(result), true);
     }
     if (peek(p) == "const" || peek(p) == "let") {
         const writable = take(p) == "let";
@@ -512,19 +519,19 @@ function statement(p): Block {
         bind(p, id, ty, writable);
         let keyword = "const";
         if (writable) { keyword = "let"; }
-        return single(keyword, ty, id, list(code), false);
+        return single(start, keyword, ty, id, list(code), false);
     }
     const i = p.pos;
     if (contains(list("=", "+=", "-=", "*=", "/=", "%="), p.tokens[i + 1].raw)) {
         const id = name(p);
         const local = lookup(p, id);
-        if (!local.writable) { error(p, "immutable binding " + id + " (use let)"); }
+        if (!local.writable) { diagnostic(p.path, p.source, start, "immutable binding " + id + " (use let)"); }
         const op = take(p);
         let rhs = expression(p, 1);
-        if (op != "=") { rhs = binary(p, Expr("var", local.ty, id, list()), op[0], rhs); }
+        if (op != "=") { rhs = binary(p, Expr(start, "var", local.ty, id, list()), op[0], rhs); }
         const code = checked(p, rhs, local.ty, id);
         expect(p, ";");
-        return single("assign", local.ty, id, list(code), false);
+        return single(start, "assign", local.ty, id, list(code), false);
     }
     if (i + 3 < len(p.tokens) && p.tokens[i + 1].raw == "." && p.tokens[i + 3].raw == "=") {
         if (p.pure) { error(p, "algorithm cannot mutate a field"); }
@@ -536,11 +543,11 @@ function statement(p): Block {
         expect(p, "=");
         const code = checked(p, expression(p, 1), ty, key);
         expect(p, ";");
-        return single("set", ty, id, list(key, code), false);
+        return single(start, "set", ty, id, list(key, code), false);
     }
     const value = expression(p, 1);
     expect(p, ";");
-    return single("eval", value.ty, "", list(value), false);
+    return single(start, "eval", value.ty, "", list(value), false);
 }
 function block(p): Block {
     expect(p, "{");
@@ -578,12 +585,13 @@ function declare(p, sig) {
     }
 }
 function recordDef(p): Fn {
+    const start = position(p);
     const id = name(p);
     expect(p, "(");
     const fields = parameters(p, true);
     expect(p, ";");
     declare(p, Signature(id, fields, id, "struct"));
-    return Fn(p.prefix + id, "record", fields, id, list(), list(), list(), list());
+    return Fn(p.path, start, p.prefix + id, "record", fields, id, list(), list(), list(), list());
 }
 
 function contracts(p, kind): Array {
@@ -609,12 +617,13 @@ function requiredBlock(p, id, ty): Array {
 }
 
 function functionDef(p): Fn {
+    const start = position(p);
     if (eat(p, "test")) {
         const testName = name(p);
         declare(p, Signature(testName, list(), "Unit", "test"));
         p.output = "Unit";
         p.math = false;
-        return Fn(p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list());
+        return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list());
     }
     const math = eat(p, "@");
     const adaptive = !math && eat(p, "algorithm");
@@ -653,7 +662,7 @@ function functionDef(p): Fn {
     if (math) {
         expect(p, ":=");
         const value = checked(p, expression(p, 1), ty, id);
-        body = list(Expr("return", ty, "", list(value)));
+        body = list(Expr(value.offset, "return", ty, "", list(value)));
         eat(p, ";");
     } else { body = requiredBlock(p, id, ty); }
     const alternatives = list();
@@ -670,7 +679,7 @@ function functionDef(p): Fn {
     }
     p.pure = false;
     p.locals = list();
-    return Fn(p.prefix + id, kind, params, ty, before, after, body, alternatives);
+    return Fn(p.path, start, p.prefix + id, kind, params, ty, before, after, body, alternatives);
 }
 
 // Collect signatures first so the checked pass can resolve forward calls.

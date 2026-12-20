@@ -95,9 +95,9 @@ node am.cjs ir compiler/examples/ledger.am
 node am.cjs test compiler/examples/ledger.am
 ```
 
-`check` also examines straight-line statements before the first control-flow boundary in each function. A direct call such as `withdraw(100, 150)` in the ledger example fails its second precondition at check time. The conservative evaluator tracks immutable scalar constants, selected integer operations and typed list lengths. Unknown facts retain runtime checks. This extra analysis runs in the check command. It never runs user functions. `--strict` additionally rejects dynamic bindings, parameters, expressions and bare arrays, with an exception for the entry point's implicit return type.
+`check` also examines straight-line statements before the first control-flow boundary in each function. A direct call such as `withdraw(100, 150)` in the ledger example fails its second precondition at check time. The conservative evaluator tracks immutable scalar constants, selected integer operations and typed list lengths. It can also reject known negative unsigned inputs, integer overflow and out-of-range constant indices. Unknown facts retain runtime checks. This extra analysis runs in the check command. It never runs user functions. `--strict` additionally rejects dynamic bindings, parameters, expressions and bare arrays, with an exception for the entry point's implicit return type.
 
-`ir` prints the typed program as JSON. This is an experimental inspection format. Expressions carry a kind, type, value and child arguments. Function records carry their body, parameters, preconditions, postconditions and variants.
+`ir` prints the typed program as JSON. This is an experimental inspection format. Expressions carry a kind, type, value, starting UTF-16 offset and child arguments. Functions retain their source path for diagnostics, including imported modules. Only share raw IR if the paths and source details are appropriate to share. Function records carry their body, parameters, preconditions, postconditions and variants.
 
 Write a test beside a function with `test exampleName { assert(1 + 1 == 2); }`. The file-specific test command runs root tests in order, continues after an assertion failure and exits nonzero if any fail. It skips main. Running `node am.cjs test` without a filename runs the compiler's own suite.
 

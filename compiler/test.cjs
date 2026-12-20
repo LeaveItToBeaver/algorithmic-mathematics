@@ -409,3 +409,42 @@ test("an empty domain cannot certify a variant", () => temporary(dir => {
     fs.writeFileSync(data,JSON.stringify([[],[1]]));
     rejects(node(cli,"verify",search,"hasValue",data),/nonempty domain/);
 }));
+
+test("type and call errors point at the original offending token", () => {
+    fixture('function main(){\n    const value: int = "hello";\n}', file =>
+        rejects(node(cli,"check",file), /test.am:2:24: value expected int/));
+    fixture('function main(){\n    print(missing(42));\n}', file =>
+        rejects(node(cli,"check",file), /test.am:2:11: unknown function missing/));
+});
+test("constant call analysis locates an imported module's failed requirement", () => program(
+    "import M use M.start function main(){start();}",
+    {M:"module M export start\nfunction need(n:int):int requires(n>0){return n;}\nfunction start(){\n    print(need(0));\n}"},
+    file => rejects(node(cli,"check",file), /M.am:4:11: M\$start: M\$need\(0\) violates requires #1/)));
+for (const [label,source,pattern] of [
+    ["negative uint","const x:uint=-4;", /expected uint, got -4/],
+    ["constant overflow","print(9007199254740991 + 1);", /safe range/],
+    ["constant bounds","const xs:Array<int>=[1,2]; print(xs[2]);", /index 2 outside array of length 2/]
+]) {
+    test("check rejects " + label + " before running", () => fixture("function main(){\n  " + source + "\n}",
+        file => rejects(node(cli,"check",file), pattern)));
+}
+test("constant analysis preserves short circuiting", () => fixture(
+    "function main(){const xs:Array<int>=[];print(false && xs[0]==3);}",
+    file => assert.match(ok(node(cli,"check",file)),/OK/)));
+test("generated integer kernels agree across native and JS", () => {
+    // Multiple operators, signs, overflow-safe ranges and wrapping input patterns.
+    let state = 42;
+    const next = () => (state = (state * 48271) % 2147483647) % 10001 - 5000;
+    const rows = [], expected = [];
+    for (let i = 0; i < 128; i++) {
+        const a = next(), b = next(), m = Math.abs(next()) + 1;
+        rows.push("print(kernel(" + [a,b,m].join(",") + "));");
+        expected.push(String((a*b + a - b) % m));
+    }
+    const text = "function kernel(a:int,b:int,m:uint):int requires(m>0){return (a*b+a-b)%m;}" +
+        "function main(){" + rows.join("\n") + "}";
+    fixture(text, (file, dir) => {
+        assert.equal(ok(node(cli,"run",file)),expected.join("\n"));
+        assert.equal(ok(nativeProgram(file,dir)),expected.join("\n"));
+    });
+});
