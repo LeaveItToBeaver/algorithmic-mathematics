@@ -42,15 +42,12 @@ function main(): void {
                 const start = Time.monotonicMicros();
                 if (mode != "reuse") { input = Arrays.toInts(buffer); }
                 const copied = Time.monotonicMicros();
-                match (Ranking.select(input, count)) {
-                    Err(reason) { fail(reason); }
-                    Ok(ids) {
-                        const end = Time.monotonicMicros();
-                        const timing: Array<int> = [copied - start, end - start];
-                        print(encode(timing));
-                        print(encode(ids));
-                    }
-                }
+                const result = Ranking.tryTop(input, count);
+                const end = Time.monotonicMicros();
+                if (!result.ok) { fail(result.error); }
+                const timing: Array<int> = [copied - start, end - start];
+                print(encode(timing));
+                print(encode(result.indices));
                 i += 1;
             }
         }

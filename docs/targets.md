@@ -29,6 +29,20 @@ node -e 'const r = require("./ranking.cjs"); console.log(r.tryTop([8, 11, 8], 2)
 
 The returned object has `ok` set to true, `indices` equal to `[1, 0]` and an empty `error`. The library validates each score. The separate Rust emitter, Wasm and Python bridges do not implement the new standard-library host operations.
 
+#### Retaining a leaderboard
+
+After building `ranking.cjs` above, run the [leaderboard client](../examples/leaderboard.cjs) from the checkout.
+
+```sh
+node examples/leaderboard.cjs ./ranking.cjs 2 < examples/feed.ndjson
+```
+
+It accepts one JSON object per line with string `id` and safe integer `score`. It returns a frozen array of copied, frozen rows. Later source edits and reordering leave prior selections intact. This small batch client reads all stdin. The AMLang [rank CLI](../examples/rank.am) reads newline-delimited JSON in one batch and preserves other fields.
+
+For repeated queries use `const saved = ranking.snapshot(scores)` then `ranking.select(saved, count)`. A typed array already validated by this library can be reused. Ordinary arrays and arrays from another library get checked and copied. Invalid arguments throw before the function runs. Each exported tagged result is a frozen object containing either `{ok:true, value}` or `{ok:false, error}`. Check `ok` explicitly in JavaScript. An out-of-range integer count yields the latter, which the client translates to a RangeError. A fractional count or score fails argument validation. On success, indices refer to the input order at snapshot time. Keep a matching copy of any associated data.
+
+Node 22 and 24 are the tested hosts. Treat generated libraries and opaque handles as instance-specific. Recompile consumers when updating the compiler. Only the documented public fields and signatures are intended for consumers. The internal result encoding, native runtime representation and generated code are implementation details.
+
 ### Native executables via Rust
 
 ```sh

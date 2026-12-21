@@ -4,20 +4,25 @@
 
 ## Active milestone
 
-**0.2 is in development on `feature/self-hosted-compiler`.** The goal is to let a host application call an AMLang library, handle a failure and retain a result safely while the caller changes its own data. Use the ranking and spatial workloads to measure the cost of those guarantees.
+**0.2 and 0.3 are complete as development milestones on `feature/self-hosted-compiler`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
 
-[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) shipped on 2026-12-21. Milestones 0.1 A–D are complete. Keep the tag at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7) as the frozen baseline. Record subsequent changes under [Unreleased](CHANGELOG.md#unreleased). Adaptive performance experiments continue in parallel for 0.3.
+### 0.2 evidence
 
-### Evidence needed for 0.2
-
-| Work | What to demonstrate |
+| Goal | Delivered and checked on 2026-12-21 |
 | --- | --- |
-| Results and errors | Specify how callers handle success and failure. Start with Numbers and Fs. Cover invalid data, ignored errors and numeric boundaries on both targets. |
-| Shared buffers and snapshots | Define aliasing and lifetime rules. Change a buffer through a second handle after taking a snapshot. Verify the snapshot stays unchanged and an invalid write fails consistently on Node and Linux. |
-| Bounded input | Extend the line reader's coverage to broken pipes and hostile streams. Exercise bounded file reads and CSV records split across chunks, including quoted newlines. |
-| Host integration | Exercise one library in a real client. Document the interface, ownership and failure behavior. Check the results against an independent implementation. |
+| Handle failure | [Result and match](docs/compiler.md#handling-a-failure) support ordinary functions with scalar or typed-array payloads. Numbers, Fs and Ranking expose fallible calls. [Tests](tests/stdlib.test.cjs) reject missing arms, wrong payloads, forgotten calls, dynamic erasure and incompatible forwarding. Legacy record APIs remain opt-in checks. |
+| Retain shared data safely | [Aliasing rules](docs/compiler.md#sharing-and-lifetime) cover handles, immutable snapshots and owner lifetime. Both runtimes reject cyclic AMLang writes and out-of-range alias writes. Tests cover a snapshot returned across frames, post-freeze mutation, forged handles and hostile JS arrays. |
+| Bound input | [File windows and CSV framing](std/README.md#bounded-file-and-csv-input) drive the rollup file path. Both targets exercised 4–29 byte windows, split Unicode, escaped quotes, embedded newlines, blank rows, CRLF, invalid bytes, oversize rows, draining a 2 MiB line and a closed pipe. Only one new private host operation, `sys.chunk`, was needed. |
+| Exercise a host client | [Leaderboard](examples/leaderboard.cjs) checks a live feed through a compiled library and retains frozen copies. A stable JS sort verifies selected rows after mutation. See the [interface and compatibility limits](docs/targets.md#retaining-a-leaderboard). |
 
-**Next performance experiment.** The [collision tick profile](#collision-tick--2026-12-21) is done. With contacts native, the checked query dominates, and in crowded scenes most of that is the quadratic all-pairs reference. Start with [the next experiment](#next-experiment-the-checked-query) there. See [remaining work](#what-remains-and-how-to-continue) for the safety and portability tasks.
+### 0.3 evidence
+
+- [Feed measurements](benchmarks/README.md#feed-snapshots-on-node-and-linux) cover fresh and retained snapshots, validation, peak RSS and two JS baselines. The native implementation now keeps heap and insertion work inside integer loops. The optional baseline SDK run matched all 3,648 ordered results, including warmups. With 16,384 scores and K=50, a bursty feed fell from 21,904 to 67 µs in the native reuse case. This is a whole-stack comparison on synthetic feeds. Handwritten JS insertion still beat Node AMLang at K=50.
+- The collision reference checks the entire y span once, then computes y distances only for x candidates. Every x difference is still checked. The grid variant and independent all-pairs replay remain enabled. The compiler caches two loop variables in call-free regions and spills both before fallback. Packed comparisons preserve signed-zero equality.
+- Local 120-tick runs on an AMD EPYC 9V74 at 1,024 bodies compared `8dc23db` with the new build. Crowded medians fell from 4,260 to 2,808 µs on native Linux and 6,369 to 5,393 µs on Node. Sparse medians fell from 2,647 to 1,368 µs and 2,331 to 1,930 µs respectively. Crowded Node p95 increased from 7,811 to 9,964 µs. The new crowded runs exceeded 16.67 ms once on Linux and twice on Node. Measure tails on a dedicated runner before setting a frame budget.
+- Local Linux x86-64 with Node 24.24.0, Rust 1.90.0, Wasm, Python, curl and GCC 14.2 passed 248 compiler tests and 85 SDK integration tests with zero skips. The independent Rust build matched the bundled compiler. Native stages reproduced byte-for-byte without Node or Rust in PATH. The ranking and spatial finite checks matched 25 and 65,000 eligible calls respectively. These finite tests cover only the enumerated domains.
+
+**Next work.** Investigate [tail latency and the Node ranking gap](#what-remains-and-how-to-continue) before setting a new milestone. Keep earlier experiments as historical baselines.
 
 ## Goal
 
@@ -44,8 +49,8 @@ The immediate goal is a language capable of building a small interactive world. 
 | Step | Deliverable | Evidence needed |
 | --- | --- | --- |
 | 0.1 · Released | CLI, language core, standard library and Linux SDK | See the completed A–D checks below and [release validation](#verification). |
-| 0.2 · Active | Safer computational libraries | [Results, shared data, bounded input and a real client](#evidence-needed-for-02) |
-| 0.3 · Experimental | Faster adaptive execution | Preserve ties, errors and ordering, check against independent implementations and compare full checked costs with handwritten alternatives on the same hardware. |
+| 0.2 · Implemented | Safer computational libraries | [Results, shared data, bounded input and a real client](#02-evidence) |
+| 0.3 · Implemented | Faster adaptive execution | Preserve ties, errors and ordering, check against independent implementations and compare full checked costs with handwritten alternatives on the same hardware. |
 
 The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the Rust-emitting backend and Python and Wasm bridges working for their existing subset. Add targeted features only when tests cover their behavior there. Later milestones require their own evidence. No automatic promotion on timing alone.
 
@@ -60,10 +65,10 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 | 0.1 C | [rollup.am](examples/rollup.am) totals integer cents from CSV into JSON. [rank.am](examples/rank.am) selects the best K records from newline-delimited JSON. Shared tests cover Unicode, malformed inputs, immutable snapshots, maps, sets and patterns. Process capture and optional curl-backed GET have integration tests, including a loopback server. |
 | 0.1 D | The [packager](tools/package-sdk.sh) checks the SDK against the checkout, extracts the tarball, verifies checksums, reproduces the compiler, runs the game and checks simulation output. The [release ZIP](docs/native.md#using-a-prebuilt-sdk) remains available separately from the 30-day CI artifacts. Keep binaries out of Git. |
 | Game workload | Both targets support checked indexing on IntBuffer, compound assignments, `Arrays.filled`, `Time.monotonicMicros` and `Cli.readLine`. [Recovery tests](tests/buffer-loops.am) exercise signed zero, repeated writes to an aliased address, immutable snapshots, nested indexing and iteration. Native loops also accept `&&`, `||`, `!` and buffer writes inside `if` statements, and `am loops` names the first reason a loop stays checked. [Town.am](examples/town/Town.am) is the regression workload for both. Linux native regions now cover nested `while` loops, appends, exact quotients, record fields, `abs` and `Arrays.swap`, with resumption at the failed statement ([tests](tests/native-regions.am)). |
-| 0.2 groundwork | [Ranking](std/Ranking.am) is a checked computational library with a frozen JS record interface. Typed inputs reject invalid scores. Negative and oversized counts produce recoverable results through `tryTop`. Mutation and lookalike records have regression tests. |
+| 0.2 library | [Ranking](std/Ranking.am) is a checked computational library with a frozen JS record interface. Typed inputs reject invalid scores. Negative and oversized counts produce recoverable results through `tryTop`. Mutation and lookalike records have regression tests. |
 | Nearby pairs | [Spatial.nearbyPairs](std/Spatial.am) is a checked `algorithm` with an all-pairs reference and a uniform-grid variant. `Spatial.nearbyFlat` returns the same pairs flat from the same two implementations. Both targets compare the pair lists on every call. `compete` and `verify` accept buffer inputs and list results and shrink counterexamples. A planted cell-boundary bug shrank to two bodies. [Measurements](benchmarks/nearby/RESULTS.md) include build time, peak RSS and tick percentiles for four implementations. |
 | Collision replay | The strict [arena](examples/arena/collide.am) resolves ordered contacts from `Spatial.nearbyFlat`. [Shared tests](tests/stdlib.test.cjs) compare 40 ticks of full state to a separate all-pairs model on Node and Linux. Frame replay carries fractional time and limits catch-up work. [profile.am](examples/arena/profile.am) times each phase and [collide.cjs](benchmarks/collide.cjs) replays every tick independently before using the timings. |
-| 0.3 experiment | The two runtimes agree with an independent full sort on 256 generated inputs. The ordered `position` variant matched 25 eligible calls among 70 finite combinations, with 32 precondition exclusions. The separate `top` implementation uses ordered runs, insertion or a bounded heap. See the [benchmark and tradeoffs](benchmarks/README.md#checked-feed-ranking). |
+| 0.3 ranking | The two runtimes agree with an independent full sort on 256 generated inputs. The ordered `position` variant matched 25 eligible calls among 70 finite combinations, with 32 precondition exclusions. The separate `top` implementation uses ordered runs, insertion or a bounded heap. See the [benchmark and tradeoffs](benchmarks/README.md#checked-feed-ranking). |
 
 ### Nearby pairs · 2026-12-21
 
@@ -149,9 +154,9 @@ Node peak RSS for that scene went from 94.2 MiB to 88.6 MiB. Sparse Node scenes 
 - Native conversion failures say `expected uint` where Node says `Arrays.swap.i expected uint`. The difference predates this change.
 - Field writes exclude `let` fields. A call in the index could replace such a field between the read and the write of a compound assignment.
 
-### Next experiment: the checked query
+### Checked query follow-up
 
-In the CI run of 168c6cb at 1,024 crowded bodies, the reference alone took about 3.7 ms of a 5.3 ms checked Linux query, about 7 ns for each of the 523,776 candidate pairs. Two directions keep every call checked. First, profile the generated code of `allPairs` and keep region variables in registers instead of stack slots. That is compiler work with an existing oracle and benefits every region. Second, compare flat results with one packed word comparison in `rt_same` and `$same`. Do not reduce checking without the owner's decision. A Linux `--trust-variants` mode matching Node, or sampled checking, would be an explicit policy for the owner to decide. Neither is implemented.
+The register and packed-comparison experiments are now implemented on Linux. Node already compares equal scalar elements directly. See [0.3 evidence](#03-evidence) for subsequent measurements. Keep all checked calls intact.
 
 ### Verification
 
@@ -181,6 +186,7 @@ node benchmarks/motion.cjs ./sdk
 node benchmarks/nearby.cjs ./sdk
 node benchmarks/nearby.cjs ./sdk --flat
 node benchmarks/collide.cjs ./sdk
+node benchmarks/feeds.cjs ./sdk
 ./sdk/am run examples/arena/collide.am
 ./sdk/am run examples/arena/collide.am 128 frames 16666 1 33333 50000
 ./sdk/am run examples/arena/lantern.am
@@ -203,11 +209,10 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Reduce the checked query cost.** Follow [the next experiment](#next-experiment-the-checked-query). Read the Linux numbers from CI for this branch first. Preserve the original motion benchmark, ordered contacts, frame replay and independent all-pairs comparison. Keep correctness gates separate from speed. Compare any grid or representation change on both targets.
-2. **Harden remaining input paths.** `Cli.readLine(maxBytes)` bounds one UTF-8 line, reports EOF separately and drains rejected lines. Test more hostile streams and broken pipes. Whole-file and whole-stdin reads still materialize input. Plan bounded file chunks and streaming CSV, including quoted fields spanning lines. Keep exclusive output creation.
-3. **Make errors harder to ignore.** Public result records can be constructed manually and callers can skip `ok`. Specify a tagged `Result<T, E>` with exhaustive handling. Port Numbers and Fs first. Preserve diagnostics and add negative tests on both targets before migrating other modules.
-4. **Complete 0.2 safety work.** Define alias and lifetime rules for buffers and opaque handles. Start with mutation through aliases after freezing. Keep immutable snapshots independent. Address cyclic retention and test hostile host inputs. Validate one real client and publish compatibility guarantees before calling the library production-ready.
-5. **Complete 0.3 evidence.** Repeat the checked ranking workload with realistic score distributions. Compare specialized baselines, validation costs, short-lived versus reused snapshots, native performance and peak memory. Preserve tie order and intermediate errors. The optimized JS baseline still wins many inputs. Keep checked dispatch on by default.
-6. **Portability and release work.** The standalone runtime and linker still use C++ and target Linux x86-64. New host APIs are absent from the Rust emitter and its Python and Wasm bridges. Regex is a bounded subset. HTTP currently needs external curl and supports GET only. Try the tested archive on a second Linux distribution, verify its dependencies and document compatibility before tagging a stable release.
+1. **Profile Node selection.** Measure validation, frozen-array reads and buffer writes separately with `benchmarks/feeds.cjs`. Keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints. Repeat on a second CPU before changing thresholds.
+2. **Study frame tails.** Alternate matched SDK builds with `benchmarks/collide.cjs`. Record p95, p99, maxima and every missed frame. Keep per-tick replay and the full reference. Explore optimizing the grid only after separating grid, result allocation and comparison costs.
+3. **Broaden recovery.** Today Result payloads exclude records and handles. A record payload needs module identity, field checks and a host representation. Start with an opaque checked file cursor. Existing chunk reads reopen a stable file, so concurrent edits can mix versions. Whole-stdin examples still materialize input.
+4. **Check long-lived hosts.** Profile deeply nested dynamic graphs and repeated stream batches. Typed snapshots avoid cycles by construction. Cycle checks for dynamic writes can traverse a large graph. There is no general ownership checker or resource sandbox.
+5. **Portability and release work.** The standalone runtime and linker still use C++ and target Linux x86-64. New host APIs are absent from the Rust emitter and its Python and Wasm bridges. Regex is a bounded subset. HTTP currently needs external curl and supports GET only. Try the tested archive on a second Linux distribution, verify its dependencies and document compatibility before tagging a stable release.
 
 **Keep this handoff current.** After each change revise the status, verified commands, known gaps and next experiment. Keep the public API reference and [contributor notes](AGENTS.md) synchronized.

@@ -4,7 +4,17 @@ Write a readable algorithm, then give it faster implementations for inputs where
 
 [Language charter](docs/DESIGN.md) · [Compiler guide](docs/compiler.md) · [Adaptive algorithms](docs/adaptive.md) · [Build targets](docs/targets.md) · [Changelog](CHANGELOG.md) · [Roadmap](HANDOFF.md)
 
-**[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0)** is the first public release. [0.2 is in development](HANDOFF.md#active-milestone) on `feature/self-hosted-compiler`, with a focus on safer library calls, bounded input and predictable behavior when buffers are shared.
+**[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0)** is the first public release. The [0.2 and 0.3 development milestones](HANDOFF.md#active-milestone) are implemented on `feature/self-hosted-compiler`. Use that branch for checked results, bounded CSV files and the optimized ranking and collision loops. The released SDK below predates these changes.
+
+## Try the development branch
+
+```sh
+./am run examples/rollup.am --input examples/expenses.csv
+./am library std/Ranking.am ranking.cjs
+node examples/leaderboard.cjs ./ranking.cjs 2 < examples/feed.ndjson
+```
+
+[Match both outcomes](docs/compiler.md#handling-a-failure) of a fallible call. [Save a snapshot](docs/targets.md#retaining-a-leaderboard) before a live feed changes. [Measure selection and peak memory](benchmarks/README.md#feed-snapshots-on-node-and-linux) against a stable sort and a specialized insertion loop.
 
 ## Run the released SDK on Linux x86-64
 
@@ -120,7 +130,7 @@ Build commands refuse to overwrite outputs. The [examples](examples) and [standa
 
 ## Repository layout
 
-Start 0.2 work from the latest `feature/self-hosted-compiler`. Read [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md) before editing. Run `tests/ci.sh` to check the compiler, build a temporary Linux SDK, exercise both runtimes and print benchmark reports. Pass a new directory such as `tests/ci.sh compiler/out/results` to keep the JSON files.
+Start new work from the latest `feature/self-hosted-compiler`. Read [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md) before editing. Run `tests/ci.sh` to check the compiler, build a temporary Linux SDK, exercise both runtimes and print benchmark reports. Pass a new directory such as `tests/ci.sh compiler/out/results` to keep the JSON files.
 
 | Folder | Contents |
 | --- | --- |

@@ -2,7 +2,18 @@
 
 ## Unreleased
 
-Development is on [0.2](HANDOFF.md#active-milestone). The roadmap tracks proposals and the evidence needed to ship them.
+The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the compiler branch. The current published preview is still v0.1.0.
+
+### Safer libraries (0.2)
+
+- Ordinary functions can return `Result<T, E>` using `Ok` and `Err`. Callers must match both outcomes or forward the same type. Numbers, Fs and Ranking have tagged interfaces alongside the earlier record APIs. Node receives a frozen object containing only the active payload.
+- `Fs.readChunk` reads bounded UTF-8 file windows. `Csv.feed` handles logical records across windows. The rollup file path now uses both. `Cli.write` reports short writes on closed pipes.
+- Mutable lists and records reject writes that would create a cycle. Snapshot, alias, hostile input and leaderboard tests cover the library boundary. The statement form `match` now has special syntax.
+
+### Checked execution (0.3)
+
+- Call-free x86-64 regions cache two integer variables in registers. Simple right operands avoid stack spills, integer absolute values avoid sign branches and packed comparisons preserve signed-zero equality. The spatial reference checks the full y span before skipping distant pairs on x.
+- `Ranking.snapshot` supports repeated host queries. Stable insertion and heap selection stay in checked native loops. `benchmarks/feeds.cjs` verifies every answer and reports validation cost, selection time and peak memory on Node and Linux.
 
 ### Performance
 

@@ -1,6 +1,6 @@
 # AMLang compiler
 
-This guide follows the 0.2 development branch. For the released compiler, see the [v0.1.0 guide](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/docs/compiler.md).
+This guide follows the active compiler branch. For the released compiler, see the [v0.1.0 guide](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/docs/compiler.md).
 
 Start with ordinary functions, loops and arrays. Add types and contracts where a value has to satisfy a particular rule. The [compiler](../compiler/compiler.am) uses the same syntax as the [examples](../examples).
 
@@ -80,6 +80,7 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 | `Array<T>` | Immutable snapshot. Elements can be `int`, `uint`, `number`, `boolean`, `string` or another typed array, as in `Array<Array<int>>` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
 | `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
+| `Result<T, E>` | A fallible function return. Match both outcomes or forward it. |
 | `void` | No return value |
 | `record Point(x: int, y: int);` | Named record with two read-only fields |
 
@@ -90,6 +91,42 @@ Integer literals and integer addition, subtraction, multiplication and remainder
 Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type, including compound assignments such as `cursor.index += 1`. Slices of strings and typed arrays retain their types. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The standalone Linux runtime uses reference counting and packed integer storage. The separate Rust emitter supports a smaller subset. AMLang currently lacks an ownership or lifetime checker, concurrency guarantees and a sandbox. Run only code you trust.
 
 Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Multiple clauses are checked in declaration order. Contracts can only make [the calls allowed in algorithms](adaptive.md#define-the-domain). A successful runtime check covers the actual call only.
+
+### Handling a failure
+
+Use a tagged return when the caller can recover. The compiler checks this in normal and strict mode on Node and Linux.
+
+```am
+import std.Numbers
+
+function quantity(s: string): Result<int, string> {
+    match (Numbers.integer(s)) {
+        Err(reason) { return Err(reason); }
+        Ok(n) {
+            if (n < 0) { return Err("expected a nonnegative quantity"); }
+            return Ok(n);
+        }
+    }
+}
+
+function main(): void {
+    match (quantity("12")) {
+        Ok(n) { print(n); }
+        Err(reason) { print(reason); }
+    }
+}
+```
+
+- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. Both payloads must be scalars or typed arrays. Ordinary numeric conversions and runtime range checks apply.
+- `match` evaluates a direct call once. Each arm binds one read-only payload in its own scope. Both arms are required exactly once in either order. You can choose an empty arm to explicitly discard that outcome. Both must return for the statement to guarantee a return.
+- The type is restricted to ordinary non-entry function returns. You cannot assign it to a variable, pass it to another call, erase it through `Any`, or use it in an algorithm or an `ensures` clause. Handle the result first. Plain records named `Result` remain valid. The statement keyword `match` and the return constructors `Ok` and `Err` have special meaning in these positions.
+- A result represents an expected failure. Contract violations, failed checks and `fail` still stop the program. See [host behavior](targets.md#node) and the [standard library](../std/README.md).
+
+### Sharing and lifetime
+
+An assignment, parameter or return of a buffer, map or set shares the same mutable object. Returning a handle keeps it alive beyond the creating call. Scope exit releases the local reference. Native owners use reference counts and Node uses garbage collection. There is no manual release operation. A typed snapshot keeps its own values even if another alias writes, appends or leaves scope. An invalid index or element fails before the corresponding write. These rules apply to a single execution thread.
+
+Dynamic lists and mutable records may share children. A push or field assignment that would introduce a cycle in an AMLang graph fails with `cyclic reference`. This can require visiting the reachable graph. Typed arrays and scalar-only handles cannot contain back-references. Untyped host inputs can still contain external aliases or cycles. Prefer concrete public types and trusted host code.
 
 ### Updating a typed buffer
 
@@ -190,6 +227,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Public modules and host primitives | [std](../std/README.md), [system.cjs](../runtime/node/system.cjs), [system.hpp](../runtime/linux/system.hpp), [collections.hpp](../runtime/linux/collections.hpp), [process.hpp](../runtime/linux/process.hpp) |
 | Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
 | Operator precedence, calls and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
+| Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |
 | Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
 | Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |
 | Import resolution and the two passes across source files | [Modules.am](../compiler/frontend/Modules.am) |

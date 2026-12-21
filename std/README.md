@@ -1,6 +1,6 @@
 # AMLang standard library
 
-This reference follows the 0.2 development branch. For the released SDK, see the [v0.1.0 reference](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/std/README.md).
+This reference follows the active compiler branch. For the released SDK, see the [v0.1.0 reference](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/std/README.md).
 
 Write `import std.Text`, then call `Text.lines(input)`. Use `import std.Text as T` for a shorter name or `use Text.lines` for an unqualified call. Both Node and the standalone Linux x86-64 SDK resolve these modules relative to the installed compiler. No package manager is needed.
 
@@ -12,18 +12,33 @@ import std.Text
 function main(): void {
     let total = 0;
     for (const row of Text.lines(Cli.stdin())) {
-        const n = Numbers.tryInt(Text.trim(row));
-        if (!n.ok) {
-            Cli.error(n.error + " in " + quote(row) + "\n");
-            Cli.exit(2);
+        match (Numbers.integer(Text.trim(row))) {
+            Ok(n) { total += n; }
+            Err(reason) {
+                Cli.error(reason + " in " + quote(row) + "\n");
+                Cli.exit(2);
+            }
         }
-        total += n.value;
     }
     print(total);
 }
 ```
 
 Save as `sum.am`. Run `printf '12\n-3\n' | ./am run sum.am` to print `9`. For the full examples see [review](../examples/review.am), [rollup](../examples/rollup.am) and [rank](../examples/rank.am). [The executable tests](../tests/standard.am) include invalid inputs.
+
+## Recoverable calls
+
+Use [match](../docs/compiler.md#handling-a-failure) or forward these calls to another function with the same return type.
+
+| Call | Success payload | Failure string |
+| --- | --- | --- |
+| `Numbers.integer(s)` | Safe signed decimal integer | Syntax or range error |
+| `Numbers.decimal(s)` | Finite number | Decimal syntax or finite range error |
+| `Fs.openText(path)` | Complete UTF-8 contents | Invalid path or unreadable input |
+| `Fs.create(path, data)` | `true` after exclusive creation | Invalid path, existing file or write failure |
+| `Ranking.select(scores, count)` | Frozen indices in stable order | Count outside zero through input size |
+
+The older `tryInt`, `tryNumber`, `tryRead`, `tryCreate` and `tryTop` record APIs remain available. They require the caller to inspect `ok` manually. File creation never replaces an existing file. A failed write may leave a partial new file.
 
 ## Commands and files
 
@@ -69,11 +84,21 @@ Integer and string builders, string maps and string sets are mutable handles. Al
 
 ### Stable ranking
 
+`Ranking.snapshot(scores)` validates a JS array once for reuse with `select`, `top` or `position` from the same compiled library. See the [host example](../docs/targets.md#retaining-a-leaderboard).
+
 `Ranking.top` chooses a strategy in AMLang. On ascending scores it visits equal-score runs from the end while keeping the original order inside each run. When the last K scores all beat the first K, it can initialize the heap at the end and still compare every earlier item. Otherwise it starts with insertion for short lists or a descending prefix, and with a heap for larger disordered prefixes. Heavy insertion work triggers a switch to a heap containing the already admitted indices. Earlier tied indices always win. See [measurements](../benchmarks/README.md#checked-feed-ranking) for the difference between library and compiler optimizations.
 
 ### Nearby pairs
 
 `Spatial.nearbyPairs` and `Spatial.nearbyFlat` are checked algorithms that share two implementations, `allPairs` and `gridPairs`. The reference compares all pairs. The `grid` variant handles two or more bodies. Cells are at least the radius wide with boundaries at multiples of the cell size. Sparse scenes double the size until at most 4n + 16 cells cover them. Each body visits only the 3 × 3 neighborhood of its cell, then a stable counting sort restores the reference order. Checked execution runs both implementations and compares the pairs on every call, so it costs more than all pairs alone. Only a Node build with `--trust-variants` skips the comparison. The Linux SDK always checks. [The adaptive guide](../docs/adaptive.md#nearby-pairs) shows how `compete` and `verify` test it.
+
+## Bounded file and CSV input
+
+`Fs.readChunk(path, offset, maxBytes)` accepts a regular file, a byte offset starting at zero and a window from 4 through 1,048,576 bytes. Use `chunk.next` for the next offset. On success `value` contains whole UTF-8 scalars. A successful empty window sets `eof`. Check `ok` first. Failure leaves the offset unchanged and sets `error`. The file is reopened for each read. Use a stable input file, since concurrent edits can mix versions. Offsets inside a character, invalid UTF-8, invalid windows and offsets beyond the file fail.
+
+For CSV, initialize a batch with `Csv.start()`. Pass it to `Csv.feed(batch, chunk.value, chunk.eof, limit)` on each read, including EOF. Stop on a nonempty `error`. For each string in `records`, use `Csv.next(raw, 0)` and check `row.ok` to validate fields. The framer preserves quoted newlines, doubled quotes, split CRLF and blank records. The final call emits any unterminated last line and reports unclosed quotes. Never feed a completed batch again.
+
+The record limit is 1 through 1,048,576 UTF-16 units excluding the outer line terminator. Windows are at most 1,048,576 units. Keep only the current batch. Memory for input depends on window and record bounds, while the client's accumulated results may keep growing. Tiny chunks can repeatedly copy the unfinished prefix. [rollup.am](../examples/rollup.am) uses 64 KiB file windows and a limit of 1,048,576 UTF-16 units per row. Its stdin path still reads the entire stream. `Cli.readLine` is available for line protocols and `Cli.write` reports a broken output pipe as a short write.
 
 ## Structured data
 
@@ -97,4 +122,4 @@ function main(): void {
 
 ## Boundaries
 
-The standard library targets Node and the standalone Linux SDK. The separate Rust emitter, Python and Wasm paths cover a smaller subset. Check the actual target build before relying on a module. Typed results are ordinary immutable records. The caller must inspect `ok`. No compiler rule forces error handling. Whole-file reads and parsing require memory proportional to the input. This preview has no streaming file API, resource sandbox or general ownership analysis.
+The standard library targets Node and the standalone Linux SDK. The separate Rust emitter, Python and Wasm paths cover a smaller subset. Check the actual target build before relying on a module. Whole-file and whole-stdin APIs require memory proportional to the input. See [sharing and lifetime](../docs/compiler.md#sharing-and-lifetime) for mutable handles and immutable snapshots. The preview has no resource sandbox or general ownership analysis.

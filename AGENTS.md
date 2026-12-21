@@ -1,6 +1,6 @@
 # Working on AMLang
 
-**0.2 is the active milestone.** Fetch the latest `feature/self-hosted-compiler` before starting work. [v0.1.0](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) is the frozen developer preview at `6100b70`. Use that tag to reproduce the release and the compiler branch for new changes. Keep the old flat layout and archived interpreter outside the active build.
+**The 0.2 and 0.3 development milestones are implemented.** Fetch the latest `feature/self-hosted-compiler` before starting work. [v0.1.0](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) is the frozen developer preview at `6100b70`. Use that tag to reproduce the release and the compiler branch for new changes. Keep the old flat layout and archived interpreter outside the active build.
 
 Start with [the language charter](docs/DESIGN.md), then [the compiler guide](docs/compiler.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. docs/NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede).
 
@@ -34,7 +34,7 @@ When handing off, record what shipped, what was actually run, what remains uncer
 
 ## Current milestone
 
-Read the [0.2 plan](HANDOFF.md#active-milestone) first. Focus on recoverable errors, alias and lifetime rules, bounded input and one real library client. Use the game workloads to measure performance with checks enabled. Keep 0.3 experiments separate from the evidence needed to finish 0.2.
+Read the [current handoff](HANDOFF.md#active-milestone) first. Preserve exhaustive Result handling, alias and snapshot tests, bounded input, stable ties, intermediate failures and checked dispatch. Use `node benchmarks/feeds.cjs SDK [BASELINE_SDK]` and `node benchmarks/collide.cjs SDK` with a fresh SDK. Inspect the outputs before changing selection policy. Keep version tags separate from development milestones.
 
 Update [HANDOFF.md](HANDOFF.md) as work progresses. Record user-visible changes under [Unreleased](CHANGELOG.md#unreleased) and keep published entries tied to their tags. Update the [standard library reference](std/README.md) when an API changes.
 

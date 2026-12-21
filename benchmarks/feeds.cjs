@@ -31,11 +31,11 @@ function worker(mode, file) {
             const start = now();
             const xs = mode === "fresh" ? lib.snapshot(scores) : saved;
             const copied = now();
-            const result = js ? js(xs,k) : lib.select(xs,k);
+            const result = js ? js(xs,k) : lib.tryTop(xs,k);
             const end = now();
             if (!js && !result.ok) throw Error(result.error);
             console.log(JSON.stringify([copied-start,end-start]));
-            console.log(JSON.stringify(js ? result : result.value));
+            console.log(JSON.stringify(js ? result : result.indices));
         }
     }
 }
@@ -68,20 +68,25 @@ function measure(command, fresh) {
     assert.equal(at,lines.length);
     return {peakKiB,rows};
 }
-function run(dir, sdk) {
-    if (!sdk || process.platform !== "linux") throw Error("usage on Linux: node benchmarks/feeds.cjs SDK");
-    const lib = path.join(dir,"ranking.cjs"), binary = path.join(dir,"feeds");
+function run(dir, sdk, baseline) {
+    if (!sdk || process.platform !== "linux") throw Error("usage on Linux: node benchmarks/feeds.cjs SDK [BASELINE_SDK]");
+    const lib = path.join(dir,"ranking.cjs");
     fs.writeFileSync(lib,compile(path.join(__dirname,"../std/Ranking.am"),compiler,"library"));
-    execFileSync(path.resolve(sdk,"am"),["build",path.join(__dirname,"feeds.am"),binary]);
     const methods = {};
     for (const mode of ["sort","insertion","fresh","reuse"]) {
         methods[mode] = measure([process.execPath,__filename,"worker",mode,lib],mode==="fresh");
     }
-    for (const mode of ["fresh","reuse"]) {
-        methods["linux_"+mode] = measure([binary,mode,String(n),String(rounds)],mode==="fresh");
+    // Use the same public tryTop API and source even on older SDKs.
+    for (const [label,dirName] of [["linux",sdk],["baseline",baseline]]) {
+        if (!dirName) continue;
+        const binary = path.join(dir,label);
+        execFileSync(path.resolve(dirName,"am"),["build",path.join(__dirname,"feeds.am"),binary]);
+        for (const mode of ["fresh","reuse"]) {
+            methods[label+"_"+mode] = measure([binary,mode,String(n),String(rounds)],mode==="fresh");
+        }
     }
     console.log(JSON.stringify({cpu:os.cpus()[0].model,node:process.version,arch:os.arch(),
         n,warmup,samples,methods},null,2));
 }
 if (process.argv[2]==="worker") worker(process.argv[3],process.argv[4]);
-else temporary(dir=>run(dir,process.argv[2]));
+else temporary(dir=>run(dir,process.argv[2],process.argv[3]));

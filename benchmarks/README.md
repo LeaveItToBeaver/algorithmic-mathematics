@@ -177,4 +177,31 @@ One local run with Node 24.24.0, default flags and an Intel Xeon Platinum 8573C 
 
 The first ascending K=50 implementation took about 15,729 µs on this machine. The revision walks equal-score runs in order, caches the cutoff for unsorted selection and avoids constructing a diagnostic string for every accepted integer. Multiple changes landed together. Isolate their effects before attributing the entire improvement to one optimization.
 
-The specialized JS loop wins most random cases. Profile validation and integer-buffer access, try a checked reusable snapshot, then retest with independent score distributions and hardware. The `position` algorithm's ordered variant is checked separately with `./am verify std/Ranking.am position examples/ranking.domains.json`. These measurements concern `top` on Node. They do not establish a speedup for automatic variant selection or the Linux emitter.
+Those historical measurements concern `top` on Node. The `position` algorithm's ordered variant is checked separately with `./am verify std/Ranking.am position examples/ranking.domains.json`. See the next section for cross-target measurements.
+
+## Feed snapshots on Node and Linux
+
+```sh
+./am standalone ./sdk
+node benchmarks/feeds.cjs ./sdk > feeds.json
+node benchmarks/feeds.cjs ./sdk ./previous-sdk > comparison.json
+```
+
+[The driver](feeds.cjs) builds the Node library from this checkout and compiles [the same native program](feeds.am) with each supplied SDK. Each SDK supplies its own standard library. Compare against an SDK with the public `Ranking.tryTop` interface, such as the one built at `8dc23db`. This measures combined compiler, runtime and library changes. It cannot isolate compiler improvements.
+
+- Each generated feed contains 16,384 safe integer scores. The three synthetic patterns model tied votes, periodic rising bursts with occasional spikes and a long tail with 3% high-score candidates. The deterministic generator starts at 1297. Test K of 10 and 50.
+- A fresh Node call times snapshot validation and copying followed by `tryTop`. A fresh Linux call copies a checked IntBuffer to an immutable snapshot before selection. The native input already consists of checked integers. Reuse measures selection on one retained snapshot. The fresh reports include snapshot time as a separate median. Clock reads are included. Generation, compilation, printing and checking the output happen outside the timed interval.
+- Each method runs in a separate child process. The parent compares **every ordered index** against an independent full sort with explicit input-order tie breaks. There are 25 warmups and 51 measured calls per case. The two direct JS baselines assume valid input. They skip boundary validation. Linux peak RSS is for the whole child across all cases, including startup and output. The launcher can set a floor on small native measurements. RSS is not an allocation count.
+- CI saves `feeds.json` next to the existing ranking and collision reports. An incorrect result fails the run. Time and RSS are observations.
+
+### Local comparison on 2026-12-21
+
+AMD EPYC 9V74, Linux x86-64, Node 24.24.0, GCC 14.2, SDK defaults and checked dispatch. Medians below are microseconds for K of 50. The baseline used the checked-tick SDK at `8dc23db`. Reproduce with the two-SDK command above. These numbers describe one shared runner.
+
+| Feed | JS sort | JS insertion | Node fresh | Node reuse | Linux fresh | Linux reuse | Prior Linux reuse |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Votes | 2702 | 112 | 424 | 189 | 35 | 32 | 9530 |
+| Bursts | 3051 | 193 | 639 | 427 | 67 | 67 | 21904 |
+| Long tail | 2996 | 128 | 364 | 197 | 36 | 34 | 12342 |
+
+Snapshot medians across these three cases were 184–233 µs for external Node arrays and 2–3 µs for native buffers. Peak RSS in KiB was 72,560 for JS sort, 46,848 for JS insertion, 72,664 and 51,972 for Node fresh and reuse, and 7,936 for both native modes on both SDKs. JS insertion still beat the Node library on all three K=50 inputs. The native improvement comes largely from avoiding boxed iteration and repeated helper calls in the heap. See `./am loops std/Ranking.am` for the selected loops. No variant was promoted on timing alone.
