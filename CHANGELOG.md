@@ -8,7 +8,19 @@ Development is on [0.2](HANDOFF.md#active-milestone). The roadmap tracks proposa
 
 - `examples/arena/profile.am` and `node benchmarks/collide.cjs` time each collision tick by phase (motion, checked query, contact resolution) for 128 to 1,024 bodies in crowded and sparse scenes. Every configuration must match an independent all-pairs replay after every tick. CI publishes the table as a job annotation.
 - Node marks typed snapshots and buffer handles with private class fields instead of a `WeakMap`, reads record fields directly and builds `Arrays.chunks` rows without revalidating them. On the CI runner (AMD EPYC 9V45, Node 22) a checked 1,024-body crowded tick fell from 17.5 ms to 5.3 ms at the median and from 24.2 ms to 5.7 ms at p95. Library callers still cannot pass forged snapshots or buffer handles.
-- Linux x86-64 native loops became native regions. A loop with nested `while` loops, `Arrays.appendInt` calls, exact integer quotients and declarations inside `if` statements now runs as native code. A failed check resumes the checked code at the statement that failed, so no undo log is needed. `am loops` reports the new reasons, such as `appends to x while reading it`. Both `Spatial.nearbyPairs` implementations, `Arrays.filled`, `Arrays.range` and `Arrays.reversed` now run natively.
+- Linux x86-64 native loops became native regions. A loop with nested `while` loops, `Arrays.appendInt` calls, exact integer quotients and declarations inside `if` statements now runs as native code. A failed check resumes the checked code at the statement that failed, so no undo log is needed. `am loops` reports the new reasons, such as `appends to x while reading it`. Both spatial implementations, `Arrays.filled`, `Arrays.range` and `Arrays.reversed` now run natively.
+- Native regions also read record fields such as `b.vx[i]` and `b.width`, compare and bind `abs` results, and inline `Arrays.swap`. The collision contact loop now runs natively. With the contact rewrite below, a checked 1,024-body crowded tick under Rosetta 2 on an Apple M1 fell from 26 ms to 5.1 ms at the median, with contact resolution going from 17 ms to 0.17 ms. Pair counts, exchanges and final state were identical. CI reports the same tick on Linux hardware.
+- Contact resolution reads flat pairs from `Spatial.nearbyFlat` instead of a snapshot per pair. On Node 22 on the same M1, the checked 1,024-body crowded tick fell from 7.4 ms to 6.3 ms at the median, and sparse scenes stayed within run-to-run variation.
+
+### Language
+
+- Algorithms, variant guards and contracts can call other algorithms, including later declarations, imported algorithms and recursion. A called algorithm follows the same rules, so the caller stays repeatable, and one with variants runs its own checked dispatch. Calls to ordinary functions are still rejected. `Spatial` needed this to share one pair of implementations between two result shapes.
+- Indexed writes accept a read-only `IntBuffer` field of a variable, as in `bodies.vx[i] = 0` or `run.lights[id] += 1`. A `let` field or a longer path still needs a local binding first, because a call in the statement could replace it.
+
+### Standard library
+
+- `Arrays.swap(b, i, j)` exchanges two elements after checking both indices.
+- `Spatial.nearbyFlat(xs, ys, radius)` returns the pairs of `nearbyPairs` in the same order as one `Array<int>` of alternating indices. Both are checked algorithms over the same all-pairs reference and grid.
 
 ## [v0.1.0](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) · Developer Preview · 2026-12-21
 

@@ -17,7 +17,7 @@
 | Bounded input | Extend the line reader's coverage to broken pipes and hostile streams. Exercise bounded file reads and CSV records split across chunks, including quoted newlines. |
 | Host integration | Exercise one library in a real client. Document the interface, ownership and failure behavior. Check the results against an independent implementation. |
 
-**Next performance experiment.** [Profile a complete collision tick](#profile-a-complete-collision-tick) while retaining the full-state replay check. See [remaining work](#what-remains-and-how-to-continue) for the safety and portability tasks.
+**Next performance experiment.** The [collision tick profile](#collision-tick--2026-12-21) is done. With contacts native, the checked query dominates, and in crowded scenes most of that is the quadratic all-pairs reference. Start with [the next experiment](#next-experiment-the-checked-query) there. See [remaining work](#what-remains-and-how-to-continue) for the safety and portability tasks.
 
 ## Goal
 
@@ -37,7 +37,7 @@ The immediate goal is a language capable of building a small interactive world. 
 
 1. Exercise a language feature in a real program first. This workload needed indexed mutation, a stable snapshot for the patrol preview, timing finer than milliseconds, and input without reading to EOF.
 2. Use [the benchmark](benchmarks/README.md#fixed-step-motion) as a regression case. At 4,096 bodies an observed Linux median went from 8,127 µs to 44 µs. Handwritten JS still won this fixture at 15 µs. Measure again on the same hardware before attributing a change to the compiler.
-3. Keep spatial queries, collision response and the scheduler independent of rendering. [Spatial.nearbyPairs](std/Spatial.am) supplies ordered contacts. Keep the headless tests as a replay oracle for a later windowed version. Avoid adding graphics policy to the host layer.
+3. Keep spatial queries, collision response and the scheduler independent of rendering. [Spatial.nearbyFlat](std/Spatial.am) supplies ordered contacts as alternating indices and `Spatial.nearbyPairs` as rows. Keep the headless tests as a replay oracle for a later windowed version. Avoid adding graphics policy to the host layer.
 
 ## Execution plan
 
@@ -59,10 +59,10 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 | 0.1 B | [review.am](examples/review.am) accepts Git numstat input through stdin or a file. Both targets reported 17 files, +1,576 and −16 for the same saved diff. CLI tests cover separate output streams, status, environment, invalid UTF-8 and exclusive creation. |
 | 0.1 C | [rollup.am](examples/rollup.am) totals integer cents from CSV into JSON. [rank.am](examples/rank.am) selects the best K records from newline-delimited JSON. Shared tests cover Unicode, malformed inputs, immutable snapshots, maps, sets and patterns. Process capture and optional curl-backed GET have integration tests, including a loopback server. |
 | 0.1 D | The [packager](tools/package-sdk.sh) checks the SDK against the checkout, extracts the tarball, verifies checksums, reproduces the compiler, runs the game and checks simulation output. The [release ZIP](docs/native.md#using-a-prebuilt-sdk) remains available separately from the 30-day CI artifacts. Keep binaries out of Git. |
-| Game workload | Both targets support checked indexing on IntBuffer, compound assignments, `Arrays.filled`, `Time.monotonicMicros` and `Cli.readLine`. [Recovery tests](tests/buffer-loops.am) exercise signed zero, repeated writes to an aliased address, immutable snapshots, nested indexing and iteration. Native loops also accept `&&`, `||`, `!` and buffer writes inside `if` statements, and `am loops` names the first reason a loop stays checked. [Town.am](examples/town/Town.am) is the regression workload for both. |
+| Game workload | Both targets support checked indexing on IntBuffer, compound assignments, `Arrays.filled`, `Time.monotonicMicros` and `Cli.readLine`. [Recovery tests](tests/buffer-loops.am) exercise signed zero, repeated writes to an aliased address, immutable snapshots, nested indexing and iteration. Native loops also accept `&&`, `||`, `!` and buffer writes inside `if` statements, and `am loops` names the first reason a loop stays checked. [Town.am](examples/town/Town.am) is the regression workload for both. Linux native regions now cover nested `while` loops, appends, exact quotients, record fields, `abs` and `Arrays.swap`, with resumption at the failed statement ([tests](tests/native-regions.am)). |
 | 0.2 groundwork | [Ranking](std/Ranking.am) is a checked computational library with a frozen JS record interface. Typed inputs reject invalid scores. Negative and oversized counts produce recoverable results through `tryTop`. Mutation and lookalike records have regression tests. |
-| Nearby pairs | [Spatial.nearbyPairs](std/Spatial.am) is a checked `algorithm` with an all-pairs reference and a uniform-grid variant. Both targets compare the pair lists on every call. `compete` and `verify` accept buffer inputs and list results and shrink counterexamples. A planted cell-boundary bug shrank to two bodies. [Measurements](benchmarks/nearby/RESULTS.md) include build time, peak RSS and tick percentiles for four implementations. |
-| Collision replay | The strict [arena](examples/arena/collide.am) resolves ordered contacts. [Shared tests](tests/stdlib.test.cjs) compare 40 ticks of full state to a separate all-pairs model on Node and Linux. Frame replay carries fractional time and limits catch-up work. |
+| Nearby pairs | [Spatial.nearbyPairs](std/Spatial.am) is a checked `algorithm` with an all-pairs reference and a uniform-grid variant. `Spatial.nearbyFlat` returns the same pairs flat from the same two implementations. Both targets compare the pair lists on every call. `compete` and `verify` accept buffer inputs and list results and shrink counterexamples. A planted cell-boundary bug shrank to two bodies. [Measurements](benchmarks/nearby/RESULTS.md) include build time, peak RSS and tick percentiles for four implementations. |
+| Collision replay | The strict [arena](examples/arena/collide.am) resolves ordered contacts from `Spatial.nearbyFlat`. [Shared tests](tests/stdlib.test.cjs) compare 40 ticks of full state to a separate all-pairs model on Node and Linux. Frame replay carries fractional time and limits catch-up work. [profile.am](examples/arena/profile.am) times each phase and [collide.cjs](benchmarks/collide.cjs) replays every tick independently before using the timings. |
 | 0.3 experiment | The two runtimes agree with an independent full sort on 256 generated inputs. The ordered `position` variant matched 25 eligible calls among 70 finite combinations, with 32 precondition exclusions. The separate `top` implementation uses ordered runs, insertion or a bounded heap. See the [benchmark and tradeoffs](benchmarks/README.md#checked-feed-ranking). |
 
 ### Nearby pairs · 2026-12-21
@@ -102,14 +102,56 @@ Informational timings from `compete` on the local machine: on generated scenes o
 **Limitations.**
 
 - At 4,096 bodies the reference examines 8,386,560 pairs each tick. Checked dispatch pays this cost even in a sparse scene. Linux always checks. Only explicit Node `--trust-variants` skips the reference here. Passing sampled scenes and finite domains cannot establish equivalence on all inputs.
-- The public result allocates a snapshot per pair and output can be quadratic. The flat representation is an isolated benchmark experiment. Contact replay uses the public API. Discrete contacts can tunnel between ticks and never separate overlapping positions. A 60 Hz schedule defines simulated time and does not guarantee 60 real-time updates per second.
+- `nearbyPairs` allocates a snapshot per pair and output can be quadratic. Contact replay now uses `nearbyFlat`, which returns one flat snapshot. Discrete contacts can tunnel between ticks and never separate overlapping positions. A 60 Hz schedule defines simulated time and does not guarantee 60 real-time updates per second.
 - A JS library built with `node am.cjs library` rejects plain arrays for `IntBuffer` parameters. This predates the change.
 - The shrinker is greedy. It reached two bodies here, but other failures can stop at a larger input when the budget runs out.
 - Scratch-buffer rules are syntactic and do not bound allocation inside an algorithm.
 
-### Profile a complete collision tick
+### Collision tick · 2026-12-21
 
-Split contact replay timings into wall motion, checked query and contact resolution using elapsed microseconds. Compare 128, 256, 512 and 1,024 bodies with the same independent full-state replay, including crowded and sparse scenes. Measure p95 against the 16.67 ms tick budget on an idle host. Use the measurements to decide whether to reduce result allocations or focus on the quadratic check first. Keep checking enabled.
+Branch `feature/checked-tick-performance`, from 3fccfb8. Checking stayed on for every measurement below.
+
+**Problem hit while writing it.** The [profile](examples/arena/profile.am) split a checked tick into motion, query and contact time. At 1,024 crowded bodies on the CI runner (AMD EPYC 9V45), Node spent most of a 17.5 ms median tick validating snapshot and buffer handles through a `WeakMap`. Linux spent 21.9 ms of a 31.5 ms tick in the query and 9.5 ms in contact resolution, because the spatial loops appended to buffers and nested loops, which kept them on the boxed path. The contact loop called a helper per pair and read a snapshot row per pair. Writing a faster contact loop then hit four language gaps. An algorithm could not call another algorithm, so `Spatial` could not offer two result shapes from one implementation. Indexed writes needed a local alias of every record field, as in `const lights = run.lights`, written three times in the arena. No standard swap existed. Native regions rejected fields and `abs`.
+
+**What shipped, in order.**
+
+1. c1e1bf2: the per-phase profile and [collide.cjs](benchmarks/collide.cjs), which replays every tick in an independent JS model and compares pair counts, exchange counts and the final state of every body before using a timing.
+2. 717b514: Node stamps typed snapshots and buffer handles with private class fields. On the EPYC 9V45 with Node 22, the checked 1,024-body crowded tick fell from 17.5 ms to 5.3 ms at p50 and from 24.2 ms to 5.7 ms at p95.
+3. 0af7ab7 and 168c6cb: Linux [native regions](docs/native.md#checked-integer-loops). A loop and its nested `while` loops compile together, and appends, exact quotients and declarations inside `if` statements stay native. A failed check resumes the ordinary code at the statement that failed. In the CI run of 168c6cb (Intel Xeon), the checked 1,024 crowded query took 5.3 ms against 3.7 ms for the reference alone, and the sparse query 2.28 ms against 2.20 ms. Contact resolution was still boxed at 14.9 ms (Xeon Platinum 8573C).
+4. This change set: algorithms may call algorithms, indexed writes through read-only buffer fields, `Arrays.swap`, `Spatial.nearbyFlat`, native region fields, `abs` and swaps, and a contact loop over flat pairs. `Collisions.settle` is one native region.
+
+**Measured on an Apple M1, one process per scene, 120 ticks after 20 warmup ticks, 1,024 bodies.** Native code ran as x86-64 under Rosetta 2 through a local loader built from runtime/linux. Rosetta is not Linux hardware. Use these ratios as direction only and take Linux numbers from CI. Old and new builds alternated, two rounds each. Pair counts, exchanges and final state were identical between builds.
+
+| Scene, phase | 168c6cb p50 | This change p50 |
+| --- | --- | --- |
+| Crowded tick, native | 25.9–26.2 ms | 5.05 ms |
+| Crowded query, native | 8.8 ms | 4.86 ms |
+| Crowded contact, native | 17.1–17.3 ms | 0.17 ms |
+| Sparse tick, native | 2.96–3.05 ms | 2.87–2.94 ms |
+| Sparse contact, native | 113–118 µs | 3 µs |
+| Crowded tick, checked Node 22.20.0 | 7.42 ms | 6.31 ms |
+| Crowded contact, checked Node | 484 µs | 311 µs |
+
+Node peak RSS for that scene went from 94.2 MiB to 88.6 MiB. Sparse Node scenes moved within run-to-run variation, both directions. One 256-body reference-only p95 rose from 659 µs to 1,777 µs while its p50 fell, which looks like host noise. These are single local runs.
+
+**Tests actually run on this change set** (macOS arm64, Node 22.20.0, rustc 1.96.0):
+
+- `node am.cjs test`: 225 tests, 221 passed, 0 failed, 4 skipped. Two Wasm tests need the wasm32 target and two need Linux. Earlier on the branch the count was 211.
+- `node am.cjs rebuild` and `verify-compiler` converged on compiler/out/amc.cjs SHA-256 08ca4c3d7a355eb14a786af45dea4f3c682d358304c663c1cc4822c596484305.
+- Under Rosetta with the local loader, the x86-64 test binaries matched Node's counts: native-regions 10, standard 17, collide 3, lantern 4, buffer-loops 9 and integer-loops 5. The native compiler compiled itself to an identical 303,073-byte object, and its collide object matched the Node compiler's. Six failure programs gave the same output and status on both targets.
+- Mutation checks under Rosetta: a missing alias check for field views, `abs` without negation and a swap that drops its second store each fail a native-regions test. A swap that skips its second bounds check passes the tests but swaps past the end, so tests/native.sh and stdlib.test.cjs keep a failing case for it.
+- Not run locally: `./am standalone`, tests/native.sh, the AMLANG_SDK integration tests and benchmarks/nearby.cjs, which need Linux. CI runs them through tests/ci.sh.
+
+**Limitations.**
+
+- The checked query still runs the quadratic reference on every call. At 1,024 crowded bodies it is most of the tick on both targets.
+- `total += abs(x)` is number arithmetic and stays boxed. Only comparisons and integer bindings of `abs` are native. Appends to fields, field writes, `a.b.c` paths, nested `for` loops, calls to user helpers and early exits still keep a loop boxed. After a bail, the rest of that loop runs boxed.
+- Native conversion failures say `expected uint` where Node says `Arrays.swap.i expected uint`. The difference predates this change.
+- Field writes exclude `let` fields. A call in the index could replace such a field between the read and the write of a compound assignment.
+
+### Next experiment: the checked query
+
+In the CI run of 168c6cb at 1,024 crowded bodies, the reference alone took about 3.7 ms of a 5.3 ms checked Linux query, about 7 ns for each of the 523,776 candidate pairs. Two directions keep every call checked. First, profile the generated code of `allPairs` and keep region variables in registers instead of stack slots. That is compiler work with an existing oracle and benefits every region. Second, compare flat results with one packed word comparison in `rt_same` and `$same`. Do not reduce checking without the owner's decision. A Linux `--trust-variants` mode matching Node, or sampled checking, would be an explicit policy for the owner to decide. Neither is implemented.
 
 ### Verification
 
@@ -133,10 +175,12 @@ tests/native.sh ./sdk
 AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs
 ./am verify std/Ranking.am position examples/ranking.domains.json
 ./am verify std/Spatial.am nearbyPairs examples/nearby.domains.json
+./am compete std/Spatial.am nearbyFlat
 node benchmarks/arithmetic.cjs ./sdk
 node benchmarks/motion.cjs ./sdk
 node benchmarks/nearby.cjs ./sdk
 node benchmarks/nearby.cjs ./sdk --flat
+node benchmarks/collide.cjs ./sdk
 ./sdk/am run examples/arena/collide.am
 ./sdk/am run examples/arena/collide.am 128 frames 16666 1 33333 50000
 ./sdk/am run examples/arena/lantern.am
@@ -159,7 +203,7 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Profile the simulation.** Follow the [collision experiment](#profile-a-complete-collision-tick). Preserve the original motion benchmark, ordered contacts, frame replay and independent all-pairs comparison. Keep correctness gates separate from speed. Compare any proposed grid or representation change on both targets before considering an API change.
+1. **Reduce the checked query cost.** Follow [the next experiment](#next-experiment-the-checked-query). Read the Linux numbers from CI for this branch first. Preserve the original motion benchmark, ordered contacts, frame replay and independent all-pairs comparison. Keep correctness gates separate from speed. Compare any grid or representation change on both targets.
 2. **Harden remaining input paths.** `Cli.readLine(maxBytes)` bounds one UTF-8 line, reports EOF separately and drains rejected lines. Test more hostile streams and broken pipes. Whole-file and whole-stdin reads still materialize input. Plan bounded file chunks and streaming CSV, including quoted fields spanning lines. Keep exclusive output creation.
 3. **Make errors harder to ignore.** Public result records can be constructed manually and callers can skip `ok`. Specify a tagged `Result<T, E>` with exhaustive handling. Port Numbers and Fs first. Preserve diagnostics and add negative tests on both targets before migrating other modules.
 4. **Complete 0.2 safety work.** Define alias and lifetime rules for buffers and opaque handles. Start with mutation through aliases after freezing. Keep immutable snapshots independent. Address cyclic retention and test hostile host inputs. Validate one real client and publish compatibility guarantees before calling the library production-ready.
