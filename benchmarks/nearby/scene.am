@@ -1,0 +1,63 @@
+// One measured tick builds its spatial index from scratch and returns ordered
+// pairs. Generate the positions and serialize results outside the timer.
+import std.Arrays
+import std.Numbers
+import std.Spatial
+import std.Time
+
+function populate(xs: IntBuffer, ys: IntBuffer, columns: int, grouped: boolean, t: int): void {
+    let i = 0;
+    while (i < len(xs)) {
+        const col = i % columns;
+        const row: int = (i - col) / columns;
+        let x = col * 10;
+        let y = row * 10;
+        if (grouped) {
+            // Eight-by-eight knots with a gap between neighboring knots.
+            x = col * 4 + (col - col % 8) * 6;
+            y = row * 4 + (row - row % 8) * 6;
+        }
+        xs[i] = x + (i * 37 + t * (i % 3 + 1)) % 7 - 3;
+        ys[i] = y + (i * 13 + t * (i % 5 + 1)) % 7 - 3;
+        i += 1;
+    }
+}
+
+function main(): void {
+    const count = Numbers.parseInt(arg(0));
+    const grouped = arg(1) == "clustered";
+    const frames = Numbers.parseInt(arg(2));
+    const rounds = Numbers.parseInt(arg(3));
+    assert(count >= 1 && count <= 4096 && frames > 0 && frames <= 100 && rounds >= 0 && rounds <= 100);
+    assert(grouped || arg(1) == "uniform");
+    let columns = 1;
+    while (columns * columns < count) { columns += 1; }
+    const xs = Arrays.filled(count, 0);
+    const ys = Arrays.filled(count, 0);
+    const times = Arrays.ints();
+    const counts = Arrays.ints();
+    let round = 0;
+    while (round <= rounds) {
+        let t = 0;
+        while (t < frames) {
+            populate(xs, ys, columns, grouped, t);
+            const before = Time.monotonicMicros();
+            const pairs = Spatial.nearbyPairs(xs, ys, 8);
+            const elapsed = Time.monotonicMicros() - before;
+            if (rounds == 0) {
+                print(encode(Arrays.toInts(xs)));
+                print(encode(Arrays.toInts(ys)));
+                print(encode(pairs));
+            } else if (round > 0) {
+                Arrays.appendInt(times, elapsed);
+                Arrays.appendInt(counts, len(pairs));
+            }
+            t += 1;
+        }
+        round += 1;
+    }
+    if (rounds > 0) {
+        print(encode(Arrays.toInts(times)));
+        print(encode(Arrays.toInts(counts)));
+    }
+}

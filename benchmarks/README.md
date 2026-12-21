@@ -27,6 +27,25 @@ One local side-by-side run used Linux x86-64 on an AMD EPYC 9V74, Node 24.24.0 a
 
 The JavaScript comparison uses Int32Array and assumes the fixture stays in range. AMLang keeps safe-integer, contract and bounds checks. Tail timings on shared hardware vary. The source has no broad-phase collision detection, rendering, input polling or frame pacing. Use this benchmark for update costs only. Timings never grant permission to remove checks.
 
+## Nearby pairs
+
+Run on Linux with Python 3, Node and a fresh matching SDK. Use the same checkout for the SDK and Node compiler.
+
+```sh
+node benchmarks/nearby.cjs ./sdk > rows.json
+node benchmarks/nearby.cjs ./sdk --flat > flat.json
+node benchmarks/nearby.cjs ./sdk --quick
+```
+
+[The runner](nearby.cjs) measures [Spatial.nearbyPairs](../std/Spatial.am) with checked Node, Node built with `--trust-variants`, the checked Linux SDK and a [handwritten JS grid](nearby/reference.cjs). The two checked builds run the quadratic reference as well as the grid and compare the results. Trusted Node skips that reference on these scenes. Keep checked dispatch as the default.
+
+- [The fixture](nearby/scene.am) generates 256, 512, 1,024, 2,048 and 4,096 bodies, with radius eight and deterministic jitter. Uniform scenes use a ten-unit lattice. Clustered scenes use four-unit spacing in groups of up to eight by eight.
+- Before any timed batch, a separate process for each target emits both coordinate arrays and the complete ordered pairs for every distinct frame. The runner checks these against an independent JS double loop. It also checks the output length on every timed repetition. Changing the order, dropping a pair or adding a duplicate in preflight fails the run.
+- `buildMs` measures one program build, including compiler startup, with an existing toolchain. Handwritten JS needs no build. Each timed query constructs its index from scratch, tests distances and returns an ordered snapshot. The AMLang grid queries and inserts together, so index construction is included in tick time. Position updates, serialization and process startup are outside the timer.
+- Each target gets a fresh timed process per case. One five-frame warmup precedes 20 repeats of those five frames. The report uses nearest-rank p50, p95 and p99 in microseconds across 100 samples. Target order rotates across cases. `peakKiB` is Linux child peak RSS from Python's `getrusage`, including startup, runtime and warmup. Small native measurements can reflect the launcher footprint. The separate preflight and compiler processes are excluded.
+- `--flat` builds a temporary local copy with a flat `Array<int>` return and both final `Arrays.chunks` calls removed. The JS grid returns the same alternating indices. This isolates the output representation without adding a second public spatial API. Compare complete results for both shapes.
+- CI runs `--quick` on two frames at 256 and 1,024 bodies in both layouts. Six timed ticks suffice for a smoke test. Use the full run to study tail latency. Timings on shared hosts can vary significantly.
+
 ## Town week
 
 [Town.am](../examples/town/Town.am) simulates 10,000 residents for 168 hourly ticks, once with normal food deliveries and once with half deliveries on day four. It comes from a separate AMLang-Town experiment and is written the plain way: buffer writes inside `if` statements and shopping conditions joined with `&&`. Run from a checkout with Node and a fresh Linux SDK.
