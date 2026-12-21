@@ -1,6 +1,6 @@
 module Spatial
 import std.Arrays
-export nearbyPairs
+export nearbyPairs, nearbyFlat
 
 // Every pair of bodies whose Euclidean distance is at most the radius, as
 // [i, j] with i < j, ordered by i and then j. Body k sits at (xs[k], ys[k]).
@@ -10,6 +10,26 @@ export nearbyPairs
 algorithm nearbyPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<Array<int>>
     requires(len(xs) == len(ys))
     requires(radius <= 1048576)
+{
+    return Arrays.chunks(allPairs(xs, ys, radius), 2);
+}
+variant grid when (len(xs) > 1) { return Arrays.chunks(gridPairs(xs, ys, radius), 2); }
+
+// The same pairs in one flat array, i0, j0, i1, j1, ..., without a row per
+// pair. Pair k is at 2 * k and 2 * k + 1.
+algorithm nearbyFlat(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<int>
+    requires(len(xs) == len(ys))
+    requires(radius <= 1048576)
+{
+    return allPairs(xs, ys, radius);
+}
+variant grid when (len(xs) > 1) { return gridPairs(xs, ys, radius); }
+
+// Both algorithms above share these implementations. Each is an algorithm
+// without variants, so its body follows the same rules as theirs.
+// The reference compares all pairs.
+algorithm allPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<int>
+    requires(len(xs) == len(ys))
 {
     const found = Arrays.ints();
     // Stage the matches for one row so the quadratic scan never resizes a
@@ -40,7 +60,7 @@ algorithm nearbyPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<Array<i
         }
         i += 1;
     }
-    return Arrays.chunks(Arrays.toInts(found), 2);
+    return Arrays.toInts(found);
 }
 
 // A uniform grid. Cells are at least the radius wide, so a nearby pair lies in
@@ -48,7 +68,9 @@ algorithm nearbyPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<Array<i
 // whatever the other bodies are. Sparse scenes double the size until at most
 // 4n + 16 cells cover them. Each body meets only earlier bodies, then a stable
 // counting sort by the first index restores the reference order.
-variant grid when (len(xs) > 1) {
+algorithm gridPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<int>
+    requires(len(xs) > 1 && len(xs) == len(ys))
+{
     const count = len(xs);
     let lowX = xs[0];
     let highX = xs[0];
@@ -164,5 +186,5 @@ variant grid when (len(xs) > 1) {
         start[first] += 1;
         k += 2;
     }
-    return Arrays.chunks(Arrays.toInts(ordered), 2);
+    return Arrays.toInts(ordered);
 }

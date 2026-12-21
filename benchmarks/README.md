@@ -43,12 +43,12 @@ node benchmarks/nearby.cjs ./sdk --quick
 - Before any timed batch, a separate process for each target emits both coordinate arrays and the complete ordered pairs for every distinct frame. The runner checks these against an independent JS double loop. It also checks the output length on every timed repetition. Changing the order, dropping a pair or adding a duplicate in preflight fails the run.
 - `buildMs` measures one program build, including compiler startup, with an existing toolchain. Handwritten JS needs no build. Each timed query constructs its index from scratch, tests distances and returns an ordered snapshot. The AMLang grid queries and inserts together, so index construction is included in tick time. Position updates, serialization and process startup are outside the timer.
 - Each target gets a fresh timed process per case. One five-frame warmup precedes 20 repeats of those five frames. The report uses nearest-rank p50, p95 and p99 in microseconds across 100 samples. Target order rotates across cases. `peakKiB` is Linux child peak RSS from Python's `getrusage`, including startup, runtime and warmup. Small native measurements can reflect the launcher footprint. The separate preflight and compiler processes are excluded.
-- `--flat` builds a temporary local copy with a flat `Array<int>` return and both final `Arrays.chunks` calls removed. The JS grid returns the same alternating indices. This isolates the output representation without adding a second public spatial API. Compare complete results for both shapes.
+- `--flat` builds a temporary copy of the scene that calls the public `Spatial.nearbyFlat` instead. It runs the same two implementations and returns alternating indices without a snapshot per pair. The JS grid returns the same alternating indices. Compare complete results for both shapes.
 - CI runs `--quick` on two frames at 256 and 1,024 bodies in both layouts. Six timed ticks suffice for a smoke test. Use the full run to study tail latency. Timings on shared hosts can vary significantly.
 
 ## Collision tick
 
-[profile.am](../examples/arena/profile.am) runs the same tick as [collide.am](../examples/arena/collide.am) and times its three phases inside AMLang with `Time.monotonicMicros`: wall motion for both axes, the checked `Spatial.nearbyPairs` query and contact resolution. Run from a checkout with Node. On Linux, pass a fresh SDK to add the native target.
+[profile.am](../examples/arena/profile.am) runs the same tick as [collide.am](../examples/arena/collide.am) and times its three phases inside AMLang with `Time.monotonicMicros`: wall motion for both axes, the checked `Spatial.nearbyFlat` query and contact resolution over the flat pairs. Run from a checkout with Node. On Linux, pass a fresh SDK to add the native target.
 
 ```sh
 node benchmarks/collide.cjs ./sdk > collide.json
@@ -56,7 +56,7 @@ node benchmarks/collide.cjs --quick
 ```
 
 - Scenes have 128, 256, 512 and 1,024 bodies. A crowded arena is 4s × 3s units and a sparse arena is 32s × 24s, where s is the smallest integer with s² ≥ n. Each body then has about 17 or 0.3 others within the contact radius of eight. `--quick` uses 128 and 1,024 bodies.
-- [The runner](collide.cjs) builds checked Node, Node with `--trust-variants` and a reference build, plus checked and reference SDK builds on Linux. The reference build copies the arena sources and std/Spatial.am without its grid variant, so its query is the all-pairs scan alone. The difference from the checked build approximates the grid, the comparison and the second set of result rows.
+- [The runner](collide.cjs) builds checked Node, Node with `--trust-variants` and a reference build, plus checked and reference SDK builds on Linux. The reference build copies the arena sources and std/Spatial.am without its two one-line grid variants, so its query is the all-pairs scan alone. The difference from the checked build approximates the grid, the comparison and the second result list.
 - One fresh process per scene and build runs 20 untimed warmup ticks and 120 timed ticks (5 and 30 with `--quick`). Before using any timing, an independent all-pairs model in the runner replays every tick and must match the pair count and exchange count of each tick and the final positions and velocities of every body.
 - The report gives nearest-rank p50, p95, p99 and maximum microseconds for each phase and for the whole tick, the number of ticks over the 16,667 µs budget of a 60 Hz frame and the child's peak RSS. Builds are timed separately. Measure on an idle host. Timings never decide success.
 

@@ -22,18 +22,15 @@ const run = args => execFileSync(args[0],args.slice(1),{
 });
 const parse = raw => raw.trim().split("\n").map(line=>JSON.parse(line));
 
-// Isolate the flat experiment from the shipped API and compiler. Change only
-// the result type and remove the final row allocations in both implementations.
+// The flat shape calls Spatial.nearbyFlat in a temporary copy of the scene.
+// Both queries share their implementations and differ only in the final rows.
 function sourceFile(dir) {
     const source = path.join(__dirname,"nearby/scene.am");
     if (!flat) return source;
-    const spatial = fs.readFileSync(path.join(__dirname,"../std/Spatial.am"),"utf8");
-    const rows = /Arrays\.chunks\((Arrays\.toInts\(\w+\)), 2\)/g;
-    assert.equal(spatial.match(rows)?.length, 2);
-    fs.writeFileSync(path.join(dir,"Spatial.am"),spatial
-        .replace("Array<Array<int>>","Array<int>").replace(rows,"$1"));
+    const text = fs.readFileSync(source,"utf8");
+    assert.equal(text.split("Spatial.nearbyPairs(").length, 2);
     const file = path.join(dir,"scene.am");
-    fs.writeFileSync(file,fs.readFileSync(source,"utf8").replace("import std.Spatial","import Spatial"));
+    fs.writeFileSync(file,text.replace("Spatial.nearbyPairs(","Spatial.nearbyFlat("));
     return file;
 }
 

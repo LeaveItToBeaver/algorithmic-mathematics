@@ -22,8 +22,11 @@ function buffer(values: Array<int>): IntBuffer {
     for (const value of values) { Arrays.appendInt(b, value); }
     return b;
 }
+// nearbyFlat must list the same pairs as consecutive indices.
 function near(xs: Array<int>, ys: Array<int>, radius: uint): string {
-    return encode(Spatial.nearbyPairs(buffer(xs), buffer(ys), radius));
+    const rows = encode(Spatial.nearbyPairs(buffer(xs), buffer(ys), radius));
+    assert(encode(Arrays.chunks(Spatial.nearbyFlat(buffer(xs), buffer(ys), radius), 2)) == rows);
+    return rows;
 }
 
 test textPolicy {
@@ -214,6 +217,7 @@ test nearbyPairs {
     assert(near([], [], 3) == "[]" && near([5], [5], 3) == "[]");
     // Duplicates, a zero radius and the order by first, then second index.
     assert(near([2, 2, 2], [7, 7, 7], 0) == "[[0,1],[0,2],[1,2]]");
+    assert(encode(Spatial.nearbyFlat(buffer([2, 2, 2]), buffer([7, 7, 7]), 0)) == "[0,1,0,2,1,2]");
     assert(near([5, 1, 3, 5, 1], [0, 0, 0, 0, 0], 2) == "[[0,2],[0,3],[1,2],[1,4],[2,3],[2,4]]");
     // Exactly one cell apart, with the earlier body on either side.
     assert(near([4, 0], [0, 0], 4) == "[[0,1]]" && near([0, 4], [0, 0], 4) == "[[0,1]]");

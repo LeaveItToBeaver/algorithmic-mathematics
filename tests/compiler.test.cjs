@@ -799,11 +799,21 @@ test("the nearbyPairs grid matches all pairs on generated scenes, a lattice and 
     assert.deepEqual([verified.cases, verified.excluded, verified.variants[0].eligible, verified.variants[0].status],
         [97344, 32240, 65000, "matched"]);
     assert.equal(verified.variants[0].guardedNs, undefined);
+    // The flat query shares both implementations and covers the same scenes.
+    const flat = JSON.parse(ok(slow(cli,"compete",spatial,"nearbyFlat")));
+    assert.deepEqual([flat.cases, flat.excluded, flat.variants[0].eligible, flat.variants[0].status],
+        [560, 0, 480, "matched"]);
 }));
 test("compete and verify shrink a planted cell-boundary bug to two bodies", () => temporary(dir => {
     const file = plantBoundaryBug(dir);
     // The first failing generated scene has three bodies.
     assert.deepEqual(missedPair(slow(cli,"compete",file,"nearbyPairs")), [[4,0],[0,0],4]);
+    // The flat query calls the same grid, so it finds the same scene.
+    const flat = slow(cli,"compete",file,"nearbyFlat");
+    assert.equal(flat.status, 1, flat.stderr);
+    const variant = JSON.parse(flat.stdout).variants[0];
+    assert.deepEqual([variant.status, variant.counterexample.args, variant.counterexample.expected, variant.counterexample.actual],
+        ["disagreed", [[4,0],[0,0],4], [0,1], []]);
     const cases = path.join(dir, "lattice.json");
     fs.writeFileSync(cases, JSON.stringify([latticeScene]));
     missedPair(slow(cli,"compete",file,"nearbyPairs",cases));

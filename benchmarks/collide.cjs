@@ -59,7 +59,7 @@ function replay(count, width, height, total) {
     return {pairs, hits, state: ["x", "y", "vx", "vy"].map(key => bodies.map(b => b[key]))};
 }
 
-// reference: a private copy of std.Spatial without its grid variant, so the
+// reference: a private copy of std.Spatial without its grid variants, so the
 // checked query is the all-pairs scan alone. Nothing else changes.
 function sources(dir) {
     const arena = path.join(root, "examples/arena");
@@ -67,9 +67,9 @@ function sources(dir) {
     fs.mkdirSync(copy);
     for (const file of fs.readdirSync(arena)) fs.copyFileSync(path.join(arena, file), path.join(copy, file));
     const spatial = fs.readFileSync(path.join(root, "std/Spatial.am"), "utf8");
-    const variant = spatial.indexOf("\n// A uniform grid.");
-    assert.ok(variant > 0 && spatial.includes("variant grid when"));
-    fs.writeFileSync(path.join(copy, "Spatial.am"), spatial.slice(0, variant) + "\n");
+    const variants = /^variant grid when \(len\(xs\) > 1\) \{ return [^\n]* \}\n/gm;
+    assert.equal(spatial.match(variants)?.length, 2);
+    fs.writeFileSync(path.join(copy, "Spatial.am"), spatial.replace(variants, ""));
     const profile = path.join(copy, "profile.am");
     const text = fs.readFileSync(profile, "utf8");
     assert.ok(text.includes("import std.Spatial\n"));

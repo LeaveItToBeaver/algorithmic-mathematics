@@ -95,12 +95,16 @@ reject 'index out of bounds: 3' run invalid.am
 echo 'import std.Arrays function main(){const b=Arrays.filled(3,7);let i=0;while(i<4){Arrays.swap(b,0,i);i+=1;}}' > invalid.am
 reject 'index out of bounds: 3' run invalid.am
 am test "$root/tests/native-regions.am"
-# Both nearbyPairs implementations append natively, as does Arrays.filled.
+# Both spatial implementations append natively, as does Arrays.filled. The
+# contact loop in Collisions.settle reads record fields and swaps natively.
 native ./third "$root/examples/arena/collide.am" x64 "$sdk/std/index" > collide.obj
-for fn in 'std$Spatial$nearbyPairs' 'std$Arrays$filled'; do
+for fn in 'std$Spatial$allPairs' 'std$Spatial$gridPairs' 'std$Arrays$filled'; do
     awk -v fn=":fn_$fn" '/^:fn_/ { active=($0==fn) }
         active && /^@rt_append_i64$/ { count++ } END { exit count==0 }' collide.obj
 done
+awk '/^:fn_/ { active=($0==":fn_settle") } active && /^@rt_view_i64$/ { count++ } END { exit count==0 }' collide.obj
+settle=$(grep -n 'while (k < len(pairs))' "$root/examples/arena/Collisions.am" | cut -d: -f1)
+am loops "$root/examples/arena/collide.am" | grep -F "Collisions.am:$settle:5: native integer loop" >/dev/null
 # Conditions with && || ! and buffer writes inside if statements stay native.
 # The town's pay, shopping, midnight and restocking loops are the regression workload.
 native ./third "$root/examples/town/Town.am" x64 "$sdk/std/index" > town.obj

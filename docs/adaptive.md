@@ -62,14 +62,15 @@ The [domain file](../examples/search.domains.json) contains one list of choices 
 
 ## Nearby pairs
 
-[Spatial.am](../std/Spatial.am) applies the same checks to buffer inputs and lists of pairs. The all-pairs reference and the `grid` variant are described in [the library reference](../std/README.md#nearby-pairs).
+[Spatial.am](../std/Spatial.am) applies the same checks to buffer inputs and lists of pairs. The all-pairs reference and the `grid` variant are described in [the library reference](../std/README.md#nearby-pairs). `nearbyPairs` and `nearbyFlat` are two algorithms over the same pair of variant-free algorithms, `allPairs` and `gridPairs`. They differ only in the shape of the result, so the commands below apply to either.
 
 ```sh
 node am.cjs compete std/Spatial.am nearbyPairs
+node am.cjs compete std/Spatial.am nearbyFlat
 node am.cjs verify std/Spatial.am nearbyPairs examples/nearby.domains.json
 ```
 
-The [domain file](../examples/nearby.domains.json) lists all 156 arrays of zero to three coordinates from −2 to 2 for each axis, and radii 0 to 3. Of 97,344 combinations, 32,240 have unequal axis lengths and fail the precondition. The grid qualifies for 65,000 of the remaining 65,104. [The compiler tests](../tests/compiler.test.cjs) plant a cell-boundary bug in a copy of the module, where each body skips the column to its right. `compete` finds a failing generated scene with three bodies and shrinks it to `[[4,0],[0,0],4]`, two bodies exactly one radius apart across a cell boundary. The report lists the pair `[0,1]` as missing. A 256-body lattice and the finite domain also shrink to two bodies. These results cover the listed inputs on Node. Checked dispatch compares every call on both targets.
+The [domain file](../examples/nearby.domains.json) lists all 156 arrays of zero to three coordinates from −2 to 2 for each axis, and radii 0 to 3. Of 97,344 combinations, 32,240 have unequal axis lengths and fail the precondition. The grid qualifies for 65,000 of the remaining 65,104. [The compiler tests](../tests/compiler.test.cjs) plant a cell-boundary bug in a copy of the module, where each body skips the column to its right. `compete` finds a failing generated scene with three bodies and shrinks it to `[[4,0],[0,0],4]`, two bodies exactly one radius apart across a cell boundary. The report lists the pair `[0,1]` as missing. A 256-body lattice and the finite domain also shrink to two bodies. `compete` on `nearbyFlat` reports the same scene, since both call the planted grid. These results cover the listed inputs on Node. Checked dispatch compares every call on both targets.
 
 ## Choosing the execution policy
 

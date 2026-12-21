@@ -65,7 +65,7 @@ Integer and string builders, string maps and string sets are mutable handles. Al
 | [Set](Set.am) | `create()`, `add(s, value)`, `remove(s, value)`, `size(s)`, `has(s, value)` and `values(s)`. Add and remove report a change. `unique(items)` returns sorted unique strings. |
 | [Stats](Stats.am) and [Search](Search.am) | `Stats.sum(xs)`, `Stats.maximum(xs)`, `Stats.countEqual(xs, n)` and `Search.indexOf(xs, n)` accept integer snapshots. Maximum needs a nonempty array. Search returns the first index or −1. |
 | [Ranking](Ranking.am) | `position(scores, item)` gives the zero-based rank of a valid index. `top(scores, count)` returns the best original indices, highest score first, with stable input order on ties. Count must be between zero and the array length. `tryTop` returns `{ok, indices, error}` for callers that want to recover from an invalid count. |
-| [Spatial](Spatial.am) | `nearbyPairs(xs, ys, radius)` returns every pair `[i, j]` with `i < j` whose Euclidean distance is at most the radius, ordered by `i`, then `j`. Body `k` is at `(xs[k], ys[k])` in two `IntBuffer`s of equal length. Coordinates may repeat. The radius is at most 1,048,576. A scene whose coordinates differ by more than the safe integer range fails. See the grid below. |
+| [Spatial](Spatial.am) | `nearbyPairs(xs, ys, radius)` returns every pair `[i, j]` with `i < j` whose Euclidean distance is at most the radius, ordered by `i`, then `j`. Body `k` is at `(xs[k], ys[k])` in two `IntBuffer`s of equal length. Coordinates may repeat. The radius is at most 1,048,576. A scene whose coordinates differ by more than the safe integer range fails. `nearbyFlat(xs, ys, radius)` returns the same pairs in the same order as one `Array<int>`, `i0, j0, i1, j1, ...`, without a snapshot per pair. See the grid below. |
 
 ### Stable ranking
 
@@ -73,7 +73,7 @@ Integer and string builders, string maps and string sets are mutable handles. Al
 
 ### Nearby pairs
 
-`Spatial.nearbyPairs` is a checked `algorithm`. The reference compares all pairs. The `grid` variant handles two or more bodies. Cells are at least the radius wide with boundaries at multiples of the cell size. Sparse scenes double the size until at most 4n + 16 cells cover them. Each body visits only the 3 × 3 neighborhood of its cell, then a stable counting sort restores the reference order. Checked execution runs both implementations and compares the pairs on every call, so it costs more than all pairs alone. Only a Node build with `--trust-variants` skips the comparison. The Linux SDK always checks. [The adaptive guide](../docs/adaptive.md#nearby-pairs) shows how `compete` and `verify` test it.
+`Spatial.nearbyPairs` and `Spatial.nearbyFlat` are checked algorithms that share two implementations, `allPairs` and `gridPairs`. The reference compares all pairs. The `grid` variant handles two or more bodies. Cells are at least the radius wide with boundaries at multiples of the cell size. Sparse scenes double the size until at most 4n + 16 cells cover them. Each body visits only the 3 × 3 neighborhood of its cell, then a stable counting sort restores the reference order. Checked execution runs both implementations and compares the pairs on every call, so it costs more than all pairs alone. Only a Node build with `--trust-variants` skips the comparison. The Linux SDK always checks. [The adaptive guide](../docs/adaptive.md#nearby-pairs) shows how `compete` and `verify` test it.
 
 ## Structured data
 

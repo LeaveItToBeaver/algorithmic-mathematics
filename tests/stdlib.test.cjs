@@ -222,6 +222,8 @@ for (const [label, src, pattern] of [
         "while(i<4){Arrays.swap(b,0,i);i+=1;}}", /index out of bounds: 3/],
     ["a swap at a negative index", "import std.Arrays function main(){const b=Arrays.filled(3,7);let i=2;" +
         "while(i>-2){Arrays.swap(b,i,0);i-=1;}}", /expected uint/],
+    ["flat pairs with unequal axes", "import std.Arrays import std.Spatial function main(){" +
+        "print(len(Spatial.nearbyFlat(Arrays.filled(2,0),Arrays.filled(1,0),1)));}", /failed requires/],
     ["bodies with unequal axes", "import std.Arrays import std.Spatial function main(){" +
         "print(len(Spatial.nearbyPairs(Arrays.filled(2,0),Arrays.filled(1,0),1)));}", /failed requires/],
     ["a radius beyond the limit", "import std.Arrays import std.Spatial function main(){" +

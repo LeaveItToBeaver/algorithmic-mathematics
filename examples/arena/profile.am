@@ -40,7 +40,7 @@ function main(): void {
         const start = Time.monotonicMicros();
         move(b);
         const moved = Time.monotonicMicros();
-        const found = Spatial.nearbyPairs(b.x, b.y, 8);
+        const found = Spatial.nearbyFlat(b.x, b.y, 8);
         const queried = Time.monotonicMicros();
         const exchanged = settle(b, found);
         const settled = Time.monotonicMicros();
@@ -49,7 +49,7 @@ function main(): void {
             Arrays.appendInt(query, queried - moved);
             Arrays.appendInt(contact, settled - queried);
         }
-        Arrays.appendInt(pairs, len(found));
+        Arrays.appendInt(pairs, half(len(found)));
         Arrays.appendInt(hits, exchanged);
         t += 1;
     }
