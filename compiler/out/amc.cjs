@@ -1193,7 +1193,7 @@ if (((v_def!==false)&&($get(v_def,"kind")!=="builtin"))) {
 v_target = $dynamic("+",$get(v_p,"prefix"),v_id);
 }
 }
-if (($check($get(v_p,"pure"),"Bool","&&")&&(!am_pureCall(v_target)))) {
+if (((($check($get(v_p,"pure"),"Bool","&&")&&$check($get(v_p,"checking"),"Bool","&&"))&&(!am_pureCall(v_target)))&&(!((v_def!==false)&&($get(v_def,"kind")==="algorithm"))))) {
 am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,$dynamic("+","algorithm or contract cannot call ",v_id));
 }
 const v_args = am_list();
@@ -1399,6 +1399,23 @@ return am_single(v_start,"if","Unit","",am_list(v_test,(v_yes).am_nodes,(v_no).a
 }
 }
 
+function am_bufferOwner(v_p,v_e){
+{
+if (($get(v_e,"kind")==="var")) {
+return true;
+}
+if ((($get(v_e,"kind")!=="field")||($get($at($get(v_e,"args"),0),"kind")!=="var"))) {
+return false;
+}
+const v_def = am_find($get(v_p,"defs"),$get($at($get(v_e,"args"),0),"ty"));
+if (((v_def===false)||($get(v_def,"kind")!=="struct"))) {
+return false;
+}
+const v_field = am_find($get(v_def,"params"),$get(v_e,"value"));
+return ((v_field!==false)&&(!$check($get(v_field,"writable"),"Bool","!")));
+}
+}
+
 function am_bufferWrite(v_p,v_start,v_target){
 {
 if (($check($get(v_p,"pure"),"Bool","&&")&&(!((($get(v_target,"kind")==="host")&&($get(v_target,"value")==="intAt"))&&am_scratch(v_p,$at($get(v_target,"args"),0)))))) {
@@ -1410,8 +1427,8 @@ am_expect(v_p,";");
 if ((!$check($get(v_p,"checking"),"Bool","!"))) {
 return am_single(v_start,"eval",(v_value).am_ty,"",am_list(v_value),false);
 }
-if (((($get(v_target,"kind")!=="host")||($get(v_target,"value")!=="intAt"))||($get($at($get(v_target,"args"),0),"kind")!=="var"))) {
-am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,"indexed assignment requires an IntBuffer variable (typed arrays are immutable)");
+if (((($get(v_target,"kind")!=="host")||($get(v_target,"value")!=="intAt"))||(!am_bufferOwner(v_p,$at($get(v_target,"args"),0))))) {
+am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,"indexed assignment requires an IntBuffer variable or read-only field of one (typed arrays are immutable)");
 }
 const v_buffer = $at($get(v_target,"args"),0);
 const v_index = $at($get(v_target,"args"),1);
@@ -1661,7 +1678,11 @@ if (v_math) {
 v_marker = "->";
 }
 const v_ty = am_annotation(v_p,v_marker);
-am_declare(v_p,am_Signature(v_id,v_params,v_ty,"fn"));
+let v_callable = "fn";
+if (v_adaptive) {
+v_callable = "algorithm";
+}
+am_declare(v_p,am_Signature(v_id,v_params,v_ty,v_callable));
 let v_kind = "function";
 if (v_adaptive) {
 v_kind = "algorithm";
@@ -2246,7 +2267,7 @@ am_declare(v_p,am_Signature(v_ty,v_params,v_ty,$check($get(v_sig,"kind"),"String
 
 function am_checkExport(v_p,v_exports,v_sig,v_key){
 {
-if ((((v_sig===false)||(!am_contains(am_list("fn","struct"),$get(v_sig,"kind"))))||(am_find($get(v_p,"uses"),v_key)!==false))) {
+if ((((v_sig===false)||(!am_contains(am_list("fn","algorithm","struct"),$get(v_sig,"kind"))))||(am_find($get(v_p,"uses"),v_key)!==false))) {
 am_error(v_p,$dynamic("+","expected a local function to export: ",v_key));
 }
 if (((!am_primitive($get(v_sig,"ty")))&&(!am_contains(v_exports,$get(v_sig,"ty"))))) {
@@ -2450,11 +2471,11 @@ v_i = $int((v_i+1));
 }
 const v_entry = am_find((v_p).am_defs,"main");
 const v_legacy = am_find((v_p).am_defs,"Main");
-if (((((v_entry!==false)&&($get(v_entry,"kind")==="fn"))&&(am_len($get(v_entry,"params"))===0))&&(am_find((v_p).am_uses,"main")===false))) {
+if (((((v_entry!==false)&&am_contains(am_list("fn","algorithm"),$get(v_entry,"kind")))&&(am_len($get(v_entry,"params"))===0))&&(am_find((v_p).am_uses,"main")===false))) {
 $set(v_program,"entry","main");
 }
 else {
-if (((((v_legacy!==false)&&($get(v_legacy,"kind")==="fn"))&&(am_len($get(v_legacy,"params"))===0))&&(am_find((v_p).am_uses,"Main")===false))) {
+if (((((v_legacy!==false)&&am_contains(am_list("fn","algorithm"),$get(v_legacy,"kind")))&&(am_len($get(v_legacy,"params"))===0))&&(am_find((v_p).am_uses,"Main")===false))) {
 $set(v_program,"entry","Main");
 }
 }

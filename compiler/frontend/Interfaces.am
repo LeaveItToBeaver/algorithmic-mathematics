@@ -21,7 +21,7 @@ function importMember(p, dep, sig, key) {
     }
 }
 function checkExport(p, exports, sig, key) {
-    if (sig == false || !contains(list("fn", "struct"), sig.kind) || find(p.uses, key) != false) {
+    if (sig == false || !contains(list("fn", "algorithm", "struct"), sig.kind) || find(p.uses, key) != false) {
         error(p, "expected a local function to export: " + key);
     }
     if (!primitive(sig.ty) && !contains(exports, sig.ty)) { error(p, "cannot export a local record type"); }

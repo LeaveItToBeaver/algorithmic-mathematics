@@ -374,9 +374,19 @@ test("tuning requires opt-in and rejects disagreement before installing", () => 
     ok(node(cli,"tune",search,"hasValue",dest,"--trust-variants"));
     assert.equal(ok(node(dest)), "true\ntrue\nfalse");
 }));
+sample("algorithms, guards and contracts call algorithms, including later ones",
+    "algorithm f(n:int):int requires(g(n)>=0){return g(n)+1;} variant big when(g(n)>4){return n*n+1;}" +
+    " algorithm g(n:int):int{return n*n;} variant same when(n>1){return n*n;}" +
+    " algorithm steps(n:int):int{if(n<=1){return 0;}if(n%2==0){return 1+steps(n/2);}return 1+steps(3*n+1);}" +
+    " function main(){print(f(3));print(f(-2));print(f(1));print(steps(27));}",
+    "10\n5\n2\n111");
 for (const [label,code,pattern] of [
     ["effects", "algorithm f(n:int):int{print(n);return n;}", /cannot call print/],
     ["impure helper", "function leak():int{return 1;} algorithm f(n:int):int{return leak();}", /cannot call leak/],
+    ["later impure helper", "algorithm f(n:int):int{return leak();} function leak():int{return 1;}", /cannot call leak/],
+    ["impure guard", "algorithm f(n:int):int{return n;} variant x when(leak()>0){return n;} function leak():int{return 1;}",
+        /cannot call leak/],
+    ["impure contract", "algorithm f(n:int):int requires(leak()>0){return n;} function leak():int{return 1;}", /cannot call leak/],
     ["guard", "algorithm f(n:int):int{return n;} variant x when(2){return n;}", /expected boolean/],
     ["duplicate variant", "algorithm f(n:int):int{return n;} variant x when(true){return n;} variant x when(false){return n;}", /duplicate/],
     ["variant missing return", "algorithm f(n:int):int{return n;} variant x when(true){}", /every path/],
@@ -797,6 +807,10 @@ test("buffer cases must be arrays of safe integers", () => fixture(
         fs.writeFileSync(cases, JSON.stringify([[[], [9007199254740991], [-3, 3]]]));
         assert.equal(JSON.parse(ok(node(cli,"verify",file,"total",cases))).variants[0].eligible, 3);
     }));
+sample("indexed writes through read-only buffer fields of a variable",
+    "import std.Arrays record P(xs:IntBuffer,let n:int); function main(){const p=P(Arrays.filled(3,1),2);" +
+    "p.xs[0]=5;p.xs[1]+=p.xs[0];p.xs[p.n]*=-4;p.n=0;p.xs[p.n]-=1;print(encode(Arrays.toInts(p.xs)));}",
+    "[4,6,-4]");
 sample("nested typed arrays close with >= and keep their element types",
     "function main(){const rows:Array<Array<int>>=[[1,-2],[],[3]];let total=0;" +
     "for(const row of rows){for(const x of row){total+=x;}}print(len(rows));print(rows[0][1]);print(total);}",
@@ -819,7 +833,13 @@ for (const [label, code, pattern] of [
     ["a record array element", "record Foo(n:int); function g(){const a:Array<Array<Foo>>=[];}",
         /scalar or typed array element/],
     ["an untyped inner array", "function g(){const a:Array<Array>=[];}", /scalar or typed array element/],
-    ["a mixed nested literal", 'function g(){const a:Array<Array<int>>=[[1,"x"]];}', /expected int, got string/]
+    ["a mixed nested literal", 'function g(){const a:Array<Array<int>>=[[1,"x"]];}', /expected int, got string/],
+    ["a write through a let buffer field", "record P(let xs:IntBuffer); function g(p:P){p.xs[0]=1;}", /read-only field of one/],
+    ["a write through a nested field", "record P(xs:IntBuffer); record Q(p:P); function g(q:Q){q.p.xs[0]=1;}",
+        /read-only field of one/],
+    ["a write through a typed array field", "record Row(xs:Array<int>); function g(r:Row){r.xs[0]=1;}", /typed arrays are immutable/],
+    ["an algorithm writing a field of its scratch record", "import std.Arrays record P(xs:IntBuffer);" +
+        " algorithm f(n:int):int{const a=Arrays.ints();const p=P(a);p.xs[0]=n;return 0;}", /cannot call P|scratch buffer/]
 ]) {
     test("reject " + label, () => fixture(code + " function main(){}", file => rejects(node(cli,"check",file),pattern)));
 }

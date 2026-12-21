@@ -67,8 +67,7 @@ function move(run: Run, key: string): void {
     run.hit = occupied(run.patrol, run.x, run.y, false);
     const id = lantern(run.x, run.y);
     if (!run.hit && id >= 0 && run.lights[id] == 0) {
-        const lights = run.lights;
-        lights[id] = 1;
+        run.lights[id] = 1;
         run.lit += 1;
     }
 }

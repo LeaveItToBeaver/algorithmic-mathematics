@@ -14,6 +14,17 @@ function branch(p): Block {
     }
     return single(start, "if", "Unit", "", list(test, yes.nodes, no.nodes), yes.returns && no.returns);
 }
+// A buffer variable, or a read-only buffer field of a variable such as b.x.
+// Neither can change while the statement runs. A let field could, through a
+// call in the index or value, so the write must name a binding of it.
+function bufferOwner(p, e): boolean {
+    if (e.kind == "var") { return true; }
+    if (e.kind != "field" || e.args[0].kind != "var") { return false; }
+    const def = find(p.defs, e.args[0].ty);
+    if (def == false || def.kind != "struct") { return false; }
+    const field = find(def.params, e.value);
+    return field != false && !field.writable;
+}
 // Lower writes through the existing checked operations. In a compound
 // assignment the index is evaluated once, before reading the old value.
 function bufferWrite(p, start, target): Block {
@@ -24,8 +35,9 @@ function bufferWrite(p, start, target): Block {
     const value = expression(p, 1);
     expect(p, ";");
     if (!p.checking) { return single(start, "eval", value.ty, "", list(value), false); }
-    if (target.kind != "host" || target.value != "intAt" || target.args[0].kind != "var") {
-        diagnostic(p.path, p.source, start, "indexed assignment requires an IntBuffer variable (typed arrays are immutable)");
+    if (target.kind != "host" || target.value != "intAt" || !bufferOwner(p, target.args[0])) {
+        diagnostic(p.path, p.source, start,
+            "indexed assignment requires an IntBuffer variable or read-only field of one (typed arrays are immutable)");
     }
     const buffer = target.args[0];
     const index = target.args[1];

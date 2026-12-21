@@ -23,8 +23,9 @@ function expression(p, minimum): Expr {
     return left;
 }
 
-// Algorithms, guards and contracts may call these. Scratch storage comes from
-// std.Arrays, matched by resolved name so another module cannot stand in.
+// Algorithms, guards and contracts may call these and other algorithms, whose
+// bodies follow the same rules. Scratch storage comes from std.Arrays,
+// matched by resolved name so another module cannot stand in.
 function pureCall(target): boolean {
     return contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt",
         "std$Arrays$ints", "std$Arrays$filled", "std$Arrays$appendInt", "std$Arrays$toInts",
@@ -44,7 +45,8 @@ function call(p, id): Expr {
     let target = id;
     if (imported != false) { target = imported.target; }
     else if (def != false && def.kind != "builtin") { target = p.prefix + id; }
-    if (p.pure && !pureCall(target)) {
+    // The first pass has not declared later functions yet. The checking pass has.
+    if (p.pure && p.checking && !pureCall(target) && !(def != false && def.kind == "algorithm")) {
         diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
     }
     const args = list();

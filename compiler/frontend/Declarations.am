@@ -75,7 +75,9 @@ function functionDef(p): Fn {
     let marker = ":";
     if (math) { marker = "->"; }
     const ty = annotation(p, marker);
-    declare(p, Signature(id, params, ty, "fn"));
+    let callable = "fn";
+    if (adaptive) { callable = "algorithm"; }
+    declare(p, Signature(id, params, ty, callable));
     let kind = "function";
     if (adaptive) {
         kind = "algorithm";

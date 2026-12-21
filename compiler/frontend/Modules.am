@@ -146,9 +146,9 @@ function unit(path, source, requested, modules, program) {
         }
         const entry = find(p.defs, "main");
         const legacy = find(p.defs, "Main");
-        if (entry != false && entry.kind == "fn" && len(entry.params) == 0 && find(p.uses, "main") == false) {
+        if (entry != false && contains(list("fn", "algorithm"), entry.kind) && len(entry.params) == 0 && find(p.uses, "main") == false) {
             program.entry = "main";
-        } else if (legacy != false && legacy.kind == "fn" && len(legacy.params) == 0 && find(p.uses, "Main") == false) {
+        } else if (legacy != false && contains(list("fn", "algorithm"), legacy.kind) && len(legacy.params) == 0 && find(p.uses, "Main") == false) {
             program.entry = "Main";
         }
     }
