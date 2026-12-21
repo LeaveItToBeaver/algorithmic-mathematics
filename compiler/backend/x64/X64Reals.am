@@ -1,0 +1,105 @@
+// Binary64 expressions in native code. The result is in xmm0. These match the
+// runtime's operations bit for bit, including infinities and NaN.
+function xLoopReal(c, plan, e, slow) {
+    const op = e.value;
+    if (loopWhole(plan, e)) {
+        const whole = xPlain(e);
+        if (whole.kind == "literal") { xRealLiteral(c, whole.value); return 0; }
+        xLoopValue(c, plan, e, slow);
+        push(c.lines, "660fefc0f2480f2ac0"); // pxor xmm0,xmm0 / cvtsi2sd xmm0,rax
+        return 0;
+    }
+    if (loopNamed(e)) { xGetReal(c, plan, loopOwner(e)); }
+    else if (e.kind == "letIn") {
+        xLoopLet(c, plan, e, slow);
+        xLoopReal(c, plan, e.args[1], slow);
+    } else if (e.kind == "literal" || e.kind == "constant") { xRealLiteral(c, op); }
+    else if (e.kind == "check") {
+        xLoopReal(c, plan, e.args[0], slow);
+        if (e.ty == "R" && e.args[0].ty != "R") { xCheckFinite(c, slow); }
+    } else if (e.kind == "unary") {
+        xLoopReal(c, plan, e.args[0], slow);
+        push(c.lines, "66480f7ec0480fbaf83f66480f6ec0"); // movq rax,xmm0 / btc rax,63 / movq xmm0,rax
+    } else if (e.kind == "binary") {
+        xRealPair(c, plan, e.args, slow);
+        if (op == "+") { push(c.lines, "f20f58c1"); }
+        else if (op == "-") { push(c.lines, "f20f5cc1"); }
+        else if (op == "*") { push(c.lines, "f20f59c1"); }
+        else if (op == "/") { push(c.lines, "f20f5ec1"); }
+        else { xRealRemainder(c); }
+    } else if (loopCalls(e, "min") || loopCalls(e, "max")) {
+        xRealPair(c, plan, e.args, slow);
+        xRealExtreme(c, op == "min");
+    } else if (loopCalls(e, "abs")) {
+        xLoopReal(c, plan, e.args[0], slow);
+        push(c.lines, "66480f7ec048d1e048d1e866480f6ec0"); // clear the sign through rax
+    } else if (loopCalls(e, "sqrt")) {
+        xLoopReal(c, plan, e.args[0], slow);
+        push(c.lines, "f20f51c0"); // sqrtsd xmm0,xmm0
+    } else if (loopCalls(e, "floor")) {
+        xLoopReal(c, plan, e.args[0], slow);
+        push(c.lines, "660f3a0bc009"); // roundsd xmm0,xmm0,floor
+    } else { xLoopCall(c, plan, e, "real", slow, true); }
+    return 0;
+}
+// fmod by the x87 partial remainder, which is exact and keeps the sign of the
+// dividend. It repeats while the exponents are far apart.
+function xRealRemainder(c) {
+    push(c.lines, "4883ec10f20f110424f20f114c2408"); // sub rsp,16 / movsd [rsp],xmm0 / movsd [rsp+8],xmm1
+    push(c.lines, "dd442408dd0424"); // fld qword [rsp+8] / fld qword [rsp]
+    push(c.lines, "d9f8dfe0f6c40475f7"); // again: fprem / fnstsw ax / test ah,4 / jnz again
+    push(c.lines, "dd1c24ddd8f20f1004244883c410"); // fstp qword [rsp] / fstp st0 / movsd xmm0,[rsp] / add rsp,16
+}
+// The smaller or larger of xmm0 and xmm1. NaN wins and negative zero is below
+// zero, as in the runtime. minsd and maxsd alone do neither.
+function xRealExtreme(c, least) {
+    const differ = xLabel(c);
+    const unordered = xLabel(c);
+    const done = xLabel(c);
+    push(c.lines, "660f2ec1"); // ucomisd xmm0,xmm1
+    xJump(c, "0f85", differ);
+    xJump(c, "0f8a", unordered);
+    if (least) { push(c.lines, "660f56c1"); } // orpd xmm0,xmm1 (equal: either sign)
+    else { push(c.lines, "660f54c1"); } // andpd xmm0,xmm1 (equal: both signs)
+    xJump(c, "e9", done);
+    xMark(c, unordered);
+    push(c.lines, "f20f58c1"); // addsd xmm0,xmm1
+    xJump(c, "e9", done);
+    xMark(c, differ);
+    if (least) { push(c.lines, "f20f5dc1"); } // minsd xmm0,xmm1
+    else { push(c.lines, "f20f5fc1"); } // maxsd xmm0,xmm1
+    xMark(c, done);
+}
+// %literal is an eight-byte binary64 word in the object format.
+function xRealLiteral(c, value) {
+    push(c.lines, "48b8"); // mov rax,imm64
+    push(c.lines, "%" + value);
+    push(c.lines, "66480f6ec0"); // movq xmm0,rax
+}
+// Left operand in xmm0 and right operand in xmm1.
+function xRealPair(c, plan, args, slow) {
+    xLoopReal(c, plan, args[0], slow);
+    const rhs = args[1];
+    if (loopNamed(rhs) && !integer(rhs.ty)) { xGetRealRight(c, plan, loopOwner(rhs)); return 0; }
+    push(c.lines, "4883ec08f20f110424"); // sub rsp,8 / movsd [rsp],xmm0
+    xLoopReal(c, plan, rhs, slow);
+    push(c.lines, "660f28c8f20f1004244883c408"); // movapd xmm1,xmm0 / movsd xmm0,[rsp] / add rsp,8
+    return 0;
+}
+function xCheckFinite(c, slow) {
+    // An exponent of all ones is an infinity or NaN.
+    push(c.lines, "66480f7ec048d1e048c1e8353dff070000"); // movq rax,xmm0 / shl rax,1 / shr rax,53 / cmp eax,2047
+    xJump(c, "0f84", slow);
+}
+// Convert a number to an integer in rax. It must be integral and safe.
+function xLoopIntegral(c, plan, e, slow, exact) {
+    xLoopReal(c, plan, e, slow);
+    push(c.lines, "f2480f2cc0660fefc9f2480f2ac8660f2ec1"); // cvttsd2si rax,xmm0 / pxor xmm1,xmm1 / cvtsi2sd xmm1,rax / ucomisd xmm0,xmm1
+    xJump(c, "0f85", slow);
+    xJump(c, "0f8a", slow); // unordered
+    xCheckMagnitude(c, slow);
+    if (exact) {
+        push(c.lines, "66480f7ec6"); // movq rsi,xmm0 (sign source)
+        xCheckZeroSign(c, slow);
+    }
+}

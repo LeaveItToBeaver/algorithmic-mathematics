@@ -1,16 +1,11 @@
-// Stack slots are in 8-byte words: integer variables, then a (base, count)
-// pair per viewed buffer or list, then the resume address of a bail.
-// The runtime frame holds every owner for the full duration of the region,
-// and the region never resizes a buffer it views.
-function xWord(c, op, slot) {
-    push(c.lines, op);
-    push(c.lines, "#" + text(slot * 8));
-}
+// The runtime frame holds every owner for the full duration of a region, and
+// the region never resizes a buffer it views. A view is a base, a count and
+// the address of the collection, in consecutive stack words.
 function xViewSlot(plan, owner): int {
     let i = 0;
     while (i < len(plan.views) && loopOwner(plan.views[i]) != loopOwner(owner)) { i = i + 1; }
     if (i == len(plan.views)) { fail("missing integer view " + loopOwner(owner)); }
-    return len(plan.names) + 2 * i;
+    return plan.places[i];
 }
 // Push a variable, or a field of a record variable, on the value stack.
 function xLoadOwner(c, owner) {
@@ -19,18 +14,15 @@ function xLoadOwner(c, owner) {
         xString(c, "field", owner.value);
     } else { xSlot(c, "load", owner.value); }
 }
-function xResumeSlot(plan): int { return len(plan.names) + 2 * len(plan.views); }
-function xLoopWords(plan): int { return xResumeSlot(plan) + 1; }
 function xViews(c, plan, slow) {
     let i = 0;
     while (i < len(plan.views)) {
         const owner = plan.views[i];
         const slot = xViewSlot(plan, owner);
         xLoadOwner(c, owner);
+        xWord(c, "488db5", slot); // lea rsi,[rbp+slot]
         if (owner.ty == "IntBuffer") { xInt(c, "view_i64", 1); }
         else { xInt(c, "view_i64", 0); }
-        xWord(c, "488985", slot);     // base = rax
-        xWord(c, "488995", slot + 1); // count = rdx
         i = i + 1;
     }
     // An append can move a buffer's words. The analysis rejects appending to
@@ -53,7 +45,7 @@ function xViews(c, plan, slow) {
 }
 function xCheckedIndex(c, plan, args, slow) {
     const slot = xViewSlot(plan, args[0]);
-    xLoopValue(c, plan, args[1], slow);
+    xLoopInteger(c, plan, args[1], slow, false);
     xWord(c, "483b85", slot + 1); // cmp rax,count
     xJump(c, "0f83", slow); // unsigned comparison also rejects negative indices
     xWord(c, "488b8d", slot); // rcx = base
@@ -68,18 +60,29 @@ function xReadWord(c, plan, args, slow) {
 // to later reads, even through another name for the same buffer.
 function xLoopEffect(c, plan, e, slow) {
     if (e.kind == "letIn") {
-        xLoopValue(c, plan, e.args[0], slow);
-        xLoopSlot(c, plan, "488985", "$index");
+        xLoopLet(c, plan, e, slow);
         xLoopEffect(c, plan, e.args[1], slow);
         return;
     }
-    if (matchesNode(e, "call", "std$Arrays$swap")) {
+    if (loopCalls(e, "assert")) {
+        xLoopGuard(c, plan, e.args[0], slow, slow);
+        return;
+    }
+    if (loopCalls(e, "std$Arrays$swap")) {
         // Check both indices, then move both words. Raw words keep negative zero.
         xCheckedIndex(c, plan, list(e.args[0], e.args[1]), slow);
         push(c.lines, "488d0cc151"); // lea rcx,[rcx+rax*8] / push rcx
         xCheckedIndex(c, plan, list(e.args[0], e.args[2]), slow);
         push(c.lines, "488d14c159"); // lea rdx,[rcx+rax*8] / pop rcx
         push(c.lines, "488b01488b32488931488902"); // mov rax,[rcx] / mov rsi,[rdx] / mov [rcx],rsi / mov [rdx],rax
+        return;
+    }
+    if (e.kind == "call" && e.value != "std$Arrays$appendInt") {
+        const target = find(plan.natives, e.value);
+        const inlined = loopInlined(plan, e);
+        if (inlined == e) { xLoopCall(c, plan, e, "none", slow, true); }
+        else if (target.writes) { xLoopEffect(c, plan, inlined, slow); }
+        else { xLoopScalar(c, plan, inlined, nativeKind(target.fn.ty), slow); }
         return;
     }
     if (e.kind == "call") {
@@ -92,7 +95,13 @@ function xLoopEffect(c, plan, e, slow) {
         return;
     }
     xCheckedIndex(c, plan, e.args, slow);
-    push(c.lines, "488d0cc151"); // lea rcx,[rcx+rax*8] / push rcx
-    xLoopValue(c, plan, e.args[2], slow);
-    push(c.lines, "59488901"); // pop rcx / mov [rcx],rax
+    push(c.lines, "488d0cc1"); // lea rcx,[rcx+rax*8]
+    const value = xPlain(e.args[2]);
+    if (xNamedWord(value) || wordLiteral(value)) { xLoopValue(c, plan, value, slow); }
+    else {
+        push(c.lines, "51"); // push rcx
+        xLoopValue(c, plan, value, slow);
+        push(c.lines, "59"); // pop rcx
+    }
+    push(c.lines, "488901"); // mov [rcx],rax
 }

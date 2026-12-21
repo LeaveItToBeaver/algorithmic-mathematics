@@ -1,7 +1,8 @@
 // "am loops FILE" lists each while and for loop outside the standard library
 // with the Linux x86-64 backend's choice: a native integer loop, or the
-// checked boxed path and the first reason the loop did not qualify. Both
-// cases are correct. The report explains performance, not behavior.
+// checked boxed path and the first reason the loop did not qualify. A native
+// loop may keep a branch on the checked path, and the report says why. Every
+// case is correct. The report explains performance, not behavior.
 function loopPlace(source, offset): string {
     let line = 1;
     let start = 0;
@@ -18,37 +19,40 @@ function loopPlace(source, offset): string {
 function loopVerdict(lines, path, source, item, plan, fast) {
     let verdict = "native integer loop";
     if (!fast) { verdict = "checked loop: " + plan.reason; }
+    else if (plan.coldReason != "") { verdict = verdict + ", except a branch that " + plan.coldReason; }
     push(lines, path + ":" + loopPlace(source, item.offset) + ": " + verdict);
 }
-function reportLoops(lines, path, source, body) {
+function reportLoops(lines, path, source, body, natives, refused) {
     let i = 0;
     while (i < len(body)) {
         const item = body[i];
         if (item.kind == "while") {
-            const plan = newIntegerLoop();
+            const plan = newPlan(natives, refused, true, "");
             loopVerdict(lines, path, source, item, plan, integerLoop(plan, item.args[0], item.args[1]));
-            reportLoops(lines, path, source, item.args[1]);
+            reportLoops(lines, path, source, item.args[1], natives, refused);
         } else if (item.kind == "for") {
-            const plan = newIntegerLoop();
+            const plan = newPlan(natives, refused, true, "");
             let fast = false;
             if (forLoopEligible(item)) {
                 // Mirror the emitter's label-derived slot names. "$index" is
                 // already the temporary of compound buffer assignments.
-                const shape = forLoopShape(item, ".report.data", ".report.index");
+                const shape = forLoopShape(item, forLoopData(item, ".report.data"), ".report.index");
                 fast = integerLoop(plan, shape[0], shape[1]);
             } else {
                 loopReject(plan, "iterates over " + loopType(item.args[0].ty) + " rather than an integer array");
             }
             loopVerdict(lines, path, source, item, plan, fast);
-            reportLoops(lines, path, source, item.args[1]);
+            reportLoops(lines, path, source, item.args[1], natives, refused);
         } else if (item.kind == "if") {
-            reportLoops(lines, path, source, item.args[1]);
-            reportLoops(lines, path, source, item.args[2]);
+            reportLoops(lines, path, source, item.args[1], natives, refused);
+            reportLoops(lines, path, source, item.args[2], natives, refused);
         }
         i = i + 1;
     }
 }
 function loopReport(program): string {
+    const refused = list();
+    const natives = nativeFunctions(program.functions, refused);
     const lines = list();
     const paths = list();
     const sources = list();
@@ -62,10 +66,10 @@ function loopReport(program): string {
                 push(paths, f.path);
                 push(sources, read(f.path));
             }
-            reportLoops(lines, f.path, sources[k], f.body);
+            reportLoops(lines, f.path, sources[k], f.body, natives, refused);
             let j = 0;
             while (j < len(f.alternatives)) {
-                reportLoops(lines, f.path, sources[k], f.alternatives[j].body);
+                reportLoops(lines, f.path, sources[k], f.alternatives[j].body, natives, refused);
                 j = j + 1;
             }
         }

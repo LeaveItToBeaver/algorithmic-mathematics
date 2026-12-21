@@ -1,0 +1,175 @@
+// Where native code keeps each name. Every name has a stack word addressed by
+// rbp, and the most used ones also get a register for the whole plan.
+//
+// Integers and flags use r10, r11, rdi, rbx, r13, r14 and r15. A native
+// function preserves all of them, a runtime call only the last four. Numbers
+// use xmm8 to xmm15, which no call preserves. r12 counts the calls that remain
+// before the recursion limit and r8 and r9 hold the safe-integer bounds.
+// rax, rcx, rdx, rsi, xmm0 and xmm1 are scratch.
+function xByte(n): string {
+    const digits = "0123456789abcdef";
+    return digits[half(half(half(half(n))))] + digits[n % 16];
+}
+function xWord(c, op, slot) {
+    push(c.lines, op);
+    push(c.lines, "#" + text(slot * 8));
+}
+function xSlotOf(plan, id): LoopSlot {
+    let i = 0;
+    while (i < len(plan.names) && plan.names[i] != id) { i = i + 1; }
+    if (i == len(plan.names)) { fail("missing integer loop slot " + id); }
+    return plan.slots[i];
+}
+// Stack words above the names and views: the resume address of a bail and
+// the caller's value of each register the plan may use, r12 included.
+function xResumeSlot(plan): int { return plan.words - 9; }
+function xSavedSlot(plan, register): int { return plan.words - 8 + register; }
+// A region keeps names first and then three words for each view. A
+// native function reads its parameters from the words its caller pushed, in
+// order, above the saved rbp and the return address.
+function xAllocate(plan, params) {
+    const pushed = xPushedWords(params);
+    let next = len(plan.names);
+    let i = 0;
+    if (plan.output == "") { next = next + 3 * len(plan.views); }
+    // An even count keeps the stack 16-byte aligned.
+    plan.words = half(next + 10) * 2;
+    while (i < len(plan.slots)) {
+        const slot = plan.slots[i];
+        slot.place = i;
+        i = i + 1;
+    }
+    i = 0;
+    while (plan.output == "" && i < len(plan.views)) {
+        push(plan.places, len(plan.names) + 3 * i);
+        i = i + 1;
+    }
+    let word = plan.words + 2 + pushed;
+    i = 0;
+    while (i < len(params)) {
+        word = word - 1;
+        if (loopViewed(params[i].ty)) {
+            word = word - 2;
+            push(plan.places, word);
+        } else {
+            const slot = xSlotOf(plan, params[i].name);
+            slot.place = word;
+        }
+        i = i + 1;
+    }
+    xChoose(plan, "real", 8);
+    xChoose(plan, "int", 7);
+}
+function xPushedWords(params): int {
+    let words = 0;
+    let i = 0;
+    while (i < len(params)) {
+        words = words + 1;
+        if (loopViewed(params[i].ty)) { words = words + 2; }
+        i = i + 1;
+    }
+    return words;
+}
+// Give registers to the names used most, counting a use in a nested loop
+// eight times. In a function a register costs a save and a restore.
+function xChoose(plan, kind, limit) {
+    let next = 0;
+    let least = 1;
+    if (plan.output != "") { least = 5; }
+    if (len(plan.appends) > 0) {
+        if (kind == "real") { return 0; }
+        next = 3;
+    }
+    if (kind == "real" && plan.calls) { return 0; }
+    while (next < limit) {
+        let best = LoopSlot("", kind, least - 1, -1, 0);
+        let i = 0;
+        while (i < len(plan.slots)) {
+            const slot = plan.slots[i];
+            if (slot.register < 0 && (slot.kind == "real") == (kind == "real") && slot.uses > best.uses) { best = slot; }
+            i = i + 1;
+        }
+        if (best.id == "") { return 0; }
+        best.register = next;
+        next = next + 1;
+    }
+    return 0;
+}
+// Instruction bytes for one of the registers above, in that order.
+function xPick(codes, slot): string { return codes[slot.register]; }
+function xGet(c, plan, id) {
+    const slot = xSlotOf(plan, id);
+    if (slot.register < 0 || slot.kind == "real") { xWord(c, "488b85", slot.place); } // mov rax,[rbp+slot]
+    else { push(c.lines, xPick(list("4c89d0", "4c89d8", "4889f8", "4889d8", "4c89e8", "4c89f0", "4c89f8"), slot)); }
+}
+function xGetRight(c, plan, id) {
+    const slot = xSlotOf(plan, id);
+    if (slot.register < 0) { xWord(c, "488b8d", slot.place); } // mov rcx,[rbp+slot]
+    else { push(c.lines, xPick(list("4c89d1", "4c89d9", "4889f9", "4889d9", "4c89e9", "4c89f1", "4c89f9"), slot)); }
+}
+function xPut(c, plan, id) {
+    const slot = xSlotOf(plan, id);
+    if (slot.register < 0 || slot.kind == "real") { xWord(c, "488985", slot.place); } // mov [rbp+slot],rax
+    else { push(c.lines, xPick(list("4989c2", "4989c3", "4889c7", "4889c3", "4989c5", "4989c6", "4989c7"), slot)); }
+}
+function xGetReal(c, plan, id) {
+    const slot = xSlotOf(plan, id);
+    if (slot.register < 0) { xWord(c, "f20f1085", slot.place); } // movsd xmm0,[rbp+slot]
+    else { push(c.lines, "66410f28" + xByte(192 + slot.register)); }
+}
+function xGetRealRight(c, plan, id) {
+    const slot = xSlotOf(plan, id);
+    if (slot.register < 0) { xWord(c, "f20f108d", slot.place); } // movsd xmm1,[rbp+slot]
+    else { push(c.lines, "66410f28" + xByte(200 + slot.register)); }
+}
+function xPutReal(c, plan, id) {
+    const slot = xSlotOf(plan, id);
+    if (slot.register < 0) { xWord(c, "f20f1185", slot.place); } // movsd [rbp+slot],xmm0
+    else { push(c.lines, "66440f28" + xByte(192 + slot.register * 8)); }
+}
+// Move names between their stack words and registers.
+function xSpill(c, plan) {
+    let i = 0;
+    while (i < len(plan.slots)) {
+        const slot = plan.slots[i];
+        if (slot.register >= 0) {
+            if (slot.kind == "real") { xWord(c, "f2440f11" + xByte(133 + slot.register * 8), slot.place); }
+            else { xWord(c, xPick(xSaves(), slot), slot.place); }
+        }
+        i = i + 1;
+    }
+}
+function xReload(c, plan) {
+    let i = 0;
+    while (i < len(plan.slots)) {
+        const slot = plan.slots[i];
+        if (slot.register >= 0) {
+            if (slot.kind == "real") { xWord(c, "f2440f10" + xByte(133 + slot.register * 8), slot.place); }
+            else { xWord(c, xPick(xLoads(), slot), slot.place); }
+        }
+        i = i + 1;
+    }
+}
+function xSaves(): Array { return list("4c8995", "4c899d", "4889bd", "48899d", "4c89ad", "4c89b5", "4c89bd", "4c89a5"); }
+function xLoads(): Array { return list("4c8b95", "4c8b9d", "488bbd", "488b9d", "4c8bad", "4c8bb5", "4c8bbd", "4c8ba5"); }
+// A region saves what its C++ caller expects back. A native function saves
+// every integer register it uses. r12 is number 7.
+function xSaved(plan, register): boolean {
+    if (register == 7) { return plan.output == "" && plan.calls; }
+    if (plan.output == "" && register < 3) { return false; }
+    // Continuing in checked code runs C++, which may change the first three.
+    if (plan.output != "" && !plan.replay && register < 3) { return true; }
+    let i = 0;
+    while (i < len(plan.slots)) {
+        if (plan.slots[i].register == register && plan.slots[i].kind != "real") { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+function xSave(c, plan, codes) {
+    let i = 0;
+    while (i < 8) {
+        if (xSaved(plan, i)) { xWord(c, codes[i], xSavedSlot(plan, i)); }
+        i = i + 1;
+    }
+}

@@ -296,11 +296,36 @@ test("am loops accepts record fields, abs and swaps, and rejects appends to a fi
             "2:37: native integer loop",
             "3:29: native integer loop",
             "4:29: checked loop: calls Arrays.appendInt",
-            "5:37: checked loop: uses a number value",
+            "5:37: native integer loop",
             "6:37: native integer loop"
         ]);
         assert.equal(ok(node(cli,"run",file)), "19");
     });
+});
+test("am loops follows calls, numbers and rare branches, and names what a callee does", () => {
+    fixture([
+        "import std.Arrays record P(xs:IntBuffer,w:int);",
+        "function mix(x:int,i:int):int{return (x*31+i)%1009;} function wave(x:number):number{return x*0.5+1.5;}",
+        "function at(p:P,i:int):int{return p.xs[i%p.w];} function put(b:IntBuffer,i:int):void{b[i]+=1;b[0]-=1;}",
+        "function label(x:int):int{return len(text(x));} function odd(x:int):boolean{if(x<0){return false;}return x%2==1;}",
+        "function a(p:P):int{let s=0;let i=0;while(i<p.w){s=mix(s,i)+at(p,i);put(p.xs,i);i+=1;}return s;}",
+        "function b(n:int):int{let s=0;let z:number=0.5;let i=0;while(i<n){z=wave(z);if(odd(i)){s+=1;}i+=1;}return s;}",
+        "function c(n:int):int{let s=0;let i=0;while(i<n){s+=label(i);i+=1;}return s;}",
+        "function d(n:int):int{let i=0;while(i<n){if(i==2){print(i);}i+=1;}return i;}",
+        "function main(){const p=P(Arrays.filled(3,1),3);print(a(p)+b(4)+c(11)+d(3));print(encode(Arrays.toInts(p.xs)));}"
+    ].join("\n"), file => {
+        const lines = ok(node(cli,"loops",file)).trim().split("\n").map(line => line.slice(file.length + 1));
+        assert.deepEqual(lines, [
+            "5:37: native integer loop",
+            "6:56: native integer loop",
+            "7:39: checked loop: calls label, which calls text",
+            "8:31: native integer loop, except a branch that calls print"
+        ]);
+    });
+});
+test("native functions agree with their checked twins on Node", () => {
+    const file = path.resolve(__dirname, "native-functions.am");
+    assert.match(ok(node(cli,"test",file)), /14\/14 passed/);
 });
 test("am loops accepts nested loops, appends and exact quotients, and names what it rejects", () => {
     fixture([
@@ -320,8 +345,8 @@ test("am loops accepts nested loops, appends and exact quotients, and names what
             "3:52: native integer loop",
             "4:38: checked loop: appends to xs while reading it",
             "5:39: native integer loop",
-            "6:39: checked loop: divides with /, which produces a number rather than an integer",
-            "7:31: checked loop: contains a return statement"
+            "6:39: native integer loop",
+            "7:31: native integer loop, except a branch that contains a return statement"
         ]);
         assert.equal(ok(node(cli,"run",file)), "14");
     });

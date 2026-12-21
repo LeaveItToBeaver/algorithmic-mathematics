@@ -17,6 +17,18 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 
 ### Performance
 
+- Functions no longer keep a loop on the boxed path. On Linux x86-64, a function with scalar or integer-collection parameters and a scalar result, or one that writes to a buffer, [compiles to native code](docs/native.md#native-functions), and a small body is inlined, including one that takes a record. `number` and `boolean` values, `return` and rare branches that print or build strings no longer disqualify a loop either. After a failed check a loop returns to native code instead of finishing on the boxed path. Results are compared with Node by a [differential fuzzer](docs/native.md#fuzzing-both-backends). See [the measurements](benchmarks/README.md#calls-records-and-numbers).
+- The boxed path decides common operators, conversions and field reads without string comparisons or temporary copies. Call-heavy checked code takes about half as long and the native compiler about a quarter less.
+- Integer remainders and exact quotients use shifts for powers of two and 32-bit division for small operands.
+
+### Fixed
+
+- `min` and `max` on Linux returned the other operand for NaN and ignored the sign of zero. They now match Node.
+- Linux printed `1e-08` where Node prints `1e-8`, and Node printed `-0` where Linux prints `0`.
+- On Node, a variant that throws is named together with its input.
+
+### Earlier performance work
+
 - `examples/arena/profile.am` and `node benchmarks/collide.cjs` time each collision tick by phase (motion, checked query, contact resolution) for 128 to 1,024 bodies in crowded and sparse scenes. Every configuration must match an independent all-pairs replay after every tick. CI publishes the table as a job annotation.
 - Node marks typed snapshots and buffer handles with private class fields instead of a `WeakMap`, reads record fields directly and builds `Arrays.chunks` rows without revalidating them. On the CI runner (AMD EPYC 9V45, Node 22) a checked 1,024-body crowded tick fell from 17.5 ms to 5.3 ms at the median and from 24.2 ms to 5.7 ms at p95. Library callers still cannot pass forged snapshots or buffer handles.
 - Linux x86-64 native loops became native regions. A loop with nested `while` loops, `Arrays.appendInt` calls, exact integer quotients and declarations inside `if` statements now runs as native code. A failed check resumes the checked code at the statement that failed, so no undo log is needed. `am loops` reports the new reasons, such as `appends to x while reading it`. Both spatial implementations, `Arrays.filled`, `Arrays.range` and `Arrays.reversed` now run natively.

@@ -1,13 +1,37 @@
-// A native region is a loop, including the loops nested inside it, built
-// from integer statements, buffer stores, swaps and appends. No user calls,
-// rebinding of a viewed collection or control transfers. Each statement
-// commits its effect last, so a failed check resumes the ordinary code at
-// the statement that failed. Conditions may combine integer comparisons
-// with &&, || and !. appends names the buffers that grow in the region.
-// fields holds the integer record fields the region reads, such as b.width.
-// A region cannot change a field, because it runs no calls or field writes.
-record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, appends: Array, fields: Array, let nodes: int, let reason: string);
-function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), list(), list(), 0, ""); }
+// A native region is a loop, including the loops nested inside it, that runs
+// as machine code on unboxed values. A native function (NativeFunctions.am) is
+// a whole function that does. Both use this plan and the rules in
+// NativeExpressions.am. Each statement commits its effect last, so a failed
+// check resumes the ordinary code at the statement that failed.
+//
+// slots describes each name: its kind (int, real or flag), a use count weighted
+// by loop depth, and the register and stack word the emitter picks. appends
+// names the buffers that grow. fields holds the record fields the region reads
+// once on entry. It cannot change one, because it runs no field writes.
+// cold holds statements inside if branches that only the ordinary code can
+// run. Native code leaves the region there and enters it again afterwards.
+// inlines pairs a call with the expression that replaces it. natives lists the
+// functions native code may call and refused the others that take scalars.
+// output is the result type of a native function and empty for a region, and
+// replay marks a function without effects.
+//
+// The JavaScript emitter uses a plan with wide false, which keeps to integers
+// and rejects calls and cold statements. It only decides where a loop may bind
+// the storage of a buffer directly.
+record LoopSlot(id: string, kind: string, let uses: int, let register: int, let place: int);
+record IntegerLoop(
+    names: Array, slots: Array, locals: Array, writes: Array, views: Array, places: Array,
+    appends: Array, fields: Array, cold: Array, inlines: Array, natives: Array, refused: Array,
+    wide: boolean, output: string, let replay: boolean, let weight: int, let calls: boolean, let depth: int,
+    let words: int, let failed: string, let exit: string, signs: Array,
+    let nodes: int, let reason: string, let coldReason: string
+);
+function newPlan(natives, refused, wide, output): IntegerLoop {
+    return IntegerLoop(list(), list(), list(), list(), list(), list(),
+        list(), list(), list(), list(), natives, refused,
+        wide, output, false, 1, false, 0, 0, "", "", list(), 0, "", "");
+}
+function newIntegerLoop(): IntegerLoop { return newPlan(list(), list(), false, ""); }
 
 // Keep the first reason a loop stays on the checked path. Always false.
 function loopReject(plan, reason): boolean {
@@ -47,120 +71,6 @@ function loopDivides(e): boolean {
     if (e.kind == "unary" || e.kind == "check") { return loopDivides(e.args[0]); }
     return false;
 }
-function loopName(plan, id) {
-    if (!contains(plan.names, id)) { push(plan.names, id); }
-}
-function wordLiteral(e): boolean {
-    return e.kind == "literal" && e.ty == "Z"
-        && (len(e.value) < 10 || (len(e.value) == 10 && e.value <= "4294967295"));
-}
-// A variable, or a field of a record variable, such as b.x.
-function loopNamed(e): boolean {
-    return e.kind == "var" || (e.kind == "field" && e.args[0].kind == "var");
-}
-function loopOwner(e): string {
-    if (e.kind == "field") { return e.args[0].value + "." + e.value; }
-    return e.value;
-}
-function loopView(plan, owner): boolean {
-    if (!loopNamed(owner)) { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
-    if (!contains(list("IntBuffer", "List:Z", "List:N"), owner.ty)) {
-        return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than an IntBuffer or integer array");
-    }
-    let i = 0;
-    while (i < len(plan.views)) {
-        if (loopOwner(plan.views[i]) == loopOwner(owner)) {
-            if (plan.views[i].ty == owner.ty) { return true; }
-            return loopReject(plan, "uses " + loopOwner(owner) + " with two different types");
-        }
-        i = i + 1;
-    }
-    push(plan.views, owner);
-    if (len(plan.views) <= 8) { return true; }
-    return loopReject(plan, "uses more than 8 buffers or lists");
-}
-function loopOperand(plan, e): boolean {
-    plan.nodes = plan.nodes + 1;
-    if (plan.nodes > 1024) { return loopReject(plan, "has more than 1024 operations in its expressions"); }
-    // An integer binding of a quotient, as in let q: int = (a - a % b) / b.
-    // The native code divides only when the result is an exact integer.
-    if (e.kind == "check" && integer(e.ty) && matchesNode(e.args[0], "binary", "/")) {
-        return loopOperand(plan, e.args[0].args[0]) && loopOperand(plan, e.args[0].args[1]);
-    }
-    if (e.kind == "check" && (integer(e.ty) || e.ty == "Number")) {
-        return loopOperand(plan, e.args[0]);
-    }
-    // abs of an integer is an integer, although its type is number.
-    if (matchesNode(e, "call", "abs") && len(e.args) == 1) { return loopOperand(plan, e.args[0]); }
-    if (e.kind == "call" && e.value != "len") { return loopReject(plan, "calls " + loopCallee(e)); }
-    if (!integer(e.ty)) {
-        if (loopDivides(e)) { return loopReject(plan, "divides with /, which produces a number rather than an integer"); }
-        return loopReject(plan, "uses " + loopTyped(e.ty) + " value");
-    }
-    if (matchesNode(e, "call", "len")) { return loopView(plan, e.args[0]); }
-    if (e.kind == "at" || matchesNode(e, "host", "intAt")) {
-        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
-    }
-    if (e.kind == "var") {
-        loopName(plan, e.value);
-        return true;
-    }
-    if (e.kind == "field" && loopNamed(e)) {
-        if (!contains(plan.names, loopOwner(e))) { push(plan.fields, e); }
-        loopName(plan, loopOwner(e));
-        return true;
-    }
-    // A positive decimal immediate must fit in a 32-bit object word.
-    if (e.kind == "literal") {
-        if (wordLiteral(e)) { return true; }
-        return loopReject(plan, "uses the literal " + e.value + ", which is larger than 4294967295");
-    }
-    if (e.kind == "unary" && e.value == "-") { return loopOperand(plan, e.args[0]); }
-    if (e.kind == "binary" && contains(list("+", "-", "*", "%"), e.value)) {
-        return loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
-    }
-    if (e.kind == "host") { return loopReject(plan, "calls " + loopCallee(e)); }
-    if (e.kind == "binary" || e.kind == "unary") { return loopReject(plan, "uses the " + e.value + " operator on integers"); }
-    return loopReject(plan, "uses a " + e.kind + " expression");
-}
-function loopStore(plan, e): boolean {
-    // Appending to a buffer the region does not read cannot move a view.
-    // The runtime still refuses an append to an aliased view.
-    if (matchesNode(e, "call", "std$Arrays$appendInt") && e.args[0].kind == "var") {
-        if (!loopOperand(plan, e.args[1])) { return false; }
-        if (!contains(plan.appends, e.args[0].value)) { push(plan.appends, e.args[0].value); }
-        return true;
-    }
-    // Both indices are checked before either word moves.
-    if (matchesNode(e, "call", "std$Arrays$swap")) {
-        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
-    }
-    if (matchesNode(e, "letIn", "$index")) {
-        if (!loopOperand(plan, e.args[0])) { return false; }
-        loopName(plan, "$index");
-        push(plan.locals, "$index");
-        return loopStore(plan, e.args[1]);
-    }
-    if (!matchesNode(e, "host", "setInt") || e.args[0].ty != "IntBuffer") {
-        if (e.kind == "call" || e.kind == "host") { return loopReject(plan, "calls " + loopCallee(e)); }
-        return loopReject(plan, "evaluates a " + e.kind + " expression for its effects");
-    }
-    return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
-}
-function loopCondition(plan, condition): boolean {
-    if (condition.kind == "binary" && (condition.value == "&&" || condition.value == "||")) {
-        return loopCondition(plan, condition.args[0]) && loopCondition(plan, condition.args[1]);
-    }
-    if (condition.kind == "unary" && condition.value == "!") { return loopCondition(plan, condition.args[0]); }
-    if (condition.kind == "binary" && contains(list("<", "<=", ">", ">=", "==", "!="), condition.value)) {
-        return loopOperand(plan, condition.args[0]) && loopOperand(plan, condition.args[1]);
-    }
-    if (condition.kind == "var") {
-        return loopReject(plan, "tests the boolean " + condition.value + " instead of an integer comparison");
-    }
-    if (condition.kind == "call" || condition.kind == "host") { return loopReject(plan, "calls " + loopCallee(condition)); }
-    return loopReject(plan, "has a condition that is not built from integer comparisons");
-}
 function loopStatementName(kind): string {
     if (kind == "while") { return "a nested while loop"; }
     if (kind == "for") { return "a nested for loop"; }
@@ -169,54 +79,109 @@ function loopStatementName(kind): string {
     return "a " + kind + " statement";
 }
 function loopAssign(plan, line): boolean {
-    if (!integer(line.ty)) { return loopReject(plan, "stores " + loopTyped(line.ty) + " in " + line.value); }
-    if (!loopOperand(plan, line.args[0])) { return false; }
+    const kind = loopKind(plan, line.ty);
+    if (kind == "") { return loopReject(plan, "stores " + loopTyped(line.ty) + " in " + line.value); }
+    const value = line.args[0];
+    if (loopWriter(plan, value)) {
+        if (!loopArguments(plan, value, find(plan.natives, value.value))) { return false; }
+    } else if (!loopScalar(plan, value, kind)) { return false; }
     const id = line.value;
-    loopName(plan, id);
+    if (!loopName(plan, id, kind)) { return false; }
     if (line.kind != "assign") { push(plan.locals, id); }
     if (!contains(plan.locals, id) && !contains(plan.writes, id)) { push(plan.writes, id); }
     return true;
 }
-function loopStatements(plan, body): boolean {
+function loopNested(plan, condition, body): boolean {
+    const outer = plan.weight;
+    if (outer < 4096) { plan.weight = outer * 8; }
+    const ok = loopCondition(plan, condition) && loopStatements(plan, body, false);
+    plan.weight = outer;
+    return ok;
+}
+function loopStatement(plan, line): boolean {
+    if (line.kind == "if") {
+        return loopCondition(plan, line.args[0]) && loopStatements(plan, line.args[1], true)
+            && loopStatements(plan, line.args[2], true);
+    }
+    if (line.kind == "while") { return loopNested(plan, line.args[0], line.args[1]); }
+    if (line.kind == "eval") { return loopStore(plan, line.args[0]); }
+    if (line.kind == "let" || line.kind == "const" || line.kind == "assign") { return loopAssign(plan, line); }
+    // Only a native function has nothing to resume, so it can return and hide
+    // the position of a nested for loop in a slot of its own.
+    if (plan.output != "" && line.kind == "return") {
+        if (plan.output == "Unit") { return true; }
+        if (loopWriter(plan, line.args[0])) {
+            return loopArguments(plan, line.args[0], find(plan.natives, line.args[0].value));
+        }
+        return loopScalar(plan, line.args[0], loopKind(plan, plan.output));
+    }
+    if (plan.replay && line.kind == "for" && forLoopEligible(line) && loopNamed(line.args[0])) {
+        const index = forLoopIndex(line);
+        const shape = forLoopShape(line, line.args[0], index);
+        if (!loopName(plan, index, "int")) { return false; }
+        push(plan.locals, index);
+        return loopNested(plan, shape[0], shape[1]);
+    }
+    return loopReject(plan, "contains " + loopStatementName(line.kind));
+}
+// branch is true for the body of an if. A statement there that has no native
+// form becomes a cold exit, and the statements after it are never reached.
+function loopStatements(plan, body, branch): boolean {
     let i = 0;
     while (i < len(body)) {
-        const line = body[i];
-        if (line.kind == "if") {
-            if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1])
-                || !loopStatements(plan, line.args[2])) { return false; }
-        } else if (line.kind == "while") {
-            if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1])) { return false; }
-        } else if (line.kind == "eval") {
-            if (!loopStore(plan, line.args[0])) { return false; }
-        } else if (line.kind == "let" || line.kind == "const" || line.kind == "assign") {
-            if (!loopAssign(plan, line)) { return false; }
-        } else {
-            return loopReject(plan, "contains " + loopStatementName(line.kind));
+        const sizes = loopSizes(plan);
+        if (!loopStatement(plan, body[i])) {
+            if (!plan.wide || !branch) { return false; }
+            // Checked code that continues for a writing function runs under
+            // native callers, which rely on every buffer keeping its size.
+            if (plan.output != "" && !plan.replay && !loopFails(body[i])) { return false; }
+            if (plan.coldReason == "") { plan.coldReason = plan.reason; }
+            plan.reason = "";
+            loopRewind(plan, sizes);
+            push(plan.cold, body[i]);
+            return true;
         }
         i = i + 1;
     }
     return true;
 }
-function integerLoop(plan, condition, body): boolean {
-    if (!loopCondition(plan, condition) || !loopStatements(plan, body)) { return false; }
-    if (len(plan.writes) == 0) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
-    if (len(plan.names) > 64) { return loopReject(plan, "uses more than 64 integer variables"); }
+function loopFails(line): boolean { return line.kind == "eval" && loopCalls(line.args[0], "fail"); }
+// Forget the names and views of a statement that turned out to be cold.
+function loopLists(plan): Array {
+    return list(plan.names, plan.slots, plan.locals, plan.writes, plan.views, plan.appends, plan.fields);
+}
+function loopSizes(plan): Array {
+    const sizes = list(plan.weight);
+    const parts = loopLists(plan);
     let i = 0;
-    while (i < len(plan.views)) {
-        if (contains(plan.appends, loopOwner(plan.views[i]))) {
-            return loopReject(plan, "appends to " + loopOwner(plan.views[i]) + " while reading it");
-        }
+    while (i < len(parts)) {
+        push(sizes, len(parts[i]));
         i = i + 1;
     }
+    return sizes;
+}
+function loopRewind(plan, sizes) {
+    const parts = loopLists(plan);
+    let i = 0;
+    while (i < len(parts)) {
+        while (len(parts[i]) > sizes[i + 1]) { pop(parts[i]); }
+        i = i + 1;
+    }
+    plan.weight = sizes[0];
+}
+function integerLoop(plan, condition, body): boolean {
+    if (!loopCondition(plan, condition) || !loopStatements(plan, body, false)) { return false; }
+    if (len(plan.writes) == 0) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
     return true;
 }
 
 // A for loop over an integer list is analyzed and compiled as this while
-// loop. data and index name the statement's hidden slots, which already hold
-// the evaluated list and the next position.
-function forLoopShape(item, data, index): Array {
+// loop. xs names the evaluated list and index the hidden slot that already
+// holds the next position.
+function forLoopData(item, data): Expr { return Expr(item.offset, "var", item.args[0].ty, data, list()); }
+function forLoopIndex(item): string { return "$for" + text(item.offset); }
+function forLoopShape(item, xs, index): Array {
     const here = item.offset;
-    const xs = Expr(here, "var", item.args[0].ty, data, list());
     const cursor = Expr(here, "var", "Z", index, list());
     const size = Expr(here, "call", "N", "len", list(xs));
     const condition = Expr(here, "binary", "Bool", "<", list(cursor, size));

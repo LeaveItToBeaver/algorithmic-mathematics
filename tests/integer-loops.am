@@ -15,7 +15,7 @@ function boxed(seed: int, stop: int): int {
     let i = 0;
     let value = seed;
     while (i < stop) {
-        // A call rules out speculation. Evaluate exactly the same arithmetic.
+        // An untyped call rules out native code. Evaluate exactly the same arithmetic.
         const term = mix(value, i);
         if (term >= 0) { value = term - 83; }
         else { value = term + 79; }
@@ -23,7 +23,7 @@ function boxed(seed: int, stop: int): int {
     }
     return value;
 }
-function mix(value: int, i: int): int { return (value * 31 + i * 7) % 1000000007; }
+function mix(value, i) { return (value * 31 + i * 7) % 1000000007; }
 
 test differentInputs {
     let n = 0;

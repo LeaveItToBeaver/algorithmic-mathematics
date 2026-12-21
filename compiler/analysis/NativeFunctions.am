@@ -1,0 +1,271 @@
+// A native function takes scalars and read or write access to integer
+// collections, and returns a scalar or nothing.
+//
+// Most have no effects. When a check fails, such a function reports that to
+// its caller, up to checked code, which runs the ordinary function from the
+// start. That gives the same answer or the failure the checked path reports.
+//
+// A function that writes to a buffer, itself or through a call, cannot start
+// over. It continues in its own checked code at the statement that failed and
+// hands the result to its native caller. writes marks these functions. Their
+// calls must be whole statements, so that no later check can repeat them.
+//
+// inlineOnly marks a function with a record parameter. Native code has no
+// form for a record, but a small body can replace the call.
+record NativeFunction(name: string, fn: Fn, writes: boolean, inlineOnly: boolean, let reason: string);
+
+function nativeKind(ty): string {
+    if (integer(ty)) { return "int"; }
+    if (ty == "Bool") { return "flag"; }
+    if (ty == "Unit") { return "none"; }
+    return "real";
+}
+function nativeScalar(ty): boolean { return contains(list("Z", "N", "R", "Bool"), ty); }
+function nativeReason(f, writes): string {
+    if (len(f.alternatives) > 0) { return "has variants to compare"; }
+    if (writes && len(f.post) > 0) { return "writes to a buffer and has an ensures clause"; }
+    let i = 0;
+    while (i < len(f.params)) {
+        const ty = f.params[i].ty;
+        if (!nativeScalar(ty) && !loopViewed(ty)) { return "takes " + loopTyped(ty) + " parameter"; }
+        i = i + 1;
+    }
+    return "";
+}
+function nativePlan(item, natives, refused): IntegerLoop {
+    const f = item.fn;
+    const plan = newPlan(natives, refused, true, f.ty);
+    plan.replay = !item.writes;
+    let i = 0;
+    while (i < len(f.params)) {
+        const param = f.params[i];
+        if (loopViewed(param.ty)) { push(plan.views, Expr(0, "var", param.ty, param.name, list())); }
+        else { loopName(plan, param.name, loopKind(plan, param.ty)); }
+        i = i + 1;
+    }
+    if (!nativeConditions(plan, f.pre) || !loopStatements(plan, f.body, false)) { return plan; }
+    if (len(f.post) > 0) {
+        loopName(plan, "result", loopKind(plan, f.ty));
+        nativeConditions(plan, f.post);
+    }
+    return plan;
+}
+function nativeConditions(plan, tests): boolean {
+    let i = 0;
+    while (i < len(tests)) {
+        if (!loopCondition(plan, tests[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+// Whether statements write to a buffer directly or call one of the writers.
+function nativeWrites(body, writers): boolean {
+    let i = 0;
+    while (i < len(body)) {
+        const line = body[i];
+        if (line.kind == "if" && (nativeWrites(line.args[1], writers) || nativeWrites(line.args[2], writers))) { return true; }
+        if ((line.kind == "while" || line.kind == "for") && nativeWrites(line.args[1], writers)) { return true; }
+        if (line.kind != "if" && line.kind != "while" && line.kind != "for" && line.kind != "set"
+            && len(line.args) > 0 && nativeStores(line.args[0], writers)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+function nativeStores(e, writers): boolean {
+    if (matchesNode(e, "host", "setInt") || loopCalls(e, "std$Arrays$swap")) { return true; }
+    if (e.kind == "call" && contains(writers, e.value)) { return true; }
+    let i = 0;
+    while (i < len(e.args) && !(e.kind == "check" && i == 1)) {
+        if (nativeStores(e.args[i], writers)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+function nativeWriters(functions): Array {
+    const writers = list();
+    let known = -1;
+    while (known != len(writers)) {
+        known = len(writers);
+        let i = 0;
+        while (i < len(functions)) {
+            const f = functions[i];
+            if (f.kind == "function" && !contains(writers, f.name) && nativeWrites(f.body, writers)) { push(writers, f.name); }
+            i = i + 1;
+        }
+    }
+    return writers;
+}
+// Start from every function with a suitable signature and drop those whose
+// body does not qualify until nothing changes. A recursive function is judged
+// on the rest of its body. refused receives the others with their reasons.
+function nativeFunctions(functions, refused): Array {
+    const writers = nativeWriters(functions);
+    let natives = list();
+    let i = 0;
+    while (i < len(functions)) {
+        const f = functions[i];
+        const writes = contains(writers, f.name);
+        if ((f.kind == "function" || f.kind == "algorithm") && (nativeScalar(f.ty) || (f.ty == "Unit" && writes))) {
+            const reason = nativeReason(f, writes);
+            const small = reason != "" && slice(reason, 0, 5) == "takes" && inlineBodyFits(f);
+            const item = NativeFunction(f.name, f, writes, small, reason);
+            if (reason == "" || small) { push(natives, item); }
+            else { push(refused, item); }
+        }
+        i = i + 1;
+    }
+    let settled = false;
+    while (!settled) {
+        settled = true;
+        const kept = list();
+        i = 0;
+        while (i < len(natives)) {
+            const item = natives[i];
+            if (!item.inlineOnly) {
+                const plan = nativePlan(item, natives, refused);
+                item.reason = plan.reason;
+            }
+            if (item.inlineOnly || item.reason == "") { push(kept, item); }
+            else {
+                push(refused, item);
+                settled = false;
+            }
+            i = i + 1;
+        }
+        natives = kept;
+    }
+    return natives;
+}
+
+// The replacement of a call by its body, or the call itself.
+function loopReplace(plan, e, target): Expr {
+    if (!nativeInline(plan, target)) { return e; }
+    const inlined = inlineCall(plan, e, target.fn);
+    push(plan.inlines, e);
+    push(plan.inlines, inlined);
+    return inlined;
+}
+function loopCall(plan, e, kind): boolean {
+    const target = find(plan.natives, e.value);
+    if (target == false) { return loopRefuse(plan, e); }
+    if (target.writes) { return loopReject(plan, "uses " + loopCallee(e) + ", which writes to a buffer, inside an expression"); }
+    const inlined = loopReplace(plan, e, target);
+    if (inlined != e) {
+        plan.depth = plan.depth + 1;
+        const ok = loopScalar(plan, inlined, kind);
+        plan.depth = plan.depth - 1;
+        return ok;
+    }
+    return loopArguments(plan, e, target);
+}
+function loopArguments(plan, e, target): boolean {
+    if (target.inlineOnly) { return loopReject(plan, "calls " + loopCallee(e) + ", which " + target.reason); }
+    plan.calls = true;
+    let i = 0;
+    while (i < len(e.args)) {
+        const param = target.fn.params[i];
+        if (loopViewed(param.ty)) {
+            if (!loopView(plan, e.args[i])) { return false; }
+        } else if (!loopScalar(plan, e.args[i], loopKind(plan, param.ty))) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+// A call that is a whole statement, or the whole value of one.
+function loopWriter(plan, e): boolean {
+    if (e.kind != "call") { return false; }
+    const target = find(plan.natives, e.value);
+    return target != false && target.writes;
+}
+function loopInlined(plan, e): Expr {
+    let i = 0;
+    while (i < len(plan.inlines)) {
+        if (plan.inlines[i] == e) { return plan.inlines[i + 1]; }
+        i = i + 2;
+    }
+    return e;
+}
+// One returned expression, or one buffer write, replaces the call when it is
+// small, does not call itself and names remain available. The write is the
+// last thing the statement does, so a failed check can still repeat it.
+function inlineBodyFits(f): boolean {
+    if (len(f.pre) > 0 || len(f.post) > 0 || len(f.body) != 1) { return false; }
+    const line = f.body[0];
+    if (line.kind == "eval") {
+        let e = line.args[0];
+        if (matchesNode(e, "letIn", "$index")) { e = e.args[1]; }
+        if (!matchesNode(e, "host", "setInt") && !loopCalls(e, "std$Arrays$swap")) { return false; }
+    } else if (line.kind != "return") { return false; }
+    return inlineSize(line.args[0], f.name) <= 40;
+}
+function nativeInline(plan, target): boolean {
+    return plan.depth < 4 && len(plan.names) < 40 && inlineBodyFits(target.fn);
+}
+function inlineSize(e, self): int {
+    if (loopCalls(e, self)) { return 1000; }
+    let size = 1;
+    let i = 0;
+    while (i < len(e.args) && !(e.kind == "check" && i == 1)) {
+        size = size + inlineSize(e.args[i], self);
+        i = i + 1;
+    }
+    return size;
+}
+// Bind each argument once, in order, as in let $1 = arg in body. A variable, a
+// literal, a collection or a record can stand for the parameter directly,
+// because nothing can change it while the expression runs.
+function inlineCall(plan, e, f): Expr {
+    const ids = list();
+    const values = list();
+    const bound = list();
+    let i = 0;
+    while (i < len(e.args)) {
+        const param = f.params[i];
+        let value = e.args[i];
+        if (nativeScalar(param.ty) && value.kind != "var" && value.kind != "literal") {
+            plan.nodes = plan.nodes + 1;
+            const id = "$" + text(plan.nodes);
+            push(bound, Expr(value.offset, "letIn", f.ty, id, list(value)));
+            value = Expr(value.offset, "var", param.ty, id, list());
+        }
+        push(ids, param.name);
+        push(values, value);
+        i = i + 1;
+    }
+    let result = inlineBody(plan, f.body[0].args[0], ids, values);
+    while (len(bound) > 0) {
+        const outer = pop(bound);
+        push(outer.args, result);
+        result = outer;
+    }
+    return result;
+}
+function inlineBody(plan, e, ids, values): Expr {
+    if (e.kind == "var") {
+        let i = len(ids);
+        while (i > 0) {
+            i = i - 1;
+            if (ids[i] == e.value) { return values[i]; }
+        }
+        return e;
+    }
+    if (e.kind == "check") { return Expr(e.offset, "check", e.ty, e.value, list(inlineBody(plan, e.args[0], ids, values), e.args[1])); }
+    if (e.kind == "letIn") {
+        plan.nodes = plan.nodes + 1;
+        const id = "$" + text(plan.nodes);
+        const value = inlineBody(plan, e.args[0], ids, values);
+        push(ids, e.value);
+        push(values, Expr(e.offset, "var", e.args[0].ty, id, list()));
+        const rest = inlineBody(plan, e.args[1], ids, values);
+        pop(ids);
+        pop(values);
+        return Expr(e.offset, "letIn", e.ty, id, list(value, rest));
+    }
+    const args = list();
+    let i = 0;
+    while (i < len(e.args)) {
+        push(args, inlineBody(plan, e.args[i], ids, values));
+        i = i + 1;
+    }
+    return Expr(e.offset, e.kind, e.ty, e.value, args);
+}

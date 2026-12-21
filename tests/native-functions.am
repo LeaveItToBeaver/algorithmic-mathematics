@@ -1,0 +1,240 @@
+// Native functions and calls: scalars, booleans, numbers, buffers, records and
+// recursion. Each result is compared with the checked path, which a call of
+// an untyped function forces, or with a value worked out by hand.
+import std.Arrays
+
+function same(x) { return x; }
+function negativeZero(x: number): boolean { return x == 0 && 1 / x < 0; }
+
+function mix(x: int, i: int): int { return (x * 31 + i) % 1000003; }
+function mixTwin(x: int, i: int): int { return (same(x) * 31 + i) % 1000003; }
+test inlinedHelperAgrees {
+    let a = 7; let b = 7; let i = -300;
+    while (i < 300) { a = mix(a, i * 9973); i += 1; }
+    i = -300;
+    while (i < 300) { b = mixTwin(b, i * 9973); i += 1; }
+    assert(a == b);
+}
+
+function power(base: int, n: uint): int
+    requires(n < 60)
+    ensures(result != 13)
+{
+    if (n == 0) { return 1; }
+    const root = power(base, half(n));
+    if (n % 2 == 0) { return root * root; }
+    return root * root * base;
+}
+function even(n: uint): boolean { if (n == 0) { return true; } return odd(n - 1); }
+function odd(n: uint): boolean { if (n == 0) { return false; } return even(n - 1); }
+test recursionAndContracts {
+
+    assert(power(3, 20) == 3486784401 && power(-7, 3) == -343);
+    assert(even(1000) && !even(777) && odd(5));
+}
+
+// Early returns, a loop over a view and a boolean result.
+function prime(n: int): boolean {
+    if (n < 2) { return false; }
+    let d = 2;
+    while (d * d <= n) {
+        if (n % d == 0) { return false; }
+        d += 1;
+    }
+    return true;
+}
+function largest(xs: Array<int>, start: int): int {
+    let best = start;
+    for (const x of xs) { if (x > best) { best = x; } }
+    return best;
+}
+test earlyReturnsAndViews {
+    let count = 0; let i = 0;
+    while (i < 1000) { if (prime(i)) { count += 1; } i += 1; }
+    assert(count == 168);
+    assert(largest([3, 9, -4], 5) == 9 && largest([], -2) == -2);
+}
+
+// A callee that cannot represent its result, or fails, reruns checked.
+function signed(x: int, by: int): int { let r = x * by; if (r > 100) { r = 100; } return r; }
+test negativeZeroSurvivesCalls {
+    let i = -3; let zeros = 0; let last = 1;
+    while (i < 3) { last = signed(i, 0); if (1 / last == -inf) { zeros += 1; } i += 1; }
+    assert(zeros == 3 && 1 / last == inf);
+}
+
+function wave(x: number, n: int): number {
+    let y: number = x; let i = 0;
+    while (i < n) { y = sqrt(abs(y * 1.5 - i / 4)) + min(y, 0.25) - max(-y, i); i += 1; }
+    return floor(y * 1000) / 1000;
+}
+function waveTwin(x: number, n: int): number {
+    let y: number = x; let i = 0;
+    while (i < n) { y = sqrt(abs(same(y) * 1.5 - i / 4)) + min(y, 0.25) - max(-y, i); i += 1; }
+    return floor(y * 1000) / 1000;
+}
+function rest(a: number, b: number): number { if (a == 77.5) { return 0.0; } return a % b; }
+test numberRemainders {
+    assert(rest(7.5, 2.0) == 1.5 && rest(-7.5, 2.0) == -1.5 && rest(7.5, -2.0) == 1.5);
+    assert(negativeZero(rest(-6.0, 3.0)) && !negativeZero(rest(6.0, -3.0)));
+    assert(rest(1000000000000000.0, 0.7) == same(1000000000000000.0) % 0.7);
+    assert(rest(0.1, 1000000.0) == 0.1);
+}
+function order(a: number, b: number): int {
+    let bits = 0;
+    if (a < b) { bits += 1; }
+    if (a <= b) { bits += 2; }
+    if (a > b) { bits += 4; }
+    if (a >= b) { bits += 8; }
+    if (a == b) { bits += 16; }
+    if (a != b) { bits += 32; }
+    if (!(a < b)) { bits += 64; }
+    if (!(a == b)) { bits += 128; }
+    return bits;
+}
+function lower(a: number, b: number): number { if (a == 77.5) { return 0.0; } return min(a, b); }
+function upper(a: number, b: number): number { if (a == 77.5) { return 0.0; } return max(a, b); }
+test numbersMatchTheCheckedPath {
+    let i = 0;
+    while (i < 40) { assert(wave(i * 0.75 - 9.5, i) == waveTwin(i * 0.75 - 9.5, i)); i += 1; }
+    assert(order(1.5, 2.5) == 163 && order(2.5, 1.5) == 236 && order(2.5, 2.5) == 90);
+    assert(lower(-0.5, 2.5) == -0.5 && upper(-0.5, 2.5) == 2.5);
+    assert(negativeZero(lower(0.0, -0.0)) && negativeZero(lower(-0.0, 0.0)) && !negativeZero(upper(-0.0, 0.0)));
+}
+test unorderedComparisonsInsideALoop {
+    // A declared number is finite, so NaN only appears inside expressions.
+    let i = 0; let seen = 0;
+    while (i < 4) {
+        const z: number = i - 1.0;
+        if (z / z == z / z) { seen += 1; }
+        if (z / z != z / z) { seen += 10; }
+        if (!(z / z < 2.0) && !(z / z >= 2.0)) { seen += 100; }
+        if (max(z / z, 1.0) == 1.0) { seen += 1000; }
+        i += 1;
+    }
+    assert(seen == 3113);
+}
+function wholePart(x: number): int { return floor(x); }
+test integersFromNumbers {
+    let i = 0; let total = 0;
+    while (i < 9) {
+        const q: int = floor(i / 2) + min(i, 4) - max(i, 6);
+        total += q + wholePart(i * 0.5 - 2.25);
+        i += 1;
+    }
+    assert(total == 16 + 26 - 57 + -7);
+    // The sum of two negative zeros is one, and any other sum is not.
+    let k = -1; let count = 0;
+    while (k < 2) {
+        const both = k * 0 + k * 0;
+        const one = k * 0 + 0;
+        if (1 / both == -inf) { count += 1; }
+        if (1 / one == -inf) { count += 10; }
+        k += 1;
+    }
+    assert(count == 1);
+}
+
+record Grid(cells: IntBuffer, wide: int);
+function at(g: Grid, x: int, y: int): int { return g.cells[y * g.wide + x]; }
+function put(g: Grid, x: int, y: int, v: int): void { g.cells[y * g.wide + x] = v; }
+function add(g: Grid, x: int, y: int, v: int): void { g.cells[y * g.wide + x] += v; }
+test recordHelpers {
+    const g = Grid(Arrays.filled(12, 1), 4);
+    let y = 0;
+    while (y < 3) {
+        let x = 0;
+        while (x < 4) {
+            put(g, x, y, at(g, x, y) + x * y);
+            add(g, x, y, x);
+            x += 1;
+        }
+        y += 1;
+    }
+    assert(encode(Arrays.toInts(g.cells)) == "[1,2,3,4,1,3,5,7,1,4,7,10]");
+}
+
+// The second write produces negative zero for some inputs, so the function
+// continues in checked code after its first write. Nothing may run twice.
+function record2(b: IntBuffer, i: int, x: int): int {
+    b[0] += 1;
+    b[i] = x * 0;
+    let k = 0;
+    while (k < 3) { b[4] += k; k += 1; }
+    b[1] += 1;
+    return x * 0;
+}
+function through(b: IntBuffer, i: int, x: int): int {
+    b[5] += 1;
+    const r = record2(b, i, x);
+    b[6] += 1;
+    if (x == 2) { return r; }
+    return record2(b, i, x);
+}
+test writesHappenOnce {
+    const b = Arrays.filled(8, 0);
+    let x = -3; let negative = 0; let r = 0;
+    while (x < 4) {
+        r = through(b, 2, x);
+        if (1 / r == -inf) { negative += 1; }
+        x += 1;
+    }
+    assert(encode(Arrays.toInts(b)) == "[13,13,0,0,39,7,7,0]");
+    assert(negative == 3);
+}
+function touch(b: IntBuffer): int { b[7] += 1; return 1; }
+test aWriteInsideAnExpressionHappensOnce {
+    // The product is negative zero after the call has already written.
+    const b = Arrays.filled(8, 0);
+    let k = -3; let last = 1;
+    while (k < 1) { last = touch(b) * (k * 0) * 1; k += 1; }
+    assert(b[7] == 4 && last == 0);
+}
+function exchange(a: IntBuffer, b: IntBuffer, i: int): boolean {
+    const held = a[i];
+    a[i] = b[i];
+    b[i] = held;
+    Arrays.swap(a, 0, i);
+    return a[0] > a[i];
+}
+test aliasesInsideAWriter {
+    const a = Arrays.range(0, 6); const b = Arrays.filled(6, 9); const c = Arrays.filled(6, 0);
+    let i = 0; let wins = 0;
+    while (i < 6) { c[i] = a[i]; i += 1; }
+    i = 0;
+    while (i < 6) {
+        if (exchange(c, b, i)) { wins += 1; }
+        if (exchange(c, c, i)) { wins += 1; }
+        i += 1;
+    }
+    assert(encode(Arrays.toInts(b)) == "[0,1,2,3,4,5]" && encode(Arrays.toInts(c)) == "[9,9,9,9,9,9]" && wins == 0);
+}
+
+// Rare statements leave native code and the loop enters it again.
+function scan(xs: Array<int>, stop: int): int {
+    let i = 0; let total = 0; let notes = "";
+    while (i < len(xs)) {
+        total += xs[i];
+        if (xs[i] % 10 == 9) { notes = notes + text(i) + ","; }
+        if (total > stop) { return total + len(notes) * 1000; }
+        i += 1;
+    }
+    return total + len(notes) * 1000;
+}
+test coldBranches {
+    const xs = Arrays.range(0, 40);
+    assert(scan(xs, 100000) == 780 + 11000);
+    assert(scan(xs, 100) == 105 + 2000);
+}
+test coldBranchMayGrowAViewedBuffer {
+    const b = Arrays.filled(2, 1);
+    let i = 0;
+    while (i < len(b)) {
+        if (len(b) < 200 && i % 3 == 0) { Arrays.appendInt(b, i); }
+        b[i] += 1;
+        i += 1;
+    }
+    let total = 0;
+    for (const v of Arrays.toInts(b)) { total += v; }
+    assert(len(b) == 3 && total == 5);
+}

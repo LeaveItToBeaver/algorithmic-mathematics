@@ -1,44 +1,81 @@
 // Linux AMD64 native regions. A region is a loop together with the loops
-// nested in it, with integer variables in stack slots addressed by rbp. Each
-// statement commits its effect last: a store or an append is its final
-// instruction and an assignment its final write. A failed check jumps to the
-// statement's stub, which names where the checked code resumes. The shared
-// bail boxes the integers the region may have changed and resumes there, at a
-// statement that has not changed anything yet. The checked code then runs the
-// rest of that loop, and later loops enter their regions again.
+// nested in it. Each statement commits its effect last: a store or an append
+// is its final instruction and an assignment its final write. A failed check
+// jumps to the statement's stub, which names where the checked code resumes.
+// The shared bail boxes the values the region may have changed and resumes
+// there, at a statement that has not changed anything yet. The checked code
+// runs that statement and enters the region again from a later iteration.
 
 // Each statement's checks share one stub. It resumes at the statement in the
-// checked code, or at the header of a nested loop for its condition.
+// checked code, or at the header of a nested loop for its condition. A native
+// function has a single failure exit instead.
 function xLoopBlock(c, plan, body, stubs) {
     let i = 0;
     while (i < len(body)) {
         const line = body[i];
-        const slow = xStub(c, stubs, xResume(c, line));
+        let slow = plan.failed;
+        if (slow == "") { slow = xStub(c, stubs, xResume(c, line)); }
+        if (contains(plan.cold, line)) {
+            // The rest of the block is unreachable from here.
+            xJump(c, "e9", slow);
+            return 0;
+        }
         if (line.kind == "if") {
             const other = xLabel(c);
             const done = xLabel(c);
             xLoopGuard(c, plan, line.args[0], slow, other);
             xLoopBlock(c, plan, line.args[1], stubs);
-            xJump(c, "e9", done);
+            if (len(line.args[2]) > 0) { xJump(c, "e9", done); }
             xMark(c, other);
             xLoopBlock(c, plan, line.args[2], stubs);
             xMark(c, done);
         } else if (line.kind == "while") {
-            const head = xLabel(c);
-            const done = xLabel(c);
-            xMark(c, head);
-            xLoopGuard(c, plan, line.args[0], slow, done);
-            xLoopBlock(c, plan, line.args[1], stubs);
-            xJump(c, "e9", head);
-            xMark(c, done);
+            xLoopNested(c, plan, line.args[0], line.args[1], slow, stubs);
+        } else if (line.kind == "for") {
+            const index = forLoopIndex(line);
+            const shape = forLoopShape(line, line.args[0], index);
+            push(c.lines, "31c0"); // xor eax,eax
+            xPut(c, plan, index);
+            xLoopNested(c, plan, shape[0], shape[1], slow, stubs);
         } else if (line.kind == "eval") {
             xLoopEffect(c, plan, line.args[0], slow);
+        } else if (line.kind == "return") {
+            // A writing callee has already returned the word to pass on.
+            if (loopWriter(plan, line.args[0])) { xLoopCall(c, plan, line.args[0], "none", slow, true); }
+            else if (plan.output != "Unit") { xLoopScalar(c, plan, line.args[0], nativeKind(plan.output), slow); }
+            xJump(c, "e9", plan.exit);
+            return 0;
+        } else if (loopWriter(plan, line.args[0])) {
+            const kind = xSlotOf(plan, line.value).kind;
+            xLoopCall(c, plan, line.args[0], kind, slow, true);
+            if (kind == "int") {
+                // The call cannot be repeated. A negative zero continues in
+                // the checked code after this statement.
+                const sign = xLabel(c);
+                push(c.lines, "4883f801"); // cmp rax,1 overflows only for the INT64_MIN sentinel
+                xJump(c, "0f80", sign);
+                push(plan.signs, sign);
+                push(plan.signs, line.value);
+                push(plan.signs, xResume(c, line.args));
+            }
+            if (kind == "real") { xPutReal(c, plan, line.value); }
+            else { xPut(c, plan, line.value); }
         } else {
-            xLoopValue(c, plan, line.args[0], slow);
-            xLoopSlot(c, plan, "488985", line.value);
+            xLoopStoreName(c, plan, line.value, line.args[0], slow);
         }
         i = i + 1;
     }
+    return 0;
+}
+// Test at the bottom, so that each iteration takes one branch.
+function xLoopNested(c, plan, condition, body, slow, stubs) {
+    const again = xLabel(c);
+    const done = xLabel(c);
+    xLoopGuard(c, plan, condition, slow, done);
+    xMark(c, again);
+    xLoopBlock(c, plan, body, stubs);
+    xLoopBranch(c, plan, condition, slow, again, true);
+    xMark(c, done);
 }
 function xStub(c, stubs, resume): string {
     const stub = xLabel(c);
@@ -49,32 +86,40 @@ function xStub(c, stubs, resume): string {
 function xConstants(c) {
     push(c.lines, "49b8ffffffffffff1f0049b9feffffffffff3f00"); // MAX_SAFE_INTEGER and twice that
 }
-function xLoopRestore(c, bytes) {
-    // An exceptional subexpression may have saved outer operands on rsp.
-    push(c.lines, "4889ec4881c4"); // mov rsp,rbp / add rsp,bytes
-    push(c.lines, "#" + text(bytes));
+// Give back the caller's registers and the stack. An exceptional
+// subexpression may have saved outer operands on rsp.
+function xLoopRestore(c, plan) {
+    xSave(c, plan, xLoads());
+    push(c.lines, "4889ec"); // mov rsp,rbp
+    xWord(c, "4881c4", plan.words); // add rsp,bytes
 }
 // The checked code reads outer variables from the frame. After a bail it may
 // also read the variables the region declares.
 function xBoxNames(c, plan, declared) {
-    // Spill both before the first runtime call, on success and on bail.
-    if (len(plan.appends) == 0) {
-        if (len(plan.names) > 0) { xWord(c, "4c8995", 0); }
-        if (len(plan.names) > 1) { xWord(c, "4c899d", 1); }
-    }
     let i = 0;
     while (i < len(plan.names)) {
-        const id = plan.names[i];
-        // A compound store recomputes $index when its statement resumes.
-        if (contains(plan.writes, id) || (declared && id != "$index" && contains(plan.locals, id))) {
-            xLoopSlot(c, plan, "488bbd", id); // mov rdi,[rbp+slot]
-            xOp(c, "box_i64");
+        const slot = plan.slots[i];
+        const id = slot.id;
+        // Names that start with $ belong to one statement, which computes
+        // them again when it resumes. A native function owns all its names.
+        if (contains(plan.writes, id) || (declared && id[0] != "$" && (plan.output != "" || contains(plan.locals, id)))) {
+            if (slot.kind == "real") {
+                xWord(c, "f20f1085", slot.place); // movsd xmm0,[rbp+slot]
+                xOp(c, "box_f64");
+            } else {
+                xWord(c, "488bbd", slot.place); // mov rdi,[rbp+slot]
+                if (slot.kind == "int") { xOp(c, "box_i64"); }
+                else { xOp(c, "box_flag"); }
+            }
             xSlot(c, "store", id);
         }
         i = i + 1;
     }
 }
-function xBail(c, plan, stubs, bytes) {
+// Every failed check records where the checked code continues and shares one
+// way there. A writing call that returned negative zero continues after its
+// statement, with that value in the variable.
+function xBail(c, plan, stubs, loop) {
     const bail = xLabel(c);
     let i = 0;
     while (i < len(stubs)) {
@@ -85,13 +130,36 @@ function xBail(c, plan, stubs, bytes) {
         i = i + 2;
     }
     xMark(c, bail);
+    xContinue(c, plan, loop, "");
+    i = 0;
+    while (i < len(plan.signs)) {
+        xMark(c, plan.signs[i]);
+        push(c.lines, "488d05");
+        push(c.lines, "@" + plan.signs[i + 2]);
+        xContinue(c, plan, loop, plan.signs[i + 1]);
+        i = i + 3;
+    }
+}
+// rax holds the address where the checked code continues.
+function xContinue(c, plan, loop, id) {
     push(c.lines, "4889ec"); // mov rsp,rbp discards operands of the failed statement
     xWord(c, "488985", xResumeSlot(plan));
+    xSpill(c, plan);
+    if (plan.output != "") { xContinueFunction(c, plan, id); return 0; }
+    xInt(c, "bail", loop);
     xBoxNames(c, plan, true);
+    xStoreSign(c, id);
     xWord(c, "488b85", xResumeSlot(plan));
-    push(c.lines, "4881c4"); // add rsp,bytes
-    push(c.lines, "#" + text(bytes));
+    xLoopRestore(c, plan);
     push(c.lines, "ffe0"); // jmp rax
+    return 0;
+}
+function xStoreSign(c, id) {
+    if (id == "") { return 0; }
+    xRealLiteral(c, "-0");
+    xOp(c, "box_f64");
+    xSlot(c, "store", id);
+    return 0;
 }
 // An outer variable, or a record field the region reads.
 function xLoadName(c, plan, id) {
@@ -105,51 +173,92 @@ function xLoadName(c, plan, id) {
     }
     xSlot(c, "load", id);
 }
-// start is the loop's header in the checked code and end its exit.
-function xIntegerLoop(c, condition, body, start, end) {
-    const plan = newIntegerLoop();
-    if (!integerLoop(plan, condition, body)) { return; }
+function xUnbox(c, plan, slot) {
+    xLoadName(c, plan, slot.id);
+    if (slot.kind == "real") {
+        xOp(c, "unbox_f64");
+        xWord(c, "f20f1185", slot.place); // movsd [rbp+slot],xmm0
+        return 0;
+    }
+    if (slot.kind == "int") { xOp(c, "unbox_i64"); }
+    else {
+        xOp(c, "condition");
+        push(c.lines, "89c0"); // mov eax,eax (zero extends)
+    }
+    xWord(c, "488985", slot.place); // mov [rbp+slot],rax
+    return 0;
+}
+// start is the loop's header in the checked code and end its exit. Returns
+// the label that enters the region, or an empty string without one.
+function xIntegerLoop(c, condition, body, start, end): string {
+    const plan = newPlan(c.natives, list(), true, "");
+    if (!integerLoop(plan, condition, body)) { return ""; }
+    const enter = xLabel(c);
     const slow = xLabel(c);
-    const header = xLabel(c);
+    const again = xLabel(c);
     const commit = xLabel(c);
     const stubs = list();
-    // xFunction saves the caller's rbp. Keep the stack 16-byte aligned.
-    const bytes = half(xLoopWords(plan) + 1) * 16;
-    push(c.lines, "4881ec");
-    push(c.lines, "#" + text(bytes));
+    c.serial = c.serial + 1;
+    const loop = c.serial;
+    // xFunction saves the caller's rbp. An even count of words keeps the
+    // stack 16-byte aligned.
+    xAllocate(plan, list());
+    xMark(c, enter);
+    xWord(c, "4881ec", plan.words);
     push(c.lines, "4889e5"); // mov rbp,rsp
+    xSave(c, plan, xSaves());
     let i = 0;
     while (i < len(plan.names)) {
-        const id = plan.names[i];
-        if (contains(plan.locals, id)) {
+        const slot = plan.slots[i];
+        if (contains(plan.locals, slot.id)) {
             // A bail boxes declared variables, possibly before they are set.
-            xLoopSlot(c, plan, "48c785", id); // mov qword [rbp+slot],0
+            xWord(c, "48c785", slot.place); // mov qword [rbp+slot],0
             push(c.lines, "#0");
         } else {
-            xLoadName(c, plan, id);
-            xOp(c, "unbox_i64");
-            push(c.lines, "4883f801"); // cmp rax,1 overflows only for the INT64_MIN sentinel
-            xJump(c, "0f80", slow);
-            xWord(c, "488985", i);
+            xUnbox(c, plan, slot);
+            if (slot.kind == "int") {
+                push(c.lines, "4883f801"); // cmp rax,1 overflows only for the INT64_MIN sentinel
+                xJump(c, "0f80", slow);
+            }
         }
         i = i + 1;
     }
     xViews(c, plan, slow);
-    // Load the cache only after all entry checks and runtime calls.
-    if (len(plan.appends) == 0) {
-        if (len(plan.names) > 0) { xWord(c, "4c8b95", 0); }
-        if (len(plan.names) > 1) { xWord(c, "4c8b9d", 1); }
+    if (plan.calls) {
+        xOp(c, "depth");
+        push(c.lines, "4989c4"); // mov r12,rax
     }
+    // Load registers only after all entry checks and runtime calls.
+    xReload(c, plan);
     xConstants(c);
-    xMark(c, header);
-    xLoopGuard(c, plan, condition, xStub(c, stubs, start), commit);
+    const header = xStub(c, stubs, start);
+    xLoopGuard(c, plan, condition, header, commit);
+    xMark(c, again);
     xLoopBlock(c, plan, body, stubs);
-    xJump(c, "e9", header);
+    xLoopBranch(c, plan, condition, header, again, true);
     xMark(c, commit);
+    xSpill(c, plan);
     xBoxNames(c, plan, false);
-    xLoopRestore(c, bytes);
+    xLoopRestore(c, plan);
     xJump(c, "e9", end);
-    xBail(c, plan, stubs, bytes);
+    xBail(c, plan, stubs, loop);
     xMark(c, slow);
-    xLoopRestore(c, bytes);
+    xInt(c, "bail", loop);
+    xLoopRestore(c, plan);
+    push(c.loops, enter);
+    push(c.loops, loop);
+    return enter;
+}
+// The end of a checked iteration. A loop with a region soon enters it again.
+function xLoopAgain(c, enter, start) {
+    let i = 0;
+    while (enter != "" && i < len(c.loops)) {
+        if (c.loops[i] == enter) {
+            xInt(c, "retry", c.loops[i + 1]);
+            push(c.lines, "85c0"); // test eax,eax
+            xJump(c, "0f85", enter);
+        }
+        i = i + 2;
+    }
+    xJump(c, "e9", start);
 }

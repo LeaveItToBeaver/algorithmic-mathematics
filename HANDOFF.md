@@ -24,6 +24,18 @@
 
 **Next work.** Investigate [tail latency and the Node ranking gap](#what-remains-and-how-to-continue) before setting a new milestone. Keep earlier experiments as historical baselines.
 
+### Structure without a speed cliff · 2026-12-21
+
+**Problem.** Moving the body of a native loop into a helper took it from 20 ms to about 1 s. The same happened with a `number` variable, a record accessor, recursion, an early `return` or one rare `print`. A single negative zero left the rest of a loop on the boxed path. Clear code was the slow code.
+
+**What shipped.** [Native functions](docs/native.md#native-functions), inlining, `number` and `boolean` values, cold branches, re-entry after a failed check, register allocation by use and a faster boxed path. Checks, contracts, failure messages and the recursion limit are unchanged.
+
+**Evidence.** The [function tests](tests/native-functions.am) and a [differential fuzzer](docs/native.md#fuzzing-both-backends) run on both targets. Planted bugs in calls, saved registers, resumption, inlining, NaN and the sign of zero were caught by one of the two. Restoring r8 and r9 after a writer continues is the exception: removing it was not detected, because wrong bounds happened to fail safely. See [the measurements](benchmarks/README.md#calls-records-and-numbers).
+
+**What remains on the boxed path.** Strings and arrays of strings, which is most of the compiler and the CLI examples. Then record field writes, records and arrays created in a loop, `^`, nested `for` loops, calls to algorithms with variants, and a writing call used inside a condition or expression. The Rust, Python and Wasm targets do not use this work.
+
+**Next experiment.** Give strings a native view, starting with `s[i]`, `len(s)` and comparison of one character, and measure the lexer. Checked dispatch still runs the reference on every call.
+
 ## Goal
 
 Make clear, familiar code useful for real programs. Let developers add explicit types, contracts and faster implementations while keeping observable results and safety checks. Keep the native compiler able to rebuild itself. [DESIGN.md](docs/DESIGN.md) defines the longer-term principles and [AGENTS.md](AGENTS.md) covers contribution and bootstrap rules.

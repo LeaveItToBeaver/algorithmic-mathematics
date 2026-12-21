@@ -2,9 +2,15 @@
 // executable section for the static linker. No code is generated at run time.
 #include "value.hpp"
 #include <cstdint>
+#include <cstring>
+#include <sys/resource.h>
 using namespace am;
 #include <unordered_map>
 #include <unordered_set>
+// Checked code between native frames does not count them, so also bound the
+// machine stack. A native frame takes less than 700 bytes.
+static char* stackFloor;
+static bool stackLeft(size_t bytes) { char here; return &here>stackFloor+bytes; }
 extern "C" void am_entry();
 asm(".pushsection .amtext,\"ax\",@progbits\n"
     ".balign 4096\n.global am_entry\nam_entry:\n"
@@ -12,6 +18,12 @@ asm(".pushsection .amtext,\"ax\",@progbits\n"
 
 int main(int argc, char** argv) {
     for (int i=1;i<argc;++i) args.emplace_back(argv[i]);
+    // Leave a quarter of the stack to the runtime and the host library.
+    rlimit limit{};
+    size_t bytes=8u<<20;
+    if (!getrlimit(RLIMIT_STACK,&limit) && limit.rlim_cur!=RLIM_INFINITY) bytes=min<size_t>(limit.rlim_cur,bytes);
+    char here;
+    stackFloor=&here-bytes/4*3;
     am_entry();
     if (!frames.empty() || !stack.empty()) fail("unbalanced function return");
 }
@@ -163,9 +175,22 @@ static Handle& intBuffer(unsigned slot) {
     if (!handle || (*handle)->type!="IntBuffer") fail("expected IntBuffer");
     return *handle;
 }
+static constexpr size_t frameLimit=8192;
+// Write the base, the count and the address of a collection to view. The
+// caller must keep the owner alive and exclude resizing during use.
+static bool viewWords(const Value& v, bool buffer, int64_t* view) {
+    auto handle=get_if<Handle>(&v);
+    auto list=get_if<List>(&v);
+    if (buffer ? !handle || (*handle)->type!="IntBuffer" : !list || !(*list)->packed()) return false;
+    const Words& words=buffer ? (*handle)->words : (*list)->words;
+    view[0]=reinterpret_cast<int64_t>(words.data());
+    view[1]=static_cast<int64_t>(words.size());
+    view[2]=buffer ? reinterpret_cast<int64_t>(handle->get()) : reinterpret_cast<int64_t>(list->get());
+    return true;
+}
 extern "C" {
 void rt_enter() {
-    if (frames.size()>=8192) fail("recursion limit exceeded");
+    if (frames.size()>=frameLimit || !stackLeft(0)) fail("recursion limit exceeded");
     frames.push_back(locals.size());
 }
 void rt_leave() {
@@ -191,21 +216,65 @@ void rt_store(unsigned slot) {
 int64_t rt_unbox_i64() { return pack(num(take())); }
 // The emitter passes a literal below 2^32 or a safe integer it has checked.
 void rt_box_i64(int64_t value) { stack.emplace_back(static_cast<double>(value)); }
-// System V returns the base in rax and the count in rdx. The caller must
-// keep the owner in its frame and exclude resizing and calls during use.
-struct WordView { int64_t* data; size_t size; };
-WordView rt_view_i64(unsigned buffer) {
-    auto owner=take();
-    if (buffer) {
-        auto handle=get_if<Handle>(&owner);
-        if (!handle || (*handle)->type!="IntBuffer") fail("expected IntBuffer");
-        auto& words=(*handle)->words;
-        return {words.data(),words.size()};
-    }
-    auto xs=arrayOf(owner);
-    if (!xs->packed()) fail("expected an integer snapshot");
-    return {xs->words.data(),xs->words.size()};
+double rt_unbox_f64() { return num(take()); }
+void rt_box_f64(double value) { stack.emplace_back(value); }
+void rt_box_flag(int value) { give(value!=0); }
+// Calls that remain before the recursion limit. Native code counts down.
+int64_t rt_depth() {
+    char here;
+    const int64_t room=(&here-stackFloor)/700;
+    return min(static_cast<int64_t>(frameLimit-frames.size()),room);
 }
+// Copy the arguments of a native function from the value stack to words, the
+// last one first, and return the remaining depth. A value without a native
+// form returns zero and leaves the call to checked code.
+int64_t rt_args_native(int64_t* words, const char* kinds) {
+    const size_t n=strlen(kinds);
+    if (n>stack.size()) fail("insufficient arguments");
+    for (size_t i=n;i-->0;) {
+        const Value& v=stack[stack.size()-n+i];
+        switch (kinds[i]) {
+        case 'i': if ((*words++=pack(num(v)))==INT64_MIN) return 0; break;
+        case 'r': { const double d=num(v); memcpy(words++,&d,8); break; }
+        case 'f': *words++=boolean(v); break;
+        default:
+            if (!viewWords(v,kinds[i]=='b',words)) return 0;
+            words+=3;
+        }
+    }
+    return rt_depth();
+}
+void rt_return_native(unsigned count, int64_t word, unsigned kind) {
+    stack.resize(stack.size()-count);
+    double d=static_cast<double>(word);
+    if (kind==1) memcpy(&d,&word,8);
+    if (kind==0) d=unpack(word);
+    if (kind==2) give(word!=0);
+    else if (kind==3) give(monostate{});
+    else stack.emplace_back(d);
+}
+// A region that leaves native code runs one checked iteration before it is
+// entered again. When it keeps leaving, wait for up to three more.
+struct Retry { unsigned char wait=0, left=0; };
+static vector<Retry> retries;
+void rt_bail(unsigned loop) {
+    if (loop>=retries.size()) retries.resize(size_t(loop)+1);
+    auto& r=retries[loop];
+    r.left=r.wait;
+    r.wait=min(r.wait*2+1,3);
+}
+int rt_retry(unsigned loop) {
+    if (loop>=retries.size()) return 1;
+    auto& r=retries[loop];
+    if (!r.left) return 1;
+    --r.left;
+    return 0;
+}
+void rt_view_i64(unsigned buffer, int64_t* view) {
+    if (!viewWords(take(),buffer,view)) fail(buffer ? "expected IntBuffer" : "expected an integer snapshot");
+}
+void rt_box_buffer(Collection* owner) { give(owner->shared_from_this()); }
+void rt_box_list(Array* owner) { give(owner->shared_from_this()); }
 // A native region appends only to buffers it does not view. Before entering,
 // it pushes each appended and viewed buffer pair to rule out aliases.
 int rt_alias_i64() {
@@ -379,8 +448,13 @@ void rt_half() { give(floor(num(take())/2)); }
 void rt_sqrt() { give(sqrt(num(take()))); }
 void rt_abs() { give(abs(num(take()))); }
 void rt_floor() { give(floor(num(take()))); }
-void rt_min() { double y=num(take()); give(min(num(take()),y)); }
-void rt_max() { double y=num(take()); give(max(num(take()),y)); }
+// As in JavaScript, NaN wins and negative zero is below zero.
+static double least(double x, double y) {
+    if (isnan(x) || isnan(y)) return x+y;
+    return x<y || (x==y && signbit(x)) ? x : y;
+}
+void rt_min() { double y=num(take()); give(least(num(take()),y)); }
+void rt_max() { double y=num(take()); give(-least(-num(take()),-y)); }
 static bool lessWord(int64_t a,int64_t b) { return unpack(a)<unpack(b); }
 void rt_sorted() {
     auto copy=make_shared<Array>(*arrayOf(take()));

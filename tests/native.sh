@@ -95,6 +95,25 @@ reject 'index out of bounds: 3' run invalid.am
 echo 'import std.Arrays function main(){const b=Arrays.filled(3,7);let i=0;while(i<4){Arrays.swap(b,0,i);i+=1;}}' > invalid.am
 reject 'index out of bounds: 3' run invalid.am
 am test "$root/tests/native-regions.am"
+am test "$root/tests/native-functions.am"
+# A helper is as native as the loop that calls it. Its failures come from the
+# checked code: after the first write, before it, and at the recursion limit.
+echo 'function mix(x:int,i:int):int{return (x*31+i)%1009;}function main(){let x=1;let i=0;while(i<9){x=mix(x,i);i+=1;}print(x);}' > helper.am
+native ./third helper.am x64 > helper.obj
+awk '/^:fn_/ { active=($0==":fn_main") } active && /^@fn_mix$/ { calls++ } END { exit calls!=1 }' helper.obj
+echo 'import std.Arrays function step(b:IntBuffer,i:int):void{b[0]+=1;b[i]=5;b[1]+=1;}function main(){const b=Arrays.filled(4,0);let i=2;while(i<9){step(b,i);i+=1;}}' > invalid.am
+reject 'index out of bounds: 4' run invalid.am
+echo 'function f(n:int):int requires(n>0){return n;}function main(){let i=3;let s=0;while(i>-3){s+=f(i);i-=1;}print(s);}' > invalid.am
+reject 'f failed requires #1' run invalid.am
+echo 'function f(n:int):int ensures(result<4){return n+1;}function main(){let i=0;let s=0;while(i<9){s+=f(i);i+=1;}print(s);}' > invalid.am
+reject 'f failed ensures #1' run invalid.am
+# Continuing a writer in checked code must leave the range checks intact.
+echo 'import std.Arrays function zero(b:IntBuffer,x:int):int{b[0]+=1;return x*0;}function main(){const b=Arrays.filled(1,0);let i=-1;let s=94906267;while(i<1){let z=zero(b,i);s=s*s;i+=1;}print(s);}' > invalid.am
+reject 'safe range' run invalid.am
+echo 'function down(n:int):int{if(n==0){return 0;}return 1+down(n-1);}function main(){print(down(8000));print(down(9000));}' > invalid.am
+reject 'recursion limit exceeded' run invalid.am
+echo 'import std.Arrays function a(b:IntBuffer,n:int):int{b[0]=0*-1;const v=b[0];return c(b,n+1)+v;}function c(b:IntBuffer,n:int):int{return a(b,n);}function main(){print(a(Arrays.filled(2,0),0));}' > invalid.am
+reject 'recursion limit exceeded' run invalid.am
 # Both spatial implementations append natively, as does Arrays.filled. The
 # contact loop in Collisions.settle reads record fields and swaps natively.
 native ./third "$root/examples/arena/collide.am" x64 "$sdk/std/index" > collide.obj
@@ -113,7 +132,7 @@ for fn in pay shop longWaits; do
         active && /^@rt_view_i64$/ { count++ } END { exit count==0 }' town.obj
 done
 am loops "$root/examples/town/Town.am" > town.loops
-[ "$(grep -c ': native integer loop$' town.loops)" = 4 ]
+[ "$(grep -c ': native integer loop' town.loops)" = 5 ]
 [ "$(am run "$root/examples/town/Town.am" | sed -n 2p)" = 'Meals sold per day [29488,29800,29519,29292,29077,28792,28779]' ]
 # Each rejected shape names its first reason, and the report is not an error.
 cat > explain.am <<'EOF'
@@ -133,14 +152,14 @@ EOF
 am loops explain.am > explain.out
 grep -Fx 'explain.am:2:31: checked loop: calls print' explain.out >/dev/null
 grep -Fx 'explain.am:3:39: native integer loop' explain.out >/dev/null
-grep -Fx 'explain.am:4:39: checked loop: divides with /, which produces a number rather than an integer' explain.out >/dev/null
+grep -Fx 'explain.am:4:39: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:5:58: native integer loop' explain.out >/dev/null
-grep -Fx 'explain.am:6:43: checked loop: tests the boolean go instead of an integer comparison' explain.out >/dev/null
+grep -Fx 'explain.am:6:43: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:7:39: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:8:53: checked loop: appends to x while reading it' explain.out >/dev/null
 grep -Fx 'explain.am:9:47: checked loop: contains a nested for loop' explain.out >/dev/null
 grep -Fx 'explain.am:9:64: native integer loop' explain.out >/dev/null
-grep -Fx 'explain.am:10:31: checked loop: contains a return statement' explain.out >/dev/null
+grep -Fx 'explain.am:10:31: native integer loop, except a branch that contains a return statement' explain.out >/dev/null
 grep -Fx 'explain.am:10:50: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:12:59: native integer loop' explain.out >/dev/null
 [ "$(am run explain.am)" = '0

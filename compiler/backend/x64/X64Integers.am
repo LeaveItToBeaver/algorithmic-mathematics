@@ -1,22 +1,10 @@
-// Integer expressions and conditions inside a native region (X64Regions.am).
-// rax = result, rcx = right operand, rdx/rsi = scratch, r8/r9 = range bounds.
-// Every check jumps to slow, the stub of the statement being evaluated.
-function xLoopSlot(c, plan, op, id) {
-    let i = 0;
-    while (i < len(plan.names) && plan.names[i] != id) { i = i + 1; }
-    if (i == len(plan.names)) { fail("missing integer loop slot " + id); }
-    // The first two names normally include the induction variable. Only
-    // cache in call-free regions. Runtime appends can clobber r10 and r11.
-    if (len(plan.appends) == 0 && i < 2) {
-        if (i == 0 && op == "488b85") { push(c.lines, "4c89d0"); return; } // rax = r10
-        if (i == 1 && op == "488b85") { push(c.lines, "4c89d8"); return; } // rax = r11
-        if (i == 0 && op == "488b8d") { push(c.lines, "4c89d1"); return; } // rcx = r10
-        if (i == 1 && op == "488b8d") { push(c.lines, "4c89d9"); return; } // rcx = r11
-        if (i == 0 && op == "488985") { push(c.lines, "4989c2"); return; } // r10 = rax
-        if (i == 1 && op == "488985") { push(c.lines, "4989c3"); return; } // r11 = rax
-    }
-    xWord(c, op, i);
-}
+// Integer expressions in native code. The result is in rax. Every check jumps
+// to slow, the stub of the statement being evaluated.
+//
+// Native integers have no negative zero. An operation that would produce one
+// fails its check, unless nothing can observe the sign: exact is false for an
+// operand of a comparison, an index, or a sum with an operand that is not
+// negative zero itself.
 function xCheckMagnitude(c, slow) {
     // Unsigned (result + MAX_SAFE_INTEGER) <= 2 * MAX_SAFE_INTEGER.
     push(c.lines, "498d14004c39ca"); // lea rdx,[r8+rax] / cmp rdx,r9
@@ -31,126 +19,184 @@ function xCheckZeroSign(c, slow) {
     xJump(c, "0f88", slow);
     xMark(c, done);
 }
-function xLoopPair(c, plan, args, slow) {
-    xLoopValue(c, plan, args[0], slow);
+function xCheckKind(c, ty, slow) {
+    if (ty != "N") { return 0; }
+    push(c.lines, "4885c0"); // test rax,rax
+    xJump(c, "0f88", slow);
+    return 0;
+}
+// Strip conversions that never change an integer.
+function xPlain(e): Expr {
+    let value = e;
+    while ((value.kind == "check" && value.ty == "Number") || loopCalls(value, "floor")) { value = value.args[0]; }
+    return value;
+}
+function xNamedWord(e): boolean { return integer(e.ty) && loopNamed(e); }
+// Left operand in rax and right operand in rcx.
+function xLoopPair(c, plan, args, slow, exactLeft, exactRight) {
+    xLoopInteger(c, plan, args[0], slow, exactLeft);
     // A simple right operand can go directly to rcx without spilling rax.
-    const rhs = args[1];
-    if (loopNamed(rhs)) { xLoopSlot(c, plan, "488b8d", loopOwner(rhs)); return; }
+    const rhs = xPlain(args[1]);
+    if (xNamedWord(rhs)) { xGetRight(c, plan, loopOwner(rhs)); return 0; }
     if (wordLiteral(rhs)) {
         push(c.lines, "b9"); // mov ecx,imm32 (zero extends)
         push(c.lines, "#" + rhs.value);
-        return;
+        return 0;
     }
-    if (matchesNode(rhs, "call", "len")) {
+    if (loopCalls(rhs, "len")) {
         xWord(c, "488b8d", xViewSlot(plan, rhs.args[0]) + 1);
-        return;
+        return 0;
     }
     push(c.lines, "50"); // push rax
-    xLoopValue(c, plan, args[1], slow);
+    xLoopInteger(c, plan, args[1], slow, exactRight);
     push(c.lines, "4889c158"); // mov rcx,rax / pop rax
+    return 0;
 }
-function xLoopValue(c, plan, e, slow) {
+function xLoopValue(c, plan, e, slow) { xLoopInteger(c, plan, e, slow, true); }
+function xLoopInteger(c, plan, e, slow, exact) {
     const op = e.value;
-    if (e.kind == "var") { xLoopSlot(c, plan, "488b85", op); }
-    else if (e.kind == "field") { xLoopSlot(c, plan, "488b85", loopOwner(e)); }
+    if (loopNamed(e)) { xGet(c, plan, loopOwner(e)); }
+    else if (e.kind == "letIn") {
+        xLoopLet(c, plan, e, slow);
+        xLoopInteger(c, plan, e.args[1], slow, exact);
+    } else if (e.kind == "call" && op == "len") { xWord(c, "488b85", xViewSlot(plan, e.args[0]) + 1); }
     else if (e.kind == "call" && op == "abs") {
-        xLoopValue(c, plan, e.args[0], slow);
-        // Branch-free absolute value. The negative-zero sentinel has
-        // already left the region, so the magnitude always fits.
+        xLoopInteger(c, plan, e.args[0], slow, false);
+        // Branch-free absolute value. The magnitude always fits.
         push(c.lines, "48994831d04829d0"); // cqo / xor rax,rdx / sub rax,rdx
-    } else if (e.kind == "call") { xWord(c, "488b85", xViewSlot(plan, e.args[0]) + 1); }
+    } else if (e.kind == "call" && op == "floor") { xLoopInteger(c, plan, e.args[0], slow, exact); }
+    else if (e.kind == "call" && op == "half") {
+        xLoopInteger(c, plan, e.args[0], slow, exact);
+        push(c.lines, "48d1e8"); // shr rax,1 (the operand is unsigned)
+    } else if (e.kind == "call" && (op == "min" || op == "max")) {
+        xLoopPair(c, plan, e.args, slow, exact, exact);
+        push(c.lines, "4839c1"); // cmp rcx,rax
+        if (op == "min") { push(c.lines, "480f4cc1"); } // cmovl rax,rcx
+        else { push(c.lines, "480f4fc1"); } // cmovg rax,rcx
+    } else if (e.kind == "call") { xLoopCall(c, plan, e, "int", slow, exact); }
     else if (e.kind == "at" || e.kind == "host") { xReadWord(c, plan, e.args, slow); }
     else if (e.kind == "literal") {
-        push(c.lines, "b8"); // mov eax,imm32
-        push(c.lines, "#" + op);
-    } else if (e.kind == "check" && matchesNode(e.args[0], "binary", "/")) {
-        xLoopQuotient(c, plan, e.args[0].args, slow);
-        if (e.ty == "N") {
-            push(c.lines, "4885c0"); // test rax,rax
-            xJump(c, "0f88", slow);
-        }
-    } else if (e.kind == "check") {
-        xLoopValue(c, plan, e.args[0], slow);
-        if (e.ty == "N") {
-            push(c.lines, "4885c0"); // test rax,rax
-            xJump(c, "0f88", slow);
-        }
-    } else if (e.kind == "unary") {
-        xLoopValue(c, plan, e.args[0], slow);
-        push(c.lines, "48f7d8"); // neg rax
-        xJump(c, "0f84", slow); // negative zero
-    } else {
-        xLoopPair(c, plan, e.args, slow);
-        if (op == "%") {
-            push(c.lines, "4885c9"); // test rcx,rcx
-            xJump(c, "0f84", slow); // never execute idiv by zero
-            push(c.lines, "4889c6489948f7f94889d0"); // save dividend sign / cqo / idiv rcx / mov rax,rdx
-            xCheckZeroSign(c, slow);
+        if (wordLiteral(e)) {
+            push(c.lines, "b8"); // mov eax,imm32
+            push(c.lines, "#" + op);
         } else {
-            if (op == "+") { push(c.lines, "4801c8"); }
-            else if (op == "-") { push(c.lines, "4829c8"); }
-            else {
-                push(c.lines, "4889c64809ce480fafc1"); // rsi = lhs | rhs / imul rax,rcx
-                xJump(c, "0f80", slow); // signed 64-bit overflow
-                xCheckZeroSign(c, slow);
-            }
+            push(c.lines, "48b8"); // mov rax,imm64
+            push(c.lines, "$" + op);
             xCheckMagnitude(c, slow);
         }
+    } else if (loopQuotient(plan, e)) {
+        xLoopQuotient(c, plan, e.args[0].args, slow, exact);
+        xCheckKind(c, e.ty, slow);
+    } else if (e.kind == "check") {
+        if (loopWhole(plan, e.args[0])) { xLoopInteger(c, plan, e.args[0], slow, exact); }
+        else { xLoopIntegral(c, plan, e.args[0], slow, exact); }
+        xCheckKind(c, e.ty, slow);
+    } else if (e.kind == "unary") {
+        xLoopInteger(c, plan, e.args[0], slow, exact);
+        push(c.lines, "48f7d8"); // neg rax
+        if (exact) { xJump(c, "0f84", slow); } // negative zero
+    } else { xLoopBinary(c, plan, e, slow, exact); }
+}
+function xLoopBinary(c, plan, e, slow, exact) {
+    const op = e.value;
+    if (op == "%") { xLoopRemainder(c, plan, e.args, slow, exact); return 0; }
+    if (op == "*") {
+        xLoopPair(c, plan, e.args, slow, exact, exact);
+        if (exact) { push(c.lines, "4889c64809ce"); } // rsi = lhs | rhs
+        push(c.lines, "480fafc1"); // imul rax,rcx
+        xJump(c, "0f80", slow); // signed 64-bit overflow
+        if (exact) { xCheckZeroSign(c, slow); }
+        xCheckMagnitude(c, slow);
+        return 0;
     }
+    // A sum is negative zero only if both operands are, or a difference if
+    // its left operand is and the right one is zero. Requiring that of the
+    // left operand alone settles both.
+    const rhs = xPlain(e.args[1]);
+    if (wordLiteral(rhs) && len(rhs.value) < 10) {
+        xLoopInteger(c, plan, e.args[0], slow, exact && op == "-");
+        if (op == "+") { push(c.lines, "4805"); } // add rax,imm32
+        else { push(c.lines, "482d"); } // sub rax,imm32
+        push(c.lines, "#" + rhs.value);
+    } else {
+        xLoopPair(c, plan, e.args, slow, exact && (op == "-" || !xNamedWord(rhs)), false);
+        if (op == "+") { push(c.lines, "4801c8"); }
+        else { push(c.lines, "4829c8"); }
+    }
+    xCheckMagnitude(c, slow);
+    return 0;
+}
+// The exponent of a literal power of two up to 2^30, or zero.
+function xPower(e): int {
+    if (!wordLiteral(e) || len(e.value) > 10) { return 0; }
+    let power = 2;
+    let exponent = 1;
+    while (exponent <= 30) {
+        if (text(power) == e.value) { return exponent; }
+        power = power * 2;
+        exponent = exponent + 1;
+    }
+    return 0;
+}
+// Most operands are nonnegative and below 2^32, where a 32-bit division is
+// much faster. Leaves the quotient in rax and the remainder in rdx.
+function xDivide(c) {
+    const wide = xLabel(c);
+    const done = xLabel(c);
+    push(c.lines, "4889c24809ca48c1ea20"); // mov rdx,rax / or rdx,rcx / shr rdx,32
+    xJump(c, "0f85", wide);
+    push(c.lines, "f7f1"); // div ecx (edx is zero)
+    xJump(c, "e9", done);
+    xMark(c, wide);
+    push(c.lines, "489948f7f9"); // cqo / idiv rcx
+    xMark(c, done);
+}
+function xLoopRemainder(c, plan, args, slow, exact) {
+    const power = xPower(xPlain(args[1]));
+    if (power > 0) {
+        xLoopInteger(c, plan, args[0], slow, exact);
+        push(c.lines, "4889c64889c248c1fa3f48c1ea" + xByte(64 - power)); // rsi = rax, rdx = rax < 0 ? 2^power - 1 : 0
+        push(c.lines, "4801d04825"); // add rax,rdx / and rax,imm32
+        push(c.lines, "#" + xMask(power));
+        push(c.lines, "4829d0"); // sub rax,rdx
+    } else {
+        xLoopPair(c, plan, args, slow, exact, false);
+        push(c.lines, "4885c9"); // test rcx,rcx
+        xJump(c, "0f84", slow); // never divide by zero
+        push(c.lines, "4889c6"); // mov rsi,rax (sign source)
+        xDivide(c);
+        push(c.lines, "4889d0"); // mov rax,rdx
+    }
+    if (exact) { xCheckZeroSign(c, slow); }
+}
+function xMask(power): string {
+    let mask = 1;
+    let i = 0;
+    while (i < power) {
+        mask = mask * 2;
+        i = i + 1;
+    }
+    return text(mask - 1);
 }
 // An exact quotient of safe integers is a safe integer. Leave division by
 // zero, a remainder and negative zero (0 / -n) to the checked code.
-function xLoopQuotient(c, plan, args, slow) {
-    xLoopPair(c, plan, args, slow);
+function xLoopQuotient(c, plan, args, slow, exact) {
+    const power = xPower(xPlain(args[1]));
+    if (power > 0) {
+        xLoopInteger(c, plan, args[0], slow, exact);
+        push(c.lines, "48a9"); // test rax,imm32
+        push(c.lines, "#" + xMask(power));
+        xJump(c, "0f85", slow);
+        push(c.lines, "48c1f8" + xByte(power)); // sar rax,power
+        return 0;
+    }
+    xLoopPair(c, plan, args, slow, exact, false);
     push(c.lines, "4885c9"); // test rcx,rcx
     xJump(c, "0f84", slow);
-    push(c.lines, "4889ce489948f7f94885d2"); // mov rsi,rcx (sign source) / cqo / idiv rcx / test rdx,rdx
+    push(c.lines, "4889ce"); // mov rsi,rcx (sign source)
+    xDivide(c);
+    push(c.lines, "4885d2"); // test rdx,rdx
     xJump(c, "0f85", slow);
-    xCheckZeroSign(c, slow);
-}
-function xLoopExit(op): string {
-    if (op == "<") { return "0f8d"; }
-    if (op == "<=") { return "0f8f"; }
-    if (op == ">") { return "0f8e"; }
-    if (op == ">=") { return "0f8c"; }
-    if (op == "==") { return "0f85"; }
-    return "0f84";
-}
-function xLoopHolds(op): string {
-    if (op == "<") { return "0f8c"; }
-    if (op == "<=") { return "0f8e"; }
-    if (op == ">") { return "0f8f"; }
-    if (op == ">=") { return "0f8d"; }
-    if (op == "==") { return "0f84"; }
-    return "0f85";
-}
-// Jump to target when the condition evaluates to when, otherwise fall
-// through. && and || short-circuit exactly like the checked path, so the
-// right side is evaluated, and can fail, only when that path evaluates it.
-function xLoopBranch(c, plan, e, slow, target, when) {
-    if (e.kind == "unary") {
-        xLoopBranch(c, plan, e.args[0], slow, target, !when);
-        return;
-    }
-    if (e.value == "&&" || e.value == "||") {
-        // The left side alone decides a && b when false and a || b when true.
-        const decisive = e.value == "||";
-        if (when == decisive) {
-            xLoopBranch(c, plan, e.args[0], slow, target, when);
-            xLoopBranch(c, plan, e.args[1], slow, target, when);
-        } else {
-            const skip = xLabel(c);
-            xLoopBranch(c, plan, e.args[0], slow, skip, decisive);
-            xLoopBranch(c, plan, e.args[1], slow, target, when);
-            xMark(c, skip);
-        }
-        return;
-    }
-    xLoopPair(c, plan, e.args, slow);
-    push(c.lines, "4839c8"); // cmp rax,rcx
-    if (when) { xJump(c, xLoopHolds(e.value), target); }
-    else { xJump(c, xLoopExit(e.value), target); }
-}
-function xLoopGuard(c, plan, condition, slow, other) {
-    xLoopBranch(c, plan, condition, slow, other, false);
+    if (exact) { xCheckZeroSign(c, slow); }
+    return 0;
 }

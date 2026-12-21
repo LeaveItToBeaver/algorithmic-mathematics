@@ -27,6 +27,8 @@ function xBlock(c, nodes, exitLabel) {
     while (i < len(nodes)) {
         if (nodes[i].kind != "while") { xResumeHere(c, nodes[i]); }
         xStatement(c, nodes[i], exitLabel);
+        // Where a statement whose call cannot be repeated continues.
+        xResumeHere(c, nodes[i].args);
         i = i + 1;
     }
 }
@@ -42,9 +44,10 @@ function xFor(c, item, exitLabel) {
     xInt(c, "box_i64", 0);
     xSlot(c, "store", index);
     let shape = list();
+    let enter = "";
     if (forLoopEligible(item)) {
-        shape = forLoopShape(item, data, index);
-        xIntegerLoop(c, shape[0], shape[1], start, end);
+        shape = forLoopShape(item, forLoopData(item, data), index);
+        enter = xIntegerLoop(c, shape[0], shape[1], start, end);
     }
     xMark(c, start);
     xSlot(c, "load", index);
@@ -63,7 +66,7 @@ function xFor(c, item, exitLabel) {
     xInt(c, "box_i64", 1);
     xString(c, "checked", "+");
     xSlot(c, "store", index);
-    xJump(c, "e9", start);
+    xLoopAgain(c, enter, start);
     xMark(c, end);
 }
 function xStatement(c, item, exitLabel) {
@@ -84,12 +87,12 @@ function xStatement(c, item, exitLabel) {
         let start = xFindResume(c, item);
         if (start == "") { start = xLabel(c); }
         const end = xLabel(c);
-        xIntegerLoop(c, a[0], a[1], start, end);
+        const enter = xIntegerLoop(c, a[0], a[1], start, end);
         xMark(c, start);
         xExpr(c, a[0]);
         xBranch(c, end, false);
         xBlock(c, a[1], exitLabel);
-        xJump(c, "e9", start);
+        xLoopAgain(c, enter, start);
         xMark(c, end);
     } else if (k == "for") {
         xFor(c, item, exitLabel);

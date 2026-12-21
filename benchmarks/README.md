@@ -102,6 +102,29 @@ A local comparison on Linux x86-64, Intel Xeon Platinum 8573C, Node 24.24.0, GCC
 
 This is a synthetic scalar loop. It primarily measures how much work is avoided by keeping checked integers in local machine slots instead of repeatedly calling the boxed runtime. It does not measure indexing, host calls, rendering or a real game. See [eligibility and replay](../docs/native.md#checked-integer-loops).
 
+## Calls, records and numbers
+
+```sh
+./sdk/am run benchmarks/calls.am
+node am.cjs run benchmarks/calls.am
+```
+
+[calls.am](calls.am) runs one million iterations of the same kind of work arranged in different ways: in place, in a helper, through a record, on `number` values, writing through a helper, and with a branch every thousandth iteration that builds a string. `recursion` is `fib(27)`. `helper` should cost what `inline` costs. Compare the results between targets as well as the times.
+
+One run on a shared Intel Xeon at 2.30 GHz with Node 22.23.5, in milliseconds:
+
+| Kernel | Linux before | Linux now | Node |
+| --- | ---: | ---: | ---: |
+| inline | 9.8 | 6.0 | 18.8 |
+| helper | 580 | 5.6 | 18.9 |
+| recursion | 252 | 1.2 | 18.1 |
+| numbers | 894 | 2.9 | 24.8 |
+| records | 4,280 | 33 | 185 |
+| writes | 1,965 | 6.7 | 112 |
+| rare branch | 770 | 6.6 | 24.3 |
+
+Before is 36919a1 with the printing fixes. The machine was not idle, and repeated runs varied by up to a factor of two.
+
 ## Search performance
 
 The search benchmarks below use Node and the Rust emitter. The `AMLang rustc` labels in `run.cjs` distinguish that executable from direct x86-64 generation.

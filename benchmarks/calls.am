@@ -1,0 +1,84 @@
+// The cost of ordinary structure on Linux x86-64. Each kernel moves work into
+// a helper, a record, a number or a rare branch. "inline" is the reference for
+// "helper": the same loop with the body written in place. Run it with the SDK
+// and with Node and compare the results, which must be equal.
+import std.Arrays
+import std.Time
+
+record Grid(cells: IntBuffer, wide: int);
+
+function mix(x: int, i: int): int { return (x * 31 + i) % 1000003; }
+function fib(n: int): int { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+function at(g: Grid, x: int, y: int): int { return g.cells[y * g.wide + x]; }
+function put(g: Grid, x: int, y: int, v: int): void { g.cells[y * g.wide + x] = v; }
+function bump(b: IntBuffer, i: int, by: int): void {
+    const k = i % len(b);
+    if (b[k] > 1000) { b[k] = 0; }
+    b[k] += by;
+}
+
+function inlineLoop(n: int): int {
+    let x = 7;
+    let i = 0;
+    while (i < n) { x = (x * 31 + i) % 1000003; i += 1; }
+    return x;
+}
+function helperLoop(n: int): int {
+    let x = 7;
+    let i = 0;
+    while (i < n) { x = mix(x, i); i += 1; }
+    return x;
+}
+function numberLoop(n: int): int {
+    let x: number = 0.5;
+    let i = 0;
+    while (i < n) { x = 3.7 * x * (1 - x); i += 1; }
+    return floor(x * 1000000);
+}
+function recordLoop(n: int): int {
+    const g = Grid(Arrays.filled(400, 1), 20);
+    let total = 0;
+    let i = 0;
+    while (i < n) {
+        const x = i % 20;
+        const y = half(abs(i) - x) / 10 % 20;
+        put(g, x, y, (at(g, x, y) * 3 + x) % 1009);
+        total += at(g, x, y);
+        i += 1;
+    }
+    return total;
+}
+function writingLoop(n: int): int {
+    const b = Arrays.filled(64, 0);
+    let i = 0;
+    while (i < n) { bump(b, i, i % 7); i += 1; }
+    let total = 0;
+    for (const v of Arrays.toInts(b)) { total += v; }
+    return total;
+}
+// Every thousandth iteration needs the checked path.
+function rareLoop(n: int): int {
+    let notes = 0;
+    let x = 7;
+    let i = 0;
+    while (i < n) {
+        x = (x * 31 + i) % 1000003;
+        if (i % 1000 == 999) { notes += len(text(x)); }
+        i += 1;
+    }
+    return x + notes;
+}
+
+function report(name: string, start: int, result: int): void {
+    print(name + " " + text(Time.monotonicMicros() - start) + " us, result " + text(result));
+}
+function main(): void {
+    const n = 1000000;
+    report("inline", Time.monotonicMicros(), inlineLoop(n));
+    report("helper", Time.monotonicMicros(), helperLoop(n));
+    report("recursion", Time.monotonicMicros(), fib(27));
+    report("numbers", Time.monotonicMicros(), numberLoop(n));
+    report("records", Time.monotonicMicros(), recordLoop(n));
+    report("writes", Time.monotonicMicros(), writingLoop(n));
+    report("rare branch", Time.monotonicMicros(), rareLoop(n));
+}

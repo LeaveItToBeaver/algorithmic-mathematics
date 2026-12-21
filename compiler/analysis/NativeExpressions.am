@@ -1,0 +1,243 @@
+// Which expressions native code can evaluate, by the kind of their result.
+// int is a safe integer other than negative zero, real a binary64 number and
+// flag a boolean. An int that turns out to be negative zero fails its check.
+function loopKind(plan, ty): string {
+    if (integer(ty)) { return "int"; }
+    if (plan.wide && (ty == "R" || ty == "Number")) { return "real"; }
+    if (plan.wide && ty == "Bool") { return "flag"; }
+    return "";
+}
+function loopScalar(plan, e, kind): boolean {
+    if (kind == "int") { return loopOperand(plan, e); }
+    if (kind == "real") { return loopReal(plan, e); }
+    return loopCondition(plan, e);
+}
+function loopName(plan, id, kind): boolean {
+    let i = 0;
+    while (i < len(plan.names) && plan.names[i] != id) { i = i + 1; }
+    if (i == len(plan.names)) {
+        push(plan.names, id);
+        push(plan.slots, LoopSlot(id, kind, 0, -1, 0));
+        if (len(plan.names) > 64) { return loopReject(plan, "uses more than 64 integer variables"); }
+    }
+    const slot = plan.slots[i];
+    if (slot.kind != kind) { return loopReject(plan, "uses " + id + " with two different types"); }
+    slot.uses = slot.uses + plan.weight;
+    return true;
+}
+function loopCount(plan): boolean {
+    plan.nodes = plan.nodes + 1;
+    if (plan.nodes > 1024) { return loopReject(plan, "has more than 1024 operations in its expressions"); }
+    return true;
+}
+function wordLiteral(e): boolean {
+    return e.kind == "literal" && e.ty == "Z"
+        && (len(e.value) < 10 || (len(e.value) == 10 && e.value <= "4294967295"));
+}
+// A variable, or a field of a record variable, such as b.x.
+function loopNamed(e): boolean {
+    return e.kind == "var" || (e.kind == "field" && e.args[0].kind == "var");
+}
+function loopOwner(e): string {
+    if (e.kind == "field") { return e.args[0].value + "." + e.value; }
+    return e.value;
+}
+function loopRead(plan, e, kind): boolean {
+    if (e.kind == "field" && !contains(plan.names, loopOwner(e))) {
+        if (plan.output != "") { return loopReject(plan, "reads the field " + loopOwner(e)); }
+        push(plan.fields, e);
+    }
+    return loopName(plan, loopOwner(e), kind);
+}
+function loopViewed(ty): boolean { return contains(list("IntBuffer", "List:Z", "List:N"), ty); }
+function loopView(plan, owner): boolean {
+    if (owner.kind == "call") { return loopRefuse(plan, owner); }
+    if (!loopNamed(owner)) { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
+    if (!loopViewed(owner.ty)) {
+        return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than an IntBuffer or integer array");
+    }
+    let i = 0;
+    while (i < len(plan.views)) {
+        if (loopOwner(plan.views[i]) == loopOwner(owner)) {
+            if (plan.views[i].ty == owner.ty) { return true; }
+            return loopReject(plan, "uses " + loopOwner(owner) + " with two different types");
+        }
+        i = i + 1;
+    }
+    if (contains(plan.appends, loopOwner(owner))) { return loopReject(plan, "appends to " + loopOwner(owner) + " while reading it"); }
+    // A native function only sees the views its caller passed.
+    if (plan.output != "") { return loopReject(plan, "reads " + loopOwner(owner) + ", which is not a parameter"); }
+    push(plan.views, owner);
+    if (len(plan.views) <= 8) { return true; }
+    return loopReject(plan, "uses more than 8 buffers or lists");
+}
+function loopCalls(e, id): boolean { return matchesNode(e, "call", id); }
+// Whether a value of type number is certainly an integer, so that native code
+// can keep it in a general register.
+function loopWhole(plan, e): boolean {
+    if (integer(e.ty)) { return true; }
+    if (e.kind == "check") { return e.ty == "Number" && loopWhole(plan, e.args[0]); }
+    if (loopCalls(e, "abs") || (plan.wide && loopCalls(e, "floor"))) { return loopWhole(plan, e.args[0]); }
+    if (plan.wide && (loopCalls(e, "min") || loopCalls(e, "max"))) {
+        return loopWhole(plan, e.args[0]) && loopWhole(plan, e.args[1]);
+    }
+    return false;
+}
+function loopRefuse(plan, e): boolean {
+    if (e.kind == "call" || e.kind == "host") {
+        const known = find(plan.refused, e.value);
+        if (known != false) { return loopReject(plan, "calls " + loopCallee(e) + ", which " + known.reason); }
+        return loopReject(plan, "calls " + loopCallee(e));
+    }
+    if (!numeric(e.ty) || !plan.wide) {
+        if (!plan.wide && loopDivides(e)) { return loopReject(plan, "divides with /, which produces a number rather than an integer"); }
+        if (!integer(e.ty)) { return loopReject(plan, "uses " + loopTyped(e.ty) + " value"); }
+    }
+    if (e.kind == "binary" || e.kind == "unary") { return loopReject(plan, "uses the " + e.value + " operator on " + loopPlural(e.ty)); }
+    return loopReject(plan, "uses a " + e.kind + " expression");
+}
+function loopPlural(ty): string {
+    if (integer(ty)) { return "integers"; }
+    return "numbers";
+}
+function loopQuotient(plan, e): boolean {
+    return e.kind == "check" && integer(e.ty) && matchesNode(e.args[0], "binary", "/")
+        && loopWhole(plan, e.args[0].args[0]) && loopWhole(plan, e.args[0].args[1]);
+}
+function loopOperand(plan, e): boolean {
+    if (!loopCount(plan)) { return false; }
+    // An integer binding of a quotient, as in let q: int = (a - a % b) / b.
+    // The native code divides only when the result is an exact integer.
+    if (loopQuotient(plan, e)) {
+        return loopOperand(plan, e.args[0].args[0]) && loopOperand(plan, e.args[0].args[1]);
+    }
+    if (e.kind == "check" && (integer(e.ty) || e.ty == "Number")) {
+        // An integer binding of any other number checks that it is integral.
+        if (plan.wide && !loopWhole(plan, e.args[0]) && numeric(e.args[0].ty)) { return loopReal(plan, e.args[0]); }
+        return loopOperand(plan, e.args[0]);
+    }
+    // abs of an integer is an integer, although its type is number.
+    if (loopCalls(e, "abs") && len(e.args) == 1) { return loopOperand(plan, e.args[0]); }
+    if (plan.wide && loopWhole(plan, e)) {
+        if (loopCalls(e, "floor") || loopCalls(e, "half")) { return loopOperand(plan, e.args[0]); }
+        if (loopCalls(e, "min") || loopCalls(e, "max")) {
+            return loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+        }
+    }
+    if (!integer(e.ty)) { return loopRefuse(plan, e); }
+    if (loopCalls(e, "len")) { return loopView(plan, e.args[0]); }
+    if (e.kind == "at" || matchesNode(e, "host", "intAt")) {
+        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+    }
+    if (loopNamed(e)) { return loopRead(plan, e, "int"); }
+    // JavaScript shares this rule with the 32-bit words of the object format.
+    if (e.kind == "literal") {
+        if (plan.wide || wordLiteral(e)) { return true; }
+        return loopReject(plan, "uses the literal " + e.value + ", which is larger than 4294967295");
+    }
+    if (e.kind == "unary" && e.value == "-") { return loopOperand(plan, e.args[0]); }
+    if (e.kind == "binary" && contains(list("+", "-", "*", "%"), e.value)) {
+        return loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+    }
+    if (plan.wide && e.kind == "letIn") { return loopLet(plan, e, "int"); }
+    if (plan.wide && e.kind == "call") { return loopCall(plan, e, "int"); }
+    return loopRefuse(plan, e);
+}
+function loopReal(plan, e): boolean {
+    if (loopWhole(plan, e)) { return loopOperand(plan, e); }
+    if (!loopCount(plan)) { return false; }
+    if (!numeric(e.ty)) { return loopRefuse(plan, e); }
+    if (e.kind == "check") { return loopReal(plan, e.args[0]); }
+    if (loopNamed(e)) { return loopRead(plan, e, "real"); }
+    if (e.kind == "literal" || e.kind == "constant") { return true; }
+    if (e.kind == "unary") { return loopReal(plan, e.args[0]); }
+    if (e.kind == "binary" && contains(list("+", "-", "*", "/", "%"), e.value)) {
+        return loopReal(plan, e.args[0]) && loopReal(plan, e.args[1]);
+    }
+    if (loopCalls(e, "abs") || loopCalls(e, "sqrt") || loopCalls(e, "floor")) { return loopReal(plan, e.args[0]); }
+    if (loopCalls(e, "min") || loopCalls(e, "max")) {
+        return loopReal(plan, e.args[0]) && loopReal(plan, e.args[1]);
+    }
+    if (e.kind == "letIn") { return loopLet(plan, e, "real"); }
+    if (e.kind == "call") { return loopCall(plan, e, "real"); }
+    return loopRefuse(plan, e);
+}
+function loopCondition(plan, condition): boolean {
+    const op = condition.value;
+    if (condition.kind == "binary" && (op == "&&" || op == "||")) {
+        return loopCondition(plan, condition.args[0]) && loopCondition(plan, condition.args[1]);
+    }
+    if (condition.kind == "unary" && op == "!") { return loopCondition(plan, condition.args[0]); }
+    if (condition.kind == "binary" && contains(list("<", "<=", ">", ">=", "==", "!="), op)) {
+        const a = condition.args[0];
+        const b = condition.args[1];
+        if (plan.wide) {
+            if (a.ty == "Bool" && b.ty == "Bool") { return loopCondition(plan, a) && loopCondition(plan, b); }
+            if (!loopWhole(plan, a) || !loopWhole(plan, b)) { return loopReal(plan, a) && loopReal(plan, b); }
+        }
+        return loopOperand(plan, a) && loopOperand(plan, b);
+    }
+    if (plan.wide && condition.ty == "Bool") {
+        if (condition.kind == "literal") { return true; }
+        if (loopNamed(condition)) { return loopRead(plan, condition, "flag"); }
+        if (condition.kind == "letIn") { return loopLet(plan, condition, "flag"); }
+        if (condition.kind == "call") { return loopCall(plan, condition, "flag"); }
+    }
+    if (condition.kind == "var") {
+        return loopReject(plan, "tests the boolean " + op + " instead of an integer comparison");
+    }
+    if (condition.kind == "call" || condition.kind == "host") { return loopRefuse(plan, condition); }
+    return loopReject(plan, "has a condition that is not built from integer comparisons");
+}
+// let id = value in body. Only inlined calls and the old notation produce it.
+function loopLet(plan, e, kind): boolean {
+    const bound = loopKind(plan, e.args[0].ty);
+    if (bound == "") { return loopRefuse(plan, e.args[0]); }
+    if (!loopScalar(plan, e.args[0], bound) || !loopName(plan, e.value, bound)) { return false; }
+    push(plan.locals, e.value);
+    return loopScalar(plan, e.args[1], kind);
+}
+function loopStore(plan, e): boolean {
+    // Appending to a buffer the region does not read cannot move a view.
+    // The runtime still refuses an append to an aliased view.
+    if (loopCalls(e, "std$Arrays$appendInt") && e.args[0].kind == "var" && plan.output == "") {
+        if (!loopOperand(plan, e.args[1])) { return false; }
+        let i = 0;
+        while (i < len(plan.views)) {
+            if (loopOwner(plan.views[i]) == e.args[0].value) {
+                return loopReject(plan, "appends to " + e.args[0].value + " while reading it");
+            }
+            i = i + 1;
+        }
+        if (!contains(plan.appends, e.args[0].value)) { push(plan.appends, e.args[0].value); }
+        return true;
+    }
+    if (plan.replay && (loopCalls(e, "std$Arrays$swap") || e.kind == "host" || e.kind == "letIn")) {
+        return loopReject(plan, "writes to a buffer");
+    }
+    if (e.kind == "call" && e.value != "std$Arrays$swap") {
+        const target = find(plan.natives, e.value);
+        if (target != false) {
+            const inlined = loopReplace(plan, e, target);
+            if (inlined == e) { return loopArguments(plan, e, target); }
+            if (target.writes) { return loopStore(plan, inlined); }
+            return loopScalar(plan, inlined, loopKind(plan, target.fn.ty));
+        }
+    }
+    if (plan.wide && loopCalls(e, "assert")) { return loopCondition(plan, e.args[0]); }
+    // Both indices are checked before either word moves.
+    if (loopCalls(e, "std$Arrays$swap")) {
+        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
+    }
+    if (e.kind == "letIn" && (plan.wide || e.value == "$index")) {
+        const bound = loopKind(plan, e.args[0].ty);
+        if (bound == "" || !loopScalar(plan, e.args[0], bound) || !loopName(plan, e.value, bound)) { return false; }
+        push(plan.locals, e.value);
+        return loopStore(plan, e.args[1]);
+    }
+    if (!matchesNode(e, "host", "setInt") || e.args[0].ty != "IntBuffer") {
+        if (e.kind == "call" || e.kind == "host") { return loopRefuse(plan, e); }
+        return loopReject(plan, "evaluates a " + e.kind + " expression for its effects");
+    }
+    return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
+}

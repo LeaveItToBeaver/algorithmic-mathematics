@@ -34,14 +34,14 @@ using Words = vector<int64_t>;
 inline double unpack(int64_t word) {
     return word==INT64_MIN ? -0.0 : static_cast<double>(word);
 }
-struct Collection {
+struct Collection : enable_shared_from_this<Collection> {
     string type;
     map<Text,String> entries;
     vector<Value> items;
     Words words;
     explicit Collection(string name):type(move(name)) {}
 };
-struct Array {
+struct Array : enable_shared_from_this<Array> {
     vector<Value> items;
     Words words;
     string type;

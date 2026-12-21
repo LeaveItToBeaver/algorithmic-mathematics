@@ -2,7 +2,9 @@
 // A minimal static linker for the AM64-1 object stream. The runtime's
 // executable section and symbol addresses are fixed when the SDK is built.
 #include <charconv>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -54,6 +56,24 @@ inline string linkProgram(const fs::path& home, const string& input) {
                 throw runtime_error("duplicate symbol "+line);
             break;
         case '#': word(number(line.substr(1),10)); break;
+        case '$': case '%': {
+            char bytes[8];
+            const char* end=line.data()+line.size();
+            if (line.front()=='$') {
+                int64_t n=0;
+                auto r=from_chars(line.data()+1,end,n);
+                if (r.ec==errc::result_out_of_range) n=INT64_MAX;
+                else if (r.ec!=errc() || r.ptr!=end) throw runtime_error("invalid AM64 integer");
+                memcpy(bytes,&n,8);
+            } else {
+                char* last=nullptr;
+                double d=line=="%pi" ? acos(-1.) : strtod(line.c_str()+1,&last);
+                if (line!="%pi" && last!=end) throw runtime_error("invalid AM64 number");
+                memcpy(bytes,&d,8);
+            }
+            code.append(bytes,8);
+            break;
+        }
         case '@': case '&':
             fixes.push_back({code.size(),line});
             word(0);

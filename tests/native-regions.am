@@ -4,7 +4,8 @@
 // every input.
 import std.Arrays
 
-function same(x: int): int { return x; }
+// Untyped on purpose. Native code only calls functions with typed results.
+function same(x) { return x; }
 
 record Pack(xs: IntBuffer, ys: IntBuffer, width: int);
 

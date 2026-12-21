@@ -1,9 +1,12 @@
 // Linux AMD64, System V. A line is hex bytes, a symbol definition (:),
-// a signed PC-relative relocation (@), a u32 (#) or a UTF-8 literal (&).
+// a signed PC-relative relocation (@), a u32 (#), an i64 ($), a binary64
+// word (%) or a UTF-8 literal (&).
 // Values live on a checked runtime stack. Calls and control flow are native.
 // resumes pairs each statement of a native region with its label in the
 // checked code, for the current function.
-record XCode(lines: Array, slots: Array, functions: Array, resumes: Array, let serial: int);
+// natives lists the functions with native code. loops pairs the entry label of
+// each region with the number the runtime knows it by.
+record XCode(lines: Array, slots: Array, functions: Array, resumes: Array, natives: Array, loops: Array, let serial: int);
 
 function xLabel(c): string { c.serial = c.serial + 1; return "." + text(c.serial); }
 function xMark(c, label) { push(c.lines, ":" + label); }

@@ -1,0 +1,186 @@
+// Native functions and calls to them. A caller pushes each scalar as one word
+// and each collection as its address, count and base, then calls n_name. The
+// callee returns a word in rax with the carry flag clear, or sets carry when
+// it could not run and had no effect. The caller then fails its own check,
+// until checked code runs the ordinary function instead.
+//
+// A function that writes to a buffer only sets carry before its first
+// statement. When a later check fails, it moves its names to a new frame of
+// the runtime, continues in its checked code and returns that result.
+function xLoopCall(c, plan, e, kind, slow, exact) {
+    const inlined = loopInlined(plan, e);
+    if (inlined != e) {
+        if (kind == "int") { xLoopInteger(c, plan, inlined, slow, exact); }
+        else { xLoopReal(c, plan, inlined, slow); }
+        return 0;
+    }
+    const params = find(plan.natives, e.value).fn.params;
+    let i = 0;
+    while (i < len(params)) {
+        if (loopViewed(params[i].ty)) {
+            const slot = xViewSlot(plan, e.args[i]);
+            xWord(c, "ffb5", slot + 2); // push [rbp+address]
+            xWord(c, "ffb5", slot + 1); // push [rbp+count]
+            xWord(c, "ffb5", slot);     // push [rbp+base]
+        } else {
+            xLoopScalar(c, plan, e.args[i], loopKind(plan, params[i].ty), slow);
+            push(c.lines, "50"); // push rax
+        }
+        i = i + 1;
+    }
+    xJump(c, "e8", "n_" + e.value);
+    xJump(c, "0f82", slow);
+    xWord(c, "4881c4", xPushedWords(params)); // add rsp,bytes
+    if (kind == "real") { push(c.lines, "66480f6ec0"); } // movq xmm0,rax
+    return 0;
+}
+function xNativeConditions(c, plan, tests, failed) {
+    let i = 0;
+    while (i < len(tests)) {
+        xLoopGuard(c, plan, tests[i], failed, failed);
+        i = i + 1;
+    }
+}
+// Emitted before the checked code of the same function, which marks the
+// positions where a writing function may continue.
+function xNativeFunction(c, item) {
+    const f = item.fn;
+    const plan = nativePlan(item, c.natives, list());
+    const deep = xLabel(c);
+    const leave = xLabel(c);
+    const failed = xLabel(c);
+    const stubs = list();
+    if (plan.replay) { plan.failed = failed; }
+    plan.exit = xLabel(c);
+    xAllocate(plan, f.params);
+    xMark(c, "n_" + f.name);
+    push(c.lines, "49ffcc"); // dec r12
+    xJump(c, "0f88", deep);
+    push(c.lines, "55"); // push rbp
+    xWord(c, "4881ec", plan.words);
+    push(c.lines, "4889e5"); // mov rbp,rsp
+    xSave(c, plan, xSaves());
+    if (!plan.replay) { xClearNames(c, plan); }
+    xReload(c, plan);
+    xNativeConditions(c, plan, f.pre, failed);
+    xLoopBlock(c, plan, f.body, stubs);
+    // Every path of a function with a result returns before this point.
+    if (f.ty == "Unit") { xJump(c, "e9", plan.exit); }
+    xMark(c, failed);
+    push(c.lines, "f9"); // stc
+    xJump(c, "e9", leave);
+    if (!plan.replay) { xBail(c, plan, stubs, 0); }
+    xMark(c, plan.exit);
+    if (len(f.post) > 0) {
+        if (nativeKind(f.ty) == "real") {
+            push(c.lines, "66480f6ec0"); // movq xmm0,rax
+            xPutReal(c, plan, "result");
+        } else { xPut(c, plan, "result"); }
+        xNativeConditions(c, plan, f.post, failed);
+        if (nativeKind(f.ty) == "real") {
+            xGetReal(c, plan, "result");
+            push(c.lines, "66480f7ec0"); // movq rax,xmm0
+        } else { xGet(c, plan, "result"); }
+    }
+    push(c.lines, "f8"); // clc
+    xMark(c, leave);
+    // Nothing below changes the carry flag.
+    xSave(c, plan, xLoads());
+    xWord(c, "488da5", plan.words); // lea rsp,[rbp+bytes]
+    push(c.lines, "5d49ffc4c3"); // pop rbp / inc r12 / ret
+    xMark(c, deep);
+    push(c.lines, "49ffc4f9c3"); // inc r12 / stc / ret
+}
+// Continuing in checked code boxes every name, possibly before it is set.
+function xClearNames(c, plan) {
+    let i = 0;
+    while (i < len(plan.slots)) {
+        const slot = plan.slots[i];
+        if (slot.place < plan.words) {
+            xWord(c, "48c785", slot.place); // mov qword [rbp+slot],0
+            push(c.lines, "#0");
+        }
+        i = i + 1;
+    }
+}
+function xContinueFunction(c, plan, id) {
+    const resume = xLabel(c);
+    const back = xLabel(c);
+    push(c.lines, "4883e4f0"); // and rsp,-16
+    xOp(c, "enter");
+    xBoxNames(c, plan, true);
+    xStoreSign(c, id);
+    let i = 0;
+    while (i < len(plan.views)) {
+        const view = plan.views[i];
+        xWord(c, "488bbd", plan.places[i] + 2); // mov rdi,[rbp+address]
+        if (view.ty == "IntBuffer") { xOp(c, "box_buffer"); }
+        else { xOp(c, "box_list"); }
+        xSlot(c, "store", view.value);
+        i = i + 1;
+    }
+    // Enter the checked code as if its caller had called the function.
+    xJump(c, "e8", resume);
+    xJump(c, "e9", back);
+    xMark(c, resume);
+    push(c.lines, "55"); // push rbp
+    xWord(c, "ffa5", xResumeSlot(plan)); // jmp [rbp+resume]
+    xMark(c, back);
+    const kind = nativeKind(plan.output);
+    if (kind == "none") { xOp(c, "drop"); }
+    else if (kind == "int") { xOp(c, "unbox_i64"); }
+    else if (kind == "real") {
+        xOp(c, "unbox_f64");
+        push(c.lines, "66480f7ec0"); // movq rax,xmm0
+    } else {
+        xOp(c, "condition");
+        push(c.lines, "89c0"); // mov eax,eax (zero extends)
+    }
+    xConstants(c); // the calls did not preserve r8 and r9
+    xJump(c, "e9", plan.exit);
+}
+// The ordinary entry of a native function. Unbox the arguments, which stay on
+// the value stack until the native call succeeds. Otherwise fall through to
+// the checked body.
+function xNativeEntry(c, item) {
+    const f = item.fn;
+    const slow = xLabel(c);
+    let kinds = "";
+    let i = 0;
+    while (i < len(f.params)) {
+        const ty = f.params[i].ty;
+        if (ty == "IntBuffer") { kinds = kinds + "b"; }
+        else if (loopViewed(ty)) { kinds = kinds + "l"; }
+        else { kinds = kinds + nativeKind(ty)[0]; }
+        i = i + 1;
+    }
+    // Two pushes and an odd number of words keep the stack aligned.
+    const words = half(xPushedWords(f.params)) * 2 + 1;
+    push(c.lines, "4154"); // push r12
+    xWord(c, "4881ec", words);
+    push(c.lines, "4889e7488d35"); // mov rdi,rsp / lea rsi,[rip+kinds]
+    push(c.lines, "&" + kinds);
+    xOp(c, "args_native");
+    push(c.lines, "4989c44885c0"); // mov r12,rax / test rax,rax
+    xJump(c, "0f8e", slow);
+    xConstants(c);
+    xJump(c, "e8", "n_" + f.name);
+    xJump(c, "0f82", slow);
+    push(c.lines, "4889c6"); // mov rsi,rax
+    push(c.lines, "bf");
+    push(c.lines, "#" + text(len(f.params)));
+    push(c.lines, "ba"); // mov edx,kind
+    push(c.lines, "#" + xKindCode(nativeKind(f.ty)));
+    xOp(c, "return_native");
+    xWord(c, "4881c4", words);
+    push(c.lines, "415c5dc3"); // pop r12 / pop rbp / ret
+    xMark(c, slow);
+    xWord(c, "4881c4", words);
+    push(c.lines, "415c"); // pop r12
+}
+function xKindCode(kind): string {
+    if (kind == "int") { return "0"; }
+    if (kind == "real") { return "1"; }
+    if (kind == "flag") { return "2"; }
+    return "3";
+}

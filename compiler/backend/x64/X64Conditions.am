@@ -1,0 +1,158 @@
+// Conditions, booleans and let expressions in native code.
+function xLoopExit(op): string {
+    if (op == "<") { return "0f8d"; }
+    if (op == "<=") { return "0f8f"; }
+    if (op == ">") { return "0f8e"; }
+    if (op == ">=") { return "0f8c"; }
+    if (op == "==") { return "0f85"; }
+    return "0f84";
+}
+function xLoopHolds(op): string {
+    if (op == "<") { return "0f8c"; }
+    if (op == "<=") { return "0f8e"; }
+    if (op == ">") { return "0f8f"; }
+    if (op == ">=") { return "0f8d"; }
+    if (op == "==") { return "0f84"; }
+    return "0f85";
+}
+// Jump to target when the condition evaluates to when, otherwise fall
+// through. && and || short-circuit exactly like the checked path, so the
+// right side is evaluated, and can fail, only when that path evaluates it.
+function xLoopBranch(c, plan, e, slow, target, when) {
+    if (e.kind == "letIn") {
+        xLoopLet(c, plan, e, slow);
+        xLoopBranch(c, plan, e.args[1], slow, target, when);
+        return 0;
+    }
+    if (e.kind == "unary") {
+        xLoopBranch(c, plan, e.args[0], slow, target, !when);
+        return 0;
+    }
+    if (e.kind == "binary" && (e.value == "&&" || e.value == "||")) {
+        // The left side alone decides a && b when false and a || b when true.
+        const decisive = e.value == "||";
+        if (when == decisive) {
+            xLoopBranch(c, plan, e.args[0], slow, target, when);
+            xLoopBranch(c, plan, e.args[1], slow, target, when);
+        } else {
+            const skip = xLabel(c);
+            xLoopBranch(c, plan, e.args[0], slow, skip, decisive);
+            xLoopBranch(c, plan, e.args[1], slow, target, when);
+            xMark(c, skip);
+        }
+        return 0;
+    }
+    if (e.kind == "literal") {
+        if ((e.value == "true") == when) { xJump(c, "e9", target); }
+        return 0;
+    }
+    if (e.kind != "binary") {
+        if (e.kind == "call") {
+            const inlined = loopInlined(plan, e);
+            if (inlined != e) {
+                xLoopBranch(c, plan, inlined, slow, target, when);
+                return 0;
+            }
+        }
+        xLoopFlag(c, plan, e, slow);
+        push(c.lines, "85c0"); // test eax,eax
+        if (when) { xJump(c, "0f85", target); }
+        else { xJump(c, "0f84", target); }
+        return 0;
+    }
+    const a = e.args[0];
+    const b = e.args[1];
+    if (a.ty == "Bool") {
+        xLoopFlag(c, plan, a, slow);
+        push(c.lines, "50"); // push rax
+        xLoopFlag(c, plan, b, slow);
+        push(c.lines, "4889c158"); // mov rcx,rax / pop rax
+    } else if (loopWhole(plan, a) && loopWhole(plan, b)) {
+        const rhs = xPlain(b);
+        if (wordLiteral(rhs) && len(rhs.value) < 10) {
+            xLoopInteger(c, plan, a, slow, false);
+            push(c.lines, "483d"); // cmp rax,imm32
+            push(c.lines, "#" + rhs.value);
+            xCompared(c, e.value, target, when);
+            return 0;
+        }
+        xLoopPair(c, plan, e.args, slow, false, false);
+    } else {
+        xRealPair(c, plan, e.args, slow);
+        xRealCompared(c, e.value, target, when);
+        return 0;
+    }
+    push(c.lines, "4839c8"); // cmp rax,rcx
+    xCompared(c, e.value, target, when);
+    return 0;
+}
+function xCompared(c, op, target, when) {
+    if (when) { xJump(c, xLoopHolds(op), target); }
+    else { xJump(c, xLoopExit(op), target); }
+}
+// Every comparison with NaN is false except !=. ucomisd reports unordered
+// operands as below and equal with parity, so < and <= swap the operands and
+// test for above.
+function xRealCompared(c, op, target, when) {
+    if (op == "==" || op == "!=") {
+        push(c.lines, "660f2ec1"); // ucomisd xmm0,xmm1
+        if ((op == "==") == when) {
+            const skip = xLabel(c);
+            xJump(c, "0f8a", skip);
+            xJump(c, "0f84", target);
+            xMark(c, skip);
+        } else {
+            xJump(c, "0f8a", target);
+            xJump(c, "0f85", target);
+        }
+        return 0;
+    }
+    if (op == "<" || op == "<=") { push(c.lines, "660f2ec8"); } // ucomisd xmm1,xmm0
+    else { push(c.lines, "660f2ec1"); }
+    const strict = op == "<" || op == ">";
+    if (when && strict) { xJump(c, "0f87", target); }
+    else if (when) { xJump(c, "0f83", target); }
+    else if (strict) { xJump(c, "0f86", target); }
+    else { xJump(c, "0f82", target); }
+    return 0;
+}
+function xLoopGuard(c, plan, condition, slow, other) {
+    xLoopBranch(c, plan, condition, slow, other, false);
+}
+// A boolean in rax, as zero or one.
+function xLoopFlag(c, plan, e, slow) {
+    if (loopNamed(e)) { xGet(c, plan, loopOwner(e)); return 0; }
+    if (e.kind == "call" && loopInlined(plan, e) == e) {
+        xLoopCall(c, plan, e, "flag", slow, true);
+        return 0;
+    }
+    const no = xLabel(c);
+    const done = xLabel(c);
+    xLoopGuard(c, plan, e, slow, no);
+    push(c.lines, "b801000000"); // mov eax,1
+    xJump(c, "e9", done);
+    xMark(c, no);
+    push(c.lines, "31c0"); // xor eax,eax
+    xMark(c, done);
+    return 0;
+}
+// Any scalar in rax. A number is passed as its bits.
+function xLoopScalar(c, plan, e, kind, slow) {
+    if (kind == "int") { xLoopValue(c, plan, e, slow); }
+    else if (kind == "flag") { xLoopFlag(c, plan, e, slow); }
+    else {
+        xLoopReal(c, plan, e, slow);
+        push(c.lines, "66480f7ec0"); // movq rax,xmm0
+    }
+}
+function xLoopStoreName(c, plan, id, e, slow) {
+    const kind = xSlotOf(plan, id).kind;
+    if (kind == "real") {
+        xLoopReal(c, plan, e, slow);
+        xPutReal(c, plan, id);
+    } else {
+        xLoopScalar(c, plan, e, kind, slow);
+        xPut(c, plan, id);
+    }
+}
+function xLoopLet(c, plan, e, slow) { xLoopStoreName(c, plan, e.value, e.args[0], slow); }
