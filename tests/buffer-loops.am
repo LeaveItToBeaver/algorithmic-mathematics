@@ -108,3 +108,62 @@ test scatterAndGather {
     assert(Stats.sum(Arrays.toInts(b)) == 1024);
     assert(b[2] == 34 && b[0] == 33);
 }
+
+test conditionalWritesRollBack {
+    // Writes inside if and else branches, then negative zero after them.
+    const b = Arrays.filled(6, 10);
+    let last = 1;
+    let i = 0;
+    while (i < len(b)) {
+        if (i % 2 == 0) { b[i] += i; } else { b[i] -= 1; }
+        if (i >= 3) { b[0] += 1; }
+        // At i == 4 negative zero follows both conditional writes. Only that
+        // iteration is undone and replayed, so every write lands once.
+        last = 0 * (3 - i);
+        i += 1;
+    }
+    assert(encode(Arrays.toInts(b)) == "[13,9,12,9,14,9]");
+    assert(1 / last == -inf);
+}
+
+test undoLogStartsEmptyEachIteration {
+    // A conditional write in one iteration must survive a bailout that
+    // happens before any write in the next.
+    const b = Arrays.filled(2, 0);
+    let z = 1;
+    let i = 0;
+    while (i < 4) {
+        z = 0 * (2 - i);
+        if (i == 2) { b[0] += 100; }
+        b[1] += 1;
+        i += 1;
+    }
+    assert(b[0] == 100 && b[1] == 4 && 1 / z == -inf);
+}
+
+test shortCircuitGuardsIndexes {
+    const b = Arrays.filled(5, 0);
+    let i = 0;
+    while (i < len(b)) {
+        b[i] = i * i - 3 * i;
+        i += 1;
+    }
+    // && never reads b[5] and || never reads b[-1].
+    let rises = 0;
+    let marks = 0;
+    let j = 0;
+    while (j < len(b)) {
+        if (j + 1 < len(b) && b[j + 1] > b[j]) { rises += 1; }
+        if (j == 0 || b[j - 1] != b[j]) { marks += 1; }
+        if (!(b[j] < 0) && !(j > 3)) { marks += 10; }
+        j += 1;
+    }
+    assert(encode(Arrays.toInts(b)) == "[0,-2,-2,0,4]");
+    assert(rises == 2 && marks == 24);
+    // A while condition stops before reading past the end.
+    let k = 0;
+    while (k < len(b) && b[k] <= 0) { k += 1; }
+    let m = 0;
+    while (m < len(b) && b[m] < 100) { m += 1; }
+    assert(k == 4 && m == 5);
+}

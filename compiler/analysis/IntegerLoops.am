@@ -1,8 +1,43 @@
 // No user calls, resizing or control transfers while a view is live.
-// Only unconditional buffer stores can be rolled back in a fixed order.
-record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, let stores: int, let nodes: int);
-function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), 0, 0); }
+// Buffer stores, including stores inside if statements, are logged in the
+// order they run so a bailout can undo the current iteration newest first.
+// Conditions may combine integer comparisons with &&, || and !.
+record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, let stores: int, let nodes: int, let reason: string);
+function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), 0, 0, ""); }
 
+// Keep the first reason a loop stays on the checked path. Always false.
+function loopReject(plan, reason): boolean {
+    if (plan.reason == "") { plan.reason = reason; }
+    return false;
+}
+// Spell internal type codes the way programs write them.
+function loopType(ty): string {
+    if (ty == "Z") { return "int"; }
+    if (ty == "N") { return "uint"; }
+    if (ty == "Bool") { return "boolean"; }
+    if (ty == "String") { return "string"; }
+    if (ty == "Number") { return "number"; }
+    if (typedList(ty)) { return "Array<" + loopType(element(ty)) + ">"; }
+    return ty;
+}
+function loopCallee(e): string {
+    let id = e.value;
+    if (slice(id, 0, 4) == "std$") { id = slice(id, 4, len(id)); }
+    let shown = "";
+    let i = 0;
+    while (i < len(id)) {
+        if (id[i] == "$") { shown = shown + "."; }
+        else { shown = shown + id[i]; }
+        i = i + 1;
+    }
+    return shown;
+}
+// Name the usual cause of a number in integer arithmetic.
+function loopDivides(e): boolean {
+    if (e.kind == "binary") { return e.value == "/" || loopDivides(e.args[0]) || loopDivides(e.args[1]); }
+    if (e.kind == "unary" || e.kind == "check") { return loopDivides(e.args[0]); }
+    return false;
+}
 function loopName(plan, id) {
     if (!contains(plan.names, id)) { push(plan.names, id); }
 }
@@ -11,22 +46,33 @@ function wordLiteral(e): boolean {
         && (len(e.value) < 10 || (len(e.value) == 10 && e.value <= "4294967295"));
 }
 function loopView(plan, owner): boolean {
-    if (owner.kind != "var" || !contains(list("IntBuffer", "List:Z", "List:N"), owner.ty)) { return false; }
+    if (owner.kind != "var") { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
+    if (!contains(list("IntBuffer", "List:Z", "List:N"), owner.ty)) {
+        return loopReject(plan, "indexes " + owner.value + ", an " + loopType(owner.ty) + " rather than an IntBuffer or integer array");
+    }
     let i = 0;
     while (i < len(plan.views)) {
-        if (plan.views[i].value == owner.value) { return plan.views[i].ty == owner.ty; }
+        if (plan.views[i].value == owner.value) {
+            if (plan.views[i].ty == owner.ty) { return true; }
+            return loopReject(plan, "uses " + owner.value + " with two different types");
+        }
         i = i + 1;
     }
     push(plan.views, owner);
-    return len(plan.views) <= 8;
+    if (len(plan.views) <= 8) { return true; }
+    return loopReject(plan, "uses more than 8 buffers or lists");
 }
 function loopOperand(plan, e): boolean {
     plan.nodes = plan.nodes + 1;
-    if (plan.nodes > 64) { return false; }
+    if (plan.nodes > 64) { return loopReject(plan, "has more than 64 operations in its expressions"); }
     if (e.kind == "check" && (integer(e.ty) || e.ty == "Number")) {
         return loopOperand(plan, e.args[0]);
     }
-    if (!integer(e.ty)) { return false; }
+    if (e.kind == "call" && e.value != "len") { return loopReject(plan, "calls " + loopCallee(e)); }
+    if (!integer(e.ty)) {
+        if (loopDivides(e)) { return loopReject(plan, "divides with /, which produces a number rather than an integer"); }
+        return loopReject(plan, "uses a " + loopType(e.ty) + " value");
+    }
     if (matchesNode(e, "call", "len")) { return loopView(plan, e.args[0]); }
     if (e.kind == "at" || matchesNode(e, "host", "intAt")) {
         return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
@@ -36,10 +82,17 @@ function loopOperand(plan, e): boolean {
         return true;
     }
     // A positive decimal immediate must fit in a 32-bit object word.
-    if (e.kind == "literal") { return wordLiteral(e); }
+    if (e.kind == "literal") {
+        if (wordLiteral(e)) { return true; }
+        return loopReject(plan, "uses the literal " + e.value + ", which is larger than 4294967295");
+    }
     if (e.kind == "unary" && e.value == "-") { return loopOperand(plan, e.args[0]); }
-    return e.kind == "binary" && contains(list("+", "-", "*", "%"), e.value)
-        && loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+    if (e.kind == "binary" && contains(list("+", "-", "*", "%"), e.value)) {
+        return loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+    }
+    if (e.kind == "host") { return loopReject(plan, "calls " + loopCallee(e)); }
+    if (e.kind == "binary" || e.kind == "unary") { return loopReject(plan, "uses the " + e.value + " operator on integers"); }
+    return loopReject(plan, "uses a " + e.kind + " expression");
 }
 function loopStore(plan, e): boolean {
     if (matchesNode(e, "letIn", "$index")) {
@@ -48,40 +101,95 @@ function loopStore(plan, e): boolean {
         push(plan.locals, "$index");
         return loopStore(plan, e.args[1]);
     }
-    if (!matchesNode(e, "host", "setInt") || e.args[0].ty != "IntBuffer") { return false; }
+    if (!matchesNode(e, "host", "setInt") || e.args[0].ty != "IntBuffer") {
+        if (e.kind == "call" || e.kind == "host") { return loopReject(plan, "calls " + loopCallee(e)); }
+        return loopReject(plan, "evaluates a " + e.kind + " expression for its effects");
+    }
+    // Each store site runs at most once per iteration, so the undo log
+    // needs one entry per site.
     plan.stores = plan.stores + 1;
-    return plan.stores <= 8 && loopView(plan, e.args[0])
-        && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
+    if (plan.stores > 8) { return loopReject(plan, "writes to buffers in more than 8 places"); }
+    return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
 }
 function loopCondition(plan, condition): boolean {
-    return condition.kind == "binary" && contains(list("<", "<=", ">", ">=", "==", "!="), condition.value)
-        && loopOperand(plan, condition.args[0]) && loopOperand(plan, condition.args[1]);
+    if (condition.kind == "binary" && (condition.value == "&&" || condition.value == "||")) {
+        return loopCondition(plan, condition.args[0]) && loopCondition(plan, condition.args[1]);
+    }
+    if (condition.kind == "unary" && condition.value == "!") { return loopCondition(plan, condition.args[0]); }
+    if (condition.kind == "binary" && contains(list("<", "<=", ">", ">=", "==", "!="), condition.value)) {
+        return loopOperand(plan, condition.args[0]) && loopOperand(plan, condition.args[1]);
+    }
+    if (condition.kind == "var") {
+        return loopReject(plan, "tests the boolean " + condition.value + " instead of an integer comparison");
+    }
+    if (condition.kind == "call" || condition.kind == "host") { return loopReject(plan, "calls " + loopCallee(condition)); }
+    return loopReject(plan, "has a condition that is not built from integer comparisons");
+}
+function loopStatementName(kind): string {
+    if (kind == "while") { return "a nested while loop"; }
+    if (kind == "for") { return "a nested for loop"; }
+    if (kind == "return") { return "a return statement"; }
+    if (kind == "set") { return "a record field write"; }
+    return "a " + kind + " statement";
+}
+function loopAssign(plan, line): boolean {
+    if (!integer(line.ty)) { return loopReject(plan, "stores a " + loopType(line.ty) + " in " + line.value); }
+    if (!loopOperand(plan, line.args[0])) { return false; }
+    const id = line.value;
+    loopName(plan, id);
+    if (line.kind != "assign") { push(plan.locals, id); }
+    if (!contains(plan.locals, id) && !contains(plan.writes, id)) { push(plan.writes, id); }
+    return true;
 }
 function loopStatements(plan, body, declarations): boolean {
     let i = 0;
     while (i < len(body)) {
         const line = body[i];
         if (line.kind == "if") {
-            // An inner declaration would need a branch-local scratch slot.
             if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1], false)
                 || !loopStatements(plan, line.args[2], false)) { return false; }
-        } else if (line.kind == "eval" && declarations) {
+        } else if (line.kind == "eval") {
             if (!loopStore(plan, line.args[0])) { return false; }
+        } else if (line.kind == "let" || line.kind == "const") {
+            // An inner declaration would need a branch-local scratch slot.
+            if (!declarations) { return loopReject(plan, "declares " + line.value + " inside an if statement"); }
+            if (!loopAssign(plan, line)) { return false; }
+        } else if (line.kind == "assign") {
+            if (!loopAssign(plan, line)) { return false; }
         } else {
-            if (line.kind != "assign" && !(declarations && (line.kind == "let" || line.kind == "const"))) {
-                return false;
-            }
-            if (!integer(line.ty) || !loopOperand(plan, line.args[0])) { return false; }
-            const id = line.value;
-            loopName(plan, id);
-            if (line.kind != "assign") { push(plan.locals, id); }
-            if (!contains(plan.locals, id) && !contains(plan.writes, id)) { push(plan.writes, id); }
+            return loopReject(plan, "contains " + loopStatementName(line.kind));
         }
         i = i + 1;
     }
     return true;
 }
 function integerLoop(plan, condition, body): boolean {
-    return loopCondition(plan, condition) && loopStatements(plan, body, true)
-        && len(plan.writes) > 0 && len(plan.names) <= 16;
+    if (!loopCondition(plan, condition) || !loopStatements(plan, body, true)) { return false; }
+    if (len(plan.writes) == 0) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
+    if (len(plan.names) > 16) { return loopReject(plan, "uses more than 16 integer variables"); }
+    return true;
 }
+
+// A for loop over an integer list is analyzed and compiled as this while
+// loop. data and index name the statement's hidden slots, which already hold
+// the evaluated list and the next position.
+function forLoopShape(item, data, index): Array {
+    const here = item.offset;
+    const xs = Expr(here, "var", item.args[0].ty, data, list());
+    const cursor = Expr(here, "var", "Z", index, list());
+    const size = Expr(here, "call", "N", "len", list(xs));
+    const condition = Expr(here, "binary", "Bool", "<", list(cursor, size));
+    const readItem = Expr(here, "at", item.ty, "", list(xs, cursor));
+    const body = list(Expr(here, "const", item.ty, item.value, list(readItem)));
+    let i = 0;
+    while (i < len(item.args[1])) {
+        push(body, item.args[1][i]);
+        i = i + 1;
+    }
+    const one = Expr(here, "literal", "Z", "1", list());
+    const next = Expr(here, "binary", "Z", "+", list(cursor, one));
+    push(body, Expr(here, "assign", "Z", index, list(next)));
+    return list(condition, body);
+}
+// Whether the native backend tries the integer path for a for statement.
+function forLoopEligible(item): boolean { return typedList(item.args[0].ty) && integer(item.ty); }

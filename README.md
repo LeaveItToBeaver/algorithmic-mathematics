@@ -40,7 +40,7 @@ cmp sdk/amc next-amc
 
 For a tested prebuilt copy, open a successful [compiler branch push](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Afeature%2Fself-hosted-compiler) and download the `amlang-linux-x86_64-…` artifact. See the [native guide](docs/native.md) for extraction, prerequisites and current limitations.
 
-The Linux backend emits [checked integer and buffer loops](docs/native.md#checked-integer-loops) directly. The [motion benchmark](benchmarks/README.md#fixed-step-motion) compares the standalone compiler with AMLang on Node and a handwritten JavaScript loop.
+The Linux backend emits [checked integer and buffer loops](docs/native.md#checked-integer-loops) directly. `am loops source.am` shows which loops qualify and why the others do not. The [motion benchmark](benchmarks/README.md#fixed-step-motion) compares the standalone compiler with AMLang on Node and a handwritten JavaScript loop.
 
 ## Try it with Node
 

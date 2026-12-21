@@ -218,6 +218,35 @@ test("Node resolves stable IntBuffer storage once and leaves rebinding on the or
         assert.equal(ok(node(cli,"run",file)), "4");
     });
 });
+test("conditional buffer writes and && keep Node's direct storage binding", () => {
+    const source = "import std.Arrays function main(){const b=Arrays.filled(4,1);let i=0;" +
+        "while(i<len(b)&&!(b[0]>9||i==9)){if(i%2==0){b[i]+=i;}else{b[0]+=1;}i+=1;}print(encode(Arrays.toInts(b)));}";
+    fixture(source, file => {
+        assert.match(compile(file), /const \$view_b=\$store\(v_b\)/);
+        assert.equal(ok(node(cli,"run",file)), "[3,1,3,1]");
+    });
+});
+test("am loops names native loops and the first reason others stay checked", () => {
+    fixture([
+        "import std.Arrays",
+        "function a(b:IntBuffer):int{let s=0;let i=0;while(i<len(b)&&b[i]>=0){if(b[i]>2){b[i]-=1;s+=1;}i+=1;}return s;}",
+        "function c(n:int):int{let i=0;while(i<n){print(i);i+=1;}return i;}",
+        "function d(xs:Array<string>):int{let k=0;for(const x of xs){k+=1;}return k;}",
+        "function main(){print(a(Arrays.filled(2,5))+c(1)+d([\"x\"]));}"
+    ].join("\n"), file => {
+        const lines = ok(node(cli,"loops",file)).trim().split("\n").map(line => line.slice(file.length + 1));
+        assert.deepEqual(lines, [
+            "2:45: native integer loop",
+            "3:31: checked loop: calls print",
+            "4:42: checked loop: iterates over Array<string> rather than an integer array"
+        ]);
+        assert.equal(ok(node(cli,"run",file)), "0\n4");
+        rejects(node(cli,"loops",file,"extra"), /Usage|usage|node am\.cjs/);
+    });
+    fixture("function main(){print(1);}", file => {
+        assert.equal(ok(node(cli,"loops",file)).trim(), "No loops found.");
+    });
+});
 test("integer loop reference and fallback agree on Node", () => {
     const file = path.resolve(__dirname, "integer-loops.am");
     assert.match(ok(node(cli,"test",file)), /PASS replayRetainsNegativeZero/);

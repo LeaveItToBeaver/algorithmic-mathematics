@@ -1,25 +1,14 @@
 // Stack slots are in 8-byte words. Scalars come first, then base/count
-// pairs, then (only for updating loops) saved scalars and an undo log.
+// pairs, then (only for updating loops) saved scalars and one (address,
+// previous word) undo entry per store site. r11 holds the log's fill level
+// in bytes. The specialized body makes no calls, so r11 survives until a
+// rollback or the next iteration's checkpoint.
 // The runtime frame holds every owner for the full duration of the loop.
 // Reuse the normal for-loop's hidden slots. Even an expression such as
 // slice(values, lo, hi) has already been evaluated exactly once here.
 function xIntegerFor(c, item, data, index, end) {
-    const here = item.offset;
-    const xs = Expr(here, "var", item.args[0].ty, data, list());
-    const cursor = Expr(here, "var", "Z", index, list());
-    const size = Expr(here, "call", "N", "len", list(xs));
-    const condition = Expr(here, "binary", "Bool", "<", list(cursor, size));
-    const readItem = Expr(here, "at", item.ty, "", list(xs, cursor));
-    const body = list(Expr(here, "const", item.ty, item.value, list(readItem)));
-    let i = 0;
-    while (i < len(item.args[1])) {
-        push(body, item.args[1][i]);
-        i = i + 1;
-    }
-    const one = Expr(here, "literal", "Z", "1", list());
-    const next = Expr(here, "binary", "Z", "+", list(cursor, one));
-    push(body, Expr(here, "assign", "Z", index, list(next)));
-    xIntegerLoop(c, condition, body, end);
+    const shape = forLoopShape(item, data, index);
+    xIntegerLoop(c, shape[0], shape[1], end);
 }
 
 function xWord(c, op, slot) {
@@ -63,6 +52,7 @@ function xLoopWords(plan): int {
     if (plan.stores == 0) { return xSavedStart(plan); }
     return xLogStart(plan) + 2 * plan.stores;
 }
+// Save the scalars an iteration may change and empty its undo log.
 function xCheckpoint(c, plan) {
     let i = 0;
     while (i < len(plan.writes)) {
@@ -70,41 +60,41 @@ function xCheckpoint(c, plan) {
         xWord(c, "488985", xSavedStart(plan) + i);
         i = i + 1;
     }
+    push(c.lines, "4531db"); // xor r11d,r11d
 }
-// Each successful store adds one possible bailout target. Writes are visible
-// immediately to subsequent reads, even through another name for this buffer.
-function xWriteWord(c, plan, e, exits) {
-    const slow = exits[len(exits) - 1];
+// Each store, conditional or not, appends (address, previous word) to the
+// undo log before writing. Writes are visible immediately to subsequent
+// reads, even through another name for this buffer.
+function xWriteWord(c, plan, e, slow) {
     if (e.kind == "letIn") {
         xLoopValue(c, plan, e.args[0], slow);
         xLoopSlot(c, plan, "488985", "$index");
-        xWriteWord(c, plan, e.args[1], exits);
+        xWriteWord(c, plan, e.args[1], slow);
         return;
     }
-    const slot = xLogStart(plan) + (len(exits) - 1) * 2;
     xCheckedIndex(c, plan, e.args, slow);
     push(c.lines, "488d0cc151"); // lea rcx,[rcx+rax*8] / push rcx
     xLoopValue(c, plan, e.args[2], slow);
     push(c.lines, "59488b11"); // pop rcx / mov rdx,[rcx]
-    xWord(c, "48898d", slot);     // address
-    xWord(c, "488995", slot + 1); // previous word
-    push(c.lines, "488901"); // mov [rcx],rax
-    push(exits, xLabel(c));
+    xWord(c, "4a898c1d", xLogStart(plan)); // mov [rbp+r11+log],rcx
+    xWord(c, "4a89941d", xLogStart(plan) + 1); // mov [rbp+r11+log+8],rdx
+    push(c.lines, "4983c310488901"); // add r11,16 / mov [rcx],rax
 }
-function xRollback(c, plan, exits) {
+function xRollback(c, plan, retry) {
     // Undo only this iteration's completed stores, newest first. The same
     // address can occur more than once. The boxed path resumes at its header.
-    if (len(exits) != plan.stores + 1) { fail("inconsistent integer store plan"); }
-    let i = plan.stores;
-    while (i > 0) {
-        xMark(c, exits[i]);
-        i = i - 1;
-        const slot = xLogStart(plan) + 2 * i;
-        xWord(c, "488b8d", slot);
-        xWord(c, "488b95", slot + 1);
-        push(c.lines, "488911"); // mov [rcx],rdx
-    }
-    xMark(c, exits[0]);
+    const again = xLabel(c);
+    const done = xLabel(c);
+    xMark(c, retry);
+    xMark(c, again);
+    push(c.lines, "4d85db"); // test r11,r11
+    xJump(c, "0f84", done);
+    push(c.lines, "4983eb10"); // sub r11,16
+    xWord(c, "4a8b8c1d", xLogStart(plan)); // mov rcx,[rbp+r11+log]
+    xWord(c, "4a8b941d", xLogStart(plan) + 1); // mov rdx,[rbp+r11+log+8]
+    push(c.lines, "488911"); // mov [rcx],rdx
+    xJump(c, "e9", again);
+    xMark(c, done);
     push(c.lines, "4889ec"); // rsp = rbp, discard unpaired pushes before calls
     xBoxWrites(c, plan, true);
 }

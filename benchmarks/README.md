@@ -27,6 +27,27 @@ One local side-by-side run used Linux x86-64 on an AMD EPYC 9V74, Node 24.24.0 a
 
 The JavaScript comparison uses Int32Array and assumes the fixture stays in range. AMLang keeps safe-integer, contract and bounds checks. Tail timings on shared hardware vary. The source has no broad-phase collision detection, rendering, input polling or frame pacing. Use this benchmark for update costs only. Timings never grant permission to remove checks.
 
+## Town week
+
+[Town.am](../examples/town/Town.am) simulates 10,000 residents for 168 hourly ticks, once with normal food deliveries and once with half deliveries on day four. It comes from a separate AMLang-Town experiment and is written the plain way: buffer writes inside `if` statements and shopping conditions joined with `&&`. Run from a checkout with Node and a fresh Linux SDK.
+
+```sh
+node benchmarks/town.cjs ./sdk
+./sdk/am loops examples/town/Town.am
+```
+
+[The runner](town.cjs) builds each target once, discards one round and rotates the order across nine measured rounds. Every round compares all daily totals and every final balance, hunger counter and stock level with a handwritten JavaScript model, so identical final state is required, not assumed. The clock covers restocking, pay, shopping and the midnight counts. It excludes initialization and output. The handwritten model fuses pay and shopping into one pass over 32-bit typed arrays without checks.
+
+Before loops with `&&` and conditional writes could run natively, this source took about 2,450 ms per simulated week on Linux. The same rules written with unconditional writes and nested `if` statements took about 23 ms. One local run after the change, on an Intel Xeon at 2.10 GHz with Node 22.23.5, measured these medians:
+
+| Implementation | Normal week ms | Half deliveries ms |
+| --- | ---: | ---: |
+| AMLang Linux | 20.0 | 17.2 |
+| AMLang on Node | 51.5 | 39.0 |
+| Handwritten JS | 19.9 | 21.2 |
+
+Node's compound buffer assignments still allocate a closure per operation, which explains most of the remaining Node gap. Timings vary on shared hardware and never decide success.
+
 ## Standalone checked arithmetic
 
 ```sh
