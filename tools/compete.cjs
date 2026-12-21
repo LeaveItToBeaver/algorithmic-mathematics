@@ -66,15 +66,29 @@ function scenes(types) {
 }
 
 // Enumerate exactly the product specified by the caller, never an implicit sample.
-function exhaustive(domains, arity) {
+function* domainRows(domains, arity) {
     if (!Array.isArray(domains) || domains.length !== arity ||
         domains.some(d => !Array.isArray(d) || !d.length)) throw new Error("one nonempty domain per parameter required");
-    let rows = [[]];
+    let count = 1;
     for (const d of domains) {
-        if (d.length * rows.length > 100000) throw new Error("domain exceeds 100000 combinations");
-        rows = rows.flatMap(row => d.map(value => [...row, value]));
+        count *= d.length;
+        if (count > 100000) throw new Error("domain exceeds 100000 combinations");
     }
-    return rows;
+    // Advance the last parameter first, preserving the first counterexample.
+    for (let i = 0; i < count; i++) {
+        const row = new Array(arity);
+        let index = i;
+        for (let k = arity - 1; k >= 0; k--) {
+            const d = domains[k];
+            row[k] = d[index % d.length];
+            index = Math.floor(index / d.length);
+        }
+        yield row;
+    }
+}
+// Preserve the array-returning helper for callers that need the whole product.
+function exhaustive(domains, arity) {
+    return Array.from(domainRows(domains, arity));
 }
 // Results agree when scalars are equal or arrays have equal elements at every
 // depth, as in the checked dispatcher.
@@ -219,12 +233,15 @@ function compete({families, prepare}, name, inputs, verify) {
     const f = families.get(name);
     if (!f) throw new Error("unknown algorithm " + name + ". Available: " + [...families.keys()].join(", "));
     if (!f.variants.length) throw new Error("no variants for " + name);
-    const rows = verify ? exhaustive(inputs, f.types.length) : (inputs ?? generated(f.types));
-    if (!Array.isArray(rows) || !rows.length) throw new Error("expected a nonempty JSON array of argument tuples");
+    const rows = verify ? domainRows(inputs, f.types.length) : (inputs ?? generated(f.types));
+    if (!verify && (!Array.isArray(rows) || !rows.length)) throw new Error("expected a nonempty JSON array of argument tuples");
     const report = {algorithm:name, mode:verify ? "finite domain" : "differential test",
-        cases:rows.length, excluded:0, variants:[], ok:true};
-    const valid = [];
+        cases:0, excluded:0, variants:[], ok:true};
+    // Evaluate the reference once per row. Keep only the first failing input
+    // per variant and, for timed runs only, the arguments needed for repeats.
+    const checks = f.variants.map(alt => ({alt, result:{name:alt.name, eligible:0}, samples:[]}));
     for (const row of rows) {
+        report.cases++;
         if (!Array.isArray(row)) throw new Error("each case must be an array of arguments");
         const args = prepare(f.types, row);
         try { f.validate(...args); }
@@ -233,32 +250,34 @@ function compete({families, prepare}, name, inputs, verify) {
             report.excluded++;
             continue;
         }
-        try { valid.push({row, args, expected:f.reference(...args)}); }
+        let expected;
+        try { expected = f.reference(...args); }
         catch (e) { throw new Error("reference failed on " + JSON.stringify(row) + ": " + e.message); }
-    }
-    if (!valid.length) throw new Error("no inputs satisfy the preconditions");
-    for (const alt of f.variants) {
-        const eligible = [];
-        const result = {name:alt.name, eligible:0};
-        for (const {row, args, expected} of valid) {
+        for (const check of checks) {
+            if (check.failed) continue;
+            const {alt, result, samples} = check;
             try {
                 if (!alt.guard(...args)) continue;
-                eligible.push(args);
+                result.eligible++;
+                if (!verify) samples.push(args);
                 if (same(alt.run(...args), expected)) continue;
             } catch { /* shrink guard errors and candidate errors as well */ }
-            result.counterexample = shrink(f, alt, row, prepare);
-            break;
+            check.failed = row;
+            samples.length = 0;
         }
-        result.eligible = eligible.length;
-        if (result.counterexample || !eligible.length) {
+    }
+    if (report.cases === report.excluded) throw new Error("no inputs satisfy the preconditions");
+    for (const {alt, result, samples, failed} of checks) {
+        if (failed) result.counterexample = shrink(f, alt, failed, prepare);
+        if (failed || !result.eligible) {
             report.ok = false;
             result.status = result.counterexample ? "disagreed" : "uncovered";
         } else {
             result.status = "matched";
             if (!verify) {
-                const loops = repeats(eligible, f.reference);
-                const ref = measure(eligible, f.reference, loops);
-                const candidate = measure(eligible, (...args) => alt.guard(...args) ? alt.run(...args) : f.reference(...args), loops);
+                const loops = repeats(samples, f.reference);
+                const ref = measure(samples, f.reference, loops);
+                const candidate = measure(samples, (...args) => alt.guard(...args) ? alt.run(...args) : f.reference(...args), loops);
                 if (ref.sink !== candidate.sink) throw new Error("inconsistent timing run");
                 result.referenceNs = ref.medianNs;
                 result.guardedNs = candidate.medianNs;

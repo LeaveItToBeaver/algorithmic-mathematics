@@ -671,6 +671,39 @@ function missedPair(result) {
         {expected:[[0,1]], actual:[], missing:[[0,1]], unexpected:[]});
     return args;
 }
+test("finite products preserve domain order and enforce the limit before enumeration", () => {
+    const {exhaustive} = require("../tools/compete.cjs");
+    assert.deepEqual(exhaustive([],0),[[]]);
+    assert.deepEqual(exhaustive([[1,2],["a","b"],[3]],3),
+        [[1,"a",3],[1,"b",3],[2,"a",3],[2,"b",3]]);
+    assert.throws(()=>exhaustive([Array(500),Array(201)],2),/exceeds 100000/);
+});
+
+test("verify checks each row once across variants and keeps the first failure per variant", () => {
+    const {compete} = require("../tools/compete.cjs");
+    const events = [];
+    const family = {
+        types:["Z"],
+        validate(x) { if (x < 0) throw Error("f failed requires"); },
+        reference(x) { events.push("ref"+x); return x; },
+        variants:[
+            {name:"bad",guard:()=>true,run:x=>x===1 ? 0 : x},
+            {name:"copy",guard:()=>true,run(x) { events.push("copy"+x); return x; }},
+            {name:"empty",guard:()=>false,run:()=>0}
+        ]
+    };
+    const probe = {families:new Map([["f",family]]),prepare:(_,row)=>row};
+    const report = compete(probe,"f",[[-1,0,1,2]],true);
+    assert.deepEqual(events.slice(0,6),["ref0","copy0","ref1","copy1","ref2","copy2"]);
+    assert.deepEqual([report.cases,report.excluded,report.ok],[4,1,false]);
+    assert.deepEqual(report.variants,[
+        {name:"bad",eligible:2,status:"disagreed",counterexample:{args:[1],expected:1,actual:0}},
+        {name:"copy",eligible:3,status:"matched"},
+        {name:"empty",eligible:0,status:"uncovered"}
+    ]);
+    assert.throws(()=>compete(probe,"f",[[-1]],true),/no inputs satisfy/);
+});
+
 test("the nearbyPairs grid matches all pairs on generated scenes, a lattice and a finite domain", () => temporary(dir => {
     const run = JSON.parse(ok(slow(cli,"compete",spatial,"nearbyPairs")));
     assert.deepEqual([run.cases, run.excluded, run.variants[0].eligible, run.variants[0].status],
