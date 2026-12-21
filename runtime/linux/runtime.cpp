@@ -86,11 +86,23 @@ void rt_store(unsigned i) {
     frame[i]=take();
 }
 // Private emitter ABI. Negative zero cannot round-trip through an integer.
-int64_t rt_unbox_i64() {
-    const double d=integer(num(take()));
-    return d==0 && signbit(d) ? INT64_MIN : static_cast<int64_t>(d);
-}
+int64_t rt_unbox_i64() { return pack(num(take())); }
 void rt_box_i64(int64_t value) { give(integer(static_cast<double>(value))); }
+// System V returns the base in rax and the count in rdx. The caller must
+// keep the owner in its frame and exclude resizing and calls during use.
+struct WordView { int64_t* data; size_t size; };
+WordView rt_view_i64(unsigned buffer) {
+    auto owner=take();
+    if (buffer) {
+        auto handle=get_if<Handle>(&owner);
+        if (!handle || (*handle)->type!="IntBuffer") fail("expected IntBuffer");
+        auto& words=(*handle)->words;
+        return {words.data(),words.size()};
+    }
+    auto xs=arrayOf(owner);
+    if (!xs->packed()) fail("expected an integer snapshot");
+    return {xs->words.data(),xs->words.size()};
+}
 void rt_drop() { take(); }
 void rt_dup() { Value v=take(); give(v); give(v); }
 void rt_unit() { give(monostate{}); }
@@ -152,7 +164,7 @@ void rt_read() {
 }
 void rt_len() {
     auto value=take();
-    if (auto h=get_if<Handle>(&value); h && (*h)->type=="IntBuffer") give(double((*h)->items.size()));
+    if (auto h=get_if<Handle>(&value); h && (*h)->type=="IntBuffer") give(double((*h)->words.size()));
     else give(double(length(value)));
 }
 void rt_list(unsigned n) {
@@ -180,7 +192,7 @@ void rt_at() {
     double i=integer(num(take()));
     auto xs=take();
     if (i<0 || i>=length(xs)) fail("index out of bounds: "+format(i));
-    if (holds_alternative<List>(xs)) give(arrayOf(xs)->items[size_t(i)]);
+    if (holds_alternative<List>(xs)) give(arrayOf(xs)->at(size_t(i)));
     else give(str(stringOf(xs).substr(size_t(i),1)));
 }
 void rt_slice() {
@@ -195,16 +207,18 @@ void rt_slice() {
     auto i=bound(start), j=max(i,bound(end));
     if (holds_alternative<List>(xs)) {
         auto copy=make_shared<Array>();
-        copy->type=arrayOf(xs)->type;
-        auto begin=arrayOf(xs)->items.begin();
-        copy->items.assign(begin+i,begin+j);
+        auto source=arrayOf(xs);
+        copy->type=source->type;
+        if (source->packed()) copy->words.assign(source->words.begin()+i,source->words.begin()+j);
+        else copy->items.assign(source->items.begin()+i,source->items.begin()+j);
         give(copy);
     } else give(str(stringOf(xs).substr(i,j-i)));
 }
 void rt_contains() {
     auto x=take(), xs=take();
     if (holds_alternative<List>(xs)) {
-        for (auto& item:arrayOf(xs)->items) if (equal(x,item)) { give(true); return; }
+        auto list=arrayOf(xs);
+        for (size_t i=0;i<list->size();++i) if (equal(x,list->at(i))) { give(true); return; }
         give(false);
     } else give(stringOf(xs).find(stringOf(x))!=Text::npos);
 }
@@ -212,9 +226,9 @@ void rt_join() {
     auto sep=take();
     auto xs=arrayOf(take());
     Text s;
-    for (size_t i=0;i<xs->items.size();++i) {
+    for (size_t i=0;i<xs->size();++i) {
         if (i) s+=stringOf(sep);
-        auto& v=xs->items[i];
+        auto v=xs->at(i);
         if (holds_alternative<String>(v)) s+=stringOf(v);
         else if (v.index()) s+=decode(format(v));
     }
@@ -226,23 +240,22 @@ void rt_abs() { give(abs(num(take()))); }
 void rt_floor() { give(floor(num(take()))); }
 void rt_min() { double y=num(take()); give(min(num(take()),y)); }
 void rt_max() { double y=num(take()); give(max(num(take()),y)); }
-static bool lessNumber(const Value& a,const Value& b) { return num(a)<num(b); }
+static bool lessWord(int64_t a,int64_t b) { return unpack(a)<unpack(b); }
 void rt_sorted() {
     auto copy=make_shared<Array>(*arrayOf(take()));
-    sort(copy->items.begin(),copy->items.end(),lessNumber);
-    copy->type="List:Z";
+    stable_sort(copy->words.begin(),copy->words.end(),lessWord);
     give(copy);
 }
 void rt_isSorted() {
     auto xs=arrayOf(take());
-    give(is_sorted(xs->items.begin(),xs->items.end(),lessNumber));
+    give(is_sorted(xs->words.begin(),xs->words.end(),lessWord));
 }
 void rt_lowerBound() {
     auto key=take();
     auto xs=arrayOf(take());
-    const auto& v=xs->items;
-    if (!is_sorted(v.begin(),v.end(),lessNumber)) fail("lowerBound requires sorted input");
-    give(double(lower_bound(v.begin(),v.end(),key,lessNumber)-v.begin()));
+    const auto& v=xs->words;
+    if (!is_sorted(v.begin(),v.end(),lessWord)) fail("lowerBound requires sorted input");
+    give(double(lower_bound(v.begin(),v.end(),pack(num(key)),lessWord)-v.begin()));
 }
 }
 

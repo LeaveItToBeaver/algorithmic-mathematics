@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cmath>
 #include <codecvt>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -27,15 +28,26 @@ using Object = shared_ptr<Record>;
 struct Collection;
 using Handle = shared_ptr<Collection>;
 using Value = variant<monostate, bool, double, String, List, Object, Handle>;
+// A safe integer never occupies INT64_MIN. Keep the observable sign of
+// zero in a spare word, including across snapshots and ordinary indexing.
+using Words = vector<int64_t>;
+inline double unpack(int64_t word) {
+    return word==INT64_MIN ? -0.0 : static_cast<double>(word);
+}
 struct Collection {
     string type;
     map<Text,String> entries;
     vector<Value> items;
+    Words words;
     explicit Collection(string name):type(move(name)) {}
 };
 struct Array {
     vector<Value> items;
+    Words words;
     string type;
+    bool packed() const { return type=="List:Z" || type=="List:N"; }
+    size_t size() const { return words.size()+items.size(); }
+    Value at(size_t i) const { return words.empty() ? items.at(i) : Value(unpack(words.at(i))); }
 };
 struct Field { string key, writable; Value value; };
 struct Record { string type; vector<Field> fields; };
@@ -70,6 +82,10 @@ inline double integer(double d) {
     if (trunc(d) != d || abs(d) > 9007199254740991.) fail("integer outside the safe range or invalid integer operation");
     return d;
 }
+inline int64_t pack(double d) {
+    integer(d);
+    return d==0 && signbit(d) ? INT64_MIN : static_cast<int64_t>(d);
+}
 inline List arrayOf(const Value& v) {
     if (auto p = get_if<List>(&v)) return *p;
     fail("expected array");
@@ -100,7 +116,15 @@ inline Value check(Value v, const string& type) {
         if (xs->type != type) {
             auto copy = make_shared<Array>();
             copy->type = type;
-            for (const auto& x: xs->items) copy->items.push_back(check(x,type.substr(5)));
+            const auto scalar=type.substr(5);
+            const bool packed=copy->packed();
+            if (packed) copy->words.reserve(xs->size());
+            else copy->items.reserve(xs->size());
+            for (size_t i=0;i<xs->size();++i) {
+                auto x=check(xs->at(i),scalar);
+                if (packed) copy->words.push_back(pack(num(x)));
+                else copy->items.push_back(move(x));
+            }
             return copy;
         }
     } else if (auto h=get_if<Handle>(&v)) {
@@ -152,9 +176,10 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
     if (!seen.insert(id).second) fail("cyclic value");
     string out=list ? "[" : "{";
     if (list) {
-        for (auto& x:arrayOf(v)->items) {
+        auto xs=arrayOf(v);
+        for (size_t i=0;i<xs->size();++i) {
             if (out.size()>1) out += ',';
-            out += formatValue(x,true,seen);
+            out += formatValue(xs->at(i),true,seen);
         }
     } else {
         for (auto& field:recordOf(v)->fields) {
@@ -182,7 +207,7 @@ inline Value take() {
 }
 inline void give(Value v) { stack.push_back(move(v)); }
 inline size_t length(const Value& v) {
-    if (holds_alternative<List>(v)) return arrayOf(v)->items.size();
+    if (holds_alternative<List>(v)) return arrayOf(v)->size();
     return stringOf(v).size();
 }
 } // namespace am
