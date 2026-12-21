@@ -32,7 +32,9 @@ function reportLoops(lines, path, source, body) {
             const plan = newIntegerLoop();
             let fast = false;
             if (forLoopEligible(item)) {
-                const shape = forLoopShape(item, "$data", "$index");
+                // Mirror the emitter's label-derived slot names. "$index" is
+                // already the temporary of compound buffer assignments.
+                const shape = forLoopShape(item, ".report.data", ".report.index");
                 fast = integerLoop(plan, shape[0], shape[1]);
             } else {
                 loopReject(plan, "iterates over " + loopType(item.args[0].ty) + " rather than an integer array");

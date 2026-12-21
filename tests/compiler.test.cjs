@@ -232,15 +232,17 @@ test("am loops names native loops and the first reason others stay checked", () 
         "function a(b:IntBuffer):int{let s=0;let i=0;while(i<len(b)&&b[i]>=0){if(b[i]>2){b[i]-=1;s+=1;}i+=1;}return s;}",
         "function c(n:int):int{let i=0;while(i<n){print(i);i+=1;}return i;}",
         "function d(xs:Array<string>):int{let k=0;for(const x of xs){k+=1;}return k;}",
-        "function main(){print(a(Arrays.filled(2,5))+c(1)+d([\"x\"]));}"
+        "function e(xs:Array<int>,b:IntBuffer):int{for(const x of xs){b[x]+=1;}return b[2];}",
+        "function main(){print(a(Arrays.filled(2,5))+c(1)+d([\"x\"])+e([0,2,2],Arrays.filled(3,0)));}"
     ].join("\n"), file => {
         const lines = ok(node(cli,"loops",file)).trim().split("\n").map(line => line.slice(file.length + 1));
         assert.deepEqual(lines, [
             "2:45: native integer loop",
             "3:31: checked loop: calls print",
-            "4:42: checked loop: iterates over Array<string> rather than an integer array"
+            "4:42: checked loop: iterates over Array<string> rather than an integer array",
+            "5:43: native integer loop"
         ]);
-        assert.equal(ok(node(cli,"run",file)), "0\n4");
+        assert.equal(ok(node(cli,"run",file)), "0\n6");
         rejects(node(cli,"loops",file,"extra"), /Usage|usage|node am\.cjs/);
     });
     fixture("function main(){print(1);}", file => {

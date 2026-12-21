@@ -2032,7 +2032,7 @@ if (($get(v_item,"kind")==="for")) {
 const v_plan = am_newIntegerLoop();
 let v_fast = false;
 if (am_forLoopEligible(v_item)) {
-const v_shape = am_forLoopShape(v_item,"$data","$index");
+const v_shape = am_forLoopShape(v_item,".report.data",".report.index");
 v_fast = am_integerLoop(v_plan,$at(v_shape,0),$at(v_shape,1));
 }
 else {
