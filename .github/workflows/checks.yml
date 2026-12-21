@@ -39,7 +39,14 @@ jobs:
           rustup toolchain install 1.90.0 --profile minimal --target wasm32-unknown-unknown
           rustup default 1.90.0
       - name: Verify compiler, test both runtimes and measure performance
-        run: tests/ci.sh "$RUNNER_TEMP/amlang-reports" "$RUNNER_TEMP/amlang-dist"
+        shell: bash
+        run: tests/ci.sh "$RUNNER_TEMP/amlang-reports" "$RUNNER_TEMP/amlang-dist" 2>&1 | tee "$RUNNER_TEMP/ci.log"
+      # Repeat the end of a failed run on the checks page, next to the job.
+      - name: Annotate a failure
+        if: failure()
+        run: |
+          tail -n 80 "$RUNNER_TEMP/ci.log" | node -e 'const s = require("fs").readFileSync(0, "utf8");
+          console.log("::error title=tests/ci.sh failed::" + s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A"))'
       - name: Show arithmetic and game loop timings
         run: |
           {
@@ -51,7 +58,17 @@ jobs:
             echo '~~~json'
             cat "$RUNNER_TEMP/amlang-reports/motion.json"
             echo '~~~'
+            echo '### Collision tick phases, microseconds per tick after warmup'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/amlang-reports/collide.json"
+            echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+          # One line per scene and build: median and p95 tick, then median phases.
+          node -e 'const r = require(process.argv[1]); const rows = [r.cpu + ", Node " + r.node];
+          for (const c of r.cases) for (const [name, x] of Object.entries(c.results)) rows.push([c.count, c.layout, name,
+              "tick", x.tick.p50Us, x.tick.p95Us, "motion", x.motion.p50Us, "query", x.query.p50Us,
+              "contact", x.contact.p50Us, "over", x.overBudget + "/" + r.ticks, "KiB", x.peakKiB].join(" "));
+          console.log("::notice title=Collision tick profile (us)::" + rows.join("%0A"))' "$RUNNER_TEMP/amlang-reports/collide.json"
       - name: Keep the tested Linux preview
         if: matrix.node == 24 && github.event_name != 'pull_request'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

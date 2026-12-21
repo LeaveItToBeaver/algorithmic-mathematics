@@ -40,7 +40,7 @@ function fixture(files, action) {
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
     for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"),
             examples("rank.am"), examples("arena/simulate.am"), examples("arena/collide.am"),
-            examples("arena/lantern.am")]) {
+            examples("arena/profile.am"), examples("arena/lantern.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }

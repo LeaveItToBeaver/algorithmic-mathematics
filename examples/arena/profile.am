@@ -1,0 +1,75 @@
+// Time the three phases of a collision tick separately: wall motion, the
+// checked nearby-pairs query and contact resolution. The tick is the same as
+// collide.am. Crowded scenes have about 17 bodies within the contact radius
+// of each body, sparse scenes about 0.3.
+import Motion
+import std.Spatial
+import std.Arrays
+import std.Cli
+import std.Numbers
+import std.Time
+part Collisions;
+
+function show(values: IntBuffer): void { print(encode(Arrays.toInts(values))); }
+
+function main(): void {
+    const count = Numbers.parseInt(Cli.argument(0, "1024"));
+    const layout = Cli.argument(1, "crowded");
+    const ticks = Numbers.parseInt(Cli.argument(2, "120"));
+    const warmup = Numbers.parseInt(Cli.argument(3, "20"));
+    if (count < 1 || count > 4096 || (layout != "crowded" && layout != "sparse") ||
+        ticks < 1 || ticks > 10000 || warmup < 0 || warmup > 10000 || len(Cli.args()) > 4) {
+        fail("usage: profile [bodies 1..4096] [crowded|sparse] [ticks 1..10000] [warmup 0..10000]");
+    }
+    let side = 1;
+    while (side * side < count) { side += 1; }
+    let width = 4 * side;
+    let height = 3 * side;
+    if (layout == "sparse") {
+        width = 32 * side;
+        height = 24 * side;
+    }
+    const b = arena(count, width, height);
+    const motion = Arrays.ints();
+    const query = Arrays.ints();
+    const contact = Arrays.ints();
+    const pairs = Arrays.ints();
+    const hits = Arrays.ints();
+    let t = 0;
+    while (t < warmup + ticks) {
+        const start = Time.monotonicMicros();
+        move(b);
+        const moved = Time.monotonicMicros();
+        const found = Spatial.nearbyPairs(b.x, b.y, 8);
+        const queried = Time.monotonicMicros();
+        const exchanged = settle(b, found);
+        const settled = Time.monotonicMicros();
+        if (t >= warmup) {
+            Arrays.appendInt(motion, moved - start);
+            Arrays.appendInt(query, queried - moved);
+            Arrays.appendInt(contact, settled - queried);
+        }
+        Arrays.appendInt(pairs, len(found));
+        Arrays.appendInt(hits, exchanged);
+        t += 1;
+    }
+    // Timings, then the counts and final state for an independent replay.
+    const scene: Array<int> = [count, width, height, ticks, warmup];
+    print(encode(scene));
+    show(motion);
+    show(query);
+    show(contact);
+    show(pairs);
+    show(hits);
+    show(b.x);
+    show(b.y);
+    show(b.vx);
+    show(b.vy);
+}
+
+test sceneSizes {
+    const b = arena(5, 8, 6);
+    assert(b.width == 8 && b.height == 6 && len(b.x) == 5);
+    assert(b.x[1] == 54 % 9 && b.y[1] == 88 % 7);
+    assert(tick(b) >= 0);
+}

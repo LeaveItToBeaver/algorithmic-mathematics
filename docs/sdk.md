@@ -36,6 +36,8 @@ The default run prints `128 bodies, 120 ticks, 1159 exchanges, 0 dropped ticks`.
 
 Each tick moves all bodies and reflects them at the walls. `Spatial.nearbyPairs` finds centers up to eight units apart. Pairs are processed in ascending index order. Equal masses swap the velocity component along the axis with the larger gap if they are closing on that axis. Ties choose x. Coincident centers do nothing. This preserves the sum of squared speeds. It models discrete contacts and can miss crossings between ticks. Overlapping bodies are never moved apart by the contact rule.
 
+To see where a tick spends its time, run `./am run examples/arena/profile.am 1024 crowded 120 20`. It plays the same tick in a 128 × 96 arena, or a 1,024 × 768 arena with `sparse`, discards 20 warmup ticks and prints JSON lines: the scene, the microseconds spent in wall motion, the checked query and contact resolution for each timed tick, the pair and exchange counts of every tick and the final state. [The benchmark](../benchmarks/README.md#collision-tick) replays that output independently.
+
 In `frames` mode, give one or more elapsed intervals in microseconds, each between zero and one hour. The scheduler accumulates time at 60 Hz using integer arithmetic. After a stall it runs up to four ticks, counts excess whole ticks as dropped and keeps the fractional remainder. A one-second frame on an empty clock runs four ticks and drops 56. These rules make a replay independent of how fast the host executes it.
 
 ## Verify the SDK
