@@ -78,7 +78,7 @@ For a loop with stores, each iteration saves its input scalars and empties a sma
 
 ### Which loops are native
 
-`am loops source.am` lists every `while` and `for` loop outside the standard library with the path and position, then either `native integer loop` or `checked loop:` followed by the first reason it did not qualify, such as `calls print`, `declares t inside an if statement` or `divides with /, which produces a number rather than an integer`. Both outcomes compute the same results. The report explains speed, not correctness, and both drivers print it. Loops that only call functions are expected to stay checked. Look for the reason on a hot inner loop.
+`am loops source.am` lists `while` and `for` loops in the requested file and its non-standard imports, including variant bodies, with the path and position, then either `native integer loop` or `checked loop:` followed by the first reason it did not qualify, such as `calls print`, `declares t inside an if statement` or `divides with /, which produces a number rather than an integer`. Both outcomes compute the same results. Both drivers print the same selection report. Verify correctness separately. Loops that only call functions are expected to stay checked. Look for the reason on a hot inner loop.
 
 Run [the buffer tests](../tests/buffer-loops.am) on both backends and [the selection checks](../tests/native.sh) on a freshly built SDK. Rebuild the compiler and runtime together. The [benchmark notes](../benchmarks/README.md#fixed-step-motion) cover the scalar control and before/after SDKs. [The town benchmark](../benchmarks/README.md#town-week) checks loops written with conditional writes and `&&`.
 

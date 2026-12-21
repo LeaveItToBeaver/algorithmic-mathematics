@@ -12,17 +12,31 @@ algorithm nearbyPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<Array<i
     requires(radius <= 1048576)
 {
     const found = Arrays.ints();
+    // Stage the matches for one row so the quadratic scan never resizes a
+    // buffer. Evaluate both differences even when x is outside the radius.
+    const matches = Arrays.filled(len(xs), 0);
+    const lower = 0 - radius;
+    const squared = radius * radius;
     let i = 0;
     while (i < len(xs)) {
+        const x = xs[i];
+        const y = ys[i];
+        let used = 0;
         let j = i + 1;
         while (j < len(xs)) {
-            const dx = xs[j] - xs[i];
-            const dy = ys[j] - ys[i];
-            if (abs(dx) <= radius && abs(dy) <= radius && dx * dx + dy * dy <= radius * radius) {
-                Arrays.appendInt(found, i);
-                Arrays.appendInt(found, j);
+            const dx = xs[j] - x;
+            const dy = ys[j] - y;
+            if (dx >= lower && dx <= radius && dy >= lower && dy <= radius && dx * dx + dy * dy <= squared) {
+                matches[used] = j;
+                used += 1;
             }
             j += 1;
+        }
+        let k = 0;
+        while (k < used) {
+            Arrays.appendInt(found, i);
+            Arrays.appendInt(found, matches[k]);
+            k += 1;
         }
         i += 1;
     }
@@ -54,13 +68,17 @@ variant grid when (len(xs) > 1) {
     let size = radius;
     if (size == 0) { size = 1; }
     const budget = 4 * count + 16;
-    let wide: int = (spanX - spanX % size) / size + 2;
-    let tall: int = (spanY - spanY % size) / size + 2;
-    while (wide > budget || tall > budget || wide * tall > budget) {
+    let wide: int = (spanX - spanX % size) / size;
+    let tall: int = (spanY - spanY % size) / size;
+    // Leave room for both border cells before adding them. A valid span
+    // can itself be the largest safe integer when the cell size is one.
+    while (wide > budget - 2 || tall > budget - 2 || (wide + 2) * (tall + 2) > budget) {
         size *= 2;
-        wide = (spanX - spanX % size) / size + 2;
-        tall = (spanY - spanY % size) / size + 2;
+        wide = (spanX - spanX % size) / size;
+        tall = (spanY - spanY % size) / size;
     }
+    wide += 2;
+    tall += 2;
     // Floor division keeps cells aligned across zero. Truncation moves toward
     // zero, so it cannot leave the safe integer range.
     const column = Arrays.filled(count, 0);
@@ -83,8 +101,14 @@ variant grid when (len(xs) > 1) {
     const head = Arrays.filled(wide * tall, -1);
     const next = Arrays.filled(count, -1);
     const found = Arrays.ints();
+    const matches = Arrays.filled(count, 0);
+    const lower = 0 - radius;
+    const squared = radius * radius;
     let j = 0;
     while (j < count) {
+        const x = xs[j];
+        const y = ys[j];
+        let used = 0;
         const cx = column[j] - left;
         const cy = row[j] - bottom;
         let nx = cx - 1;
@@ -95,17 +119,23 @@ variant grid when (len(xs) > 1) {
             while (ny <= cy + 1 && ny < tall) {
                 let i = head[nx * tall + ny];
                 while (i >= 0) {
-                    const dx = xs[j] - xs[i];
-                    const dy = ys[j] - ys[i];
-                    if (abs(dx) <= radius && abs(dy) <= radius && dx * dx + dy * dy <= radius * radius) {
-                        Arrays.appendInt(found, i);
-                        Arrays.appendInt(found, j);
+                    const dx = x - xs[i];
+                    const dy = y - ys[i];
+                    if (dx >= lower && dx <= radius && dy >= lower && dy <= radius && dx * dx + dy * dy <= squared) {
+                        matches[used] = i;
+                        used += 1;
                     }
                     i = next[i];
                 }
                 ny += 1;
             }
             nx += 1;
+        }
+        k = 0;
+        while (k < used) {
+            Arrays.appendInt(found, matches[k]);
+            Arrays.appendInt(found, j);
+            k += 1;
         }
         const slot = cx * tall + cy;
         next[j] = head[slot];

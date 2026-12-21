@@ -63,6 +63,11 @@ function loopReport(program): string {
                 push(sources, read(f.path));
             }
             reportLoops(lines, f.path, sources[k], f.body);
+            let j = 0;
+            while (j < len(f.alternatives)) {
+                reportLoops(lines, f.path, sources[k], f.alternatives[j].body);
+                j = j + 1;
+            }
         }
         i = i + 1;
     }

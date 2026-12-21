@@ -214,6 +214,9 @@ test nearbyPairs {
     // Cells stay aligned on both sides of zero.
     assert(near([-4, -5, 4, 3], [0, 0, 0, 0], 1) == "[[0,1],[2,3]]");
     assert(near([-1, 0, -5, -3], [-1, 0, 3, 1], 2) == "[[0,1]]");
+    // Spans can reach the safe integer limit even with a unit cell.
+    assert(near([0, 9007199254740991, 1], [0, 0, 0], 1) == "[[0,2]]");
+    assert(near([1, 1, 1], [-9007199254740991, 0, 0], 0) == "[[1,2]]");
     // A wide sparse scene uses larger cells without losing the close pair.
     assert(near([1000000, -1000000, 999999, -999998], [7, 7, 6, 9], 2) == "[[0,2]]");
 }

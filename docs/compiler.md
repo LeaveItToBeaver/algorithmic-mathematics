@@ -110,7 +110,7 @@ function main() {
 
 An `IntBuffer` variable supports indexed reads, `=`, `+=`, `-=`, `*=`, `/=` and `%=`. A compound assignment evaluates the index once, reads the old element, then evaluates the right side and checks the result. The index must be a nonnegative integer below the length. Writing at the end fails. Use `Arrays.appendInt` to grow the buffer. For writes through a record field, first bind the buffer to a local variable. A `const` binding keeps the same buffer identity while its elements can change. Typed array snapshots remain read-only.
 
-The Node and Linux backends share [loop eligibility checks](../compiler/analysis/IntegerLoops.am). Node can resolve a stable buffer's storage once per loop. Linux can keep intermediate integers in machine slots. The [Linux guide](native.md#checked-integer-loops) explains how failures preserve the ordinary loop's behavior. `am loops source.am` reports which loops qualify and the first reason each other loop does not.
+The Node and Linux backends share [loop eligibility checks](../compiler/analysis/IntegerLoops.am). Node can resolve a stable buffer's storage once per loop. Linux can keep intermediate integers in machine slots. The [Linux guide](native.md#checked-integer-loops) explains how failures preserve the ordinary loop's behavior. `am loops source.am` reports which loops qualify and the first reason each other loop does not. It visits the reference and each variant. Run `./am loops std/Spatial.am` to inspect both distance scans.
 
 ### Check, inspect and test
 

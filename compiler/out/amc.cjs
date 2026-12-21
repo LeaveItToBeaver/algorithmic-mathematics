@@ -2149,6 +2149,11 @@ am_push(v_paths,$get(v_f,"path"));
 am_push(v_sources,am_read($check($get(v_f,"path"),"String","read.arg1")));
 }
 am_reportLoops(v_lines,$get(v_f,"path"),$at(v_sources,v_k),$get(v_f,"body"));
+let v_j = 0;
+while ((v_j<am_len($get(v_f,"alternatives")))) {
+am_reportLoops(v_lines,$get(v_f,"path"),$at(v_sources,v_k),$get($at($get(v_f,"alternatives"),v_j),"body"));
+v_j = $int((v_j+1));
+}
 }
 v_i = $int((v_i+1));
 }

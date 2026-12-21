@@ -44,6 +44,18 @@ test("public modules, typed snapshots and examples pass strict checking", () => 
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }
 }));
+test("loop reports include the nearbyPairs reference and its grid variant", () => temporary(dir => {
+    const file = path.join(root, "std/Spatial.am");
+    const lines = fs.readFileSync(file,"utf8").split("\n");
+    const report = ok(run(dir, ["loops",file])).trim().split("\n");
+    for (const loop of ["while (j < len(xs)) {", "while (i >= 0) {"]) {
+        const line = lines.findIndex(s=>s.trim() === loop);
+        assert.ok(line >= 0);
+        const location = file+":"+(line+1)+":"+(lines[line].indexOf("while")+1);
+        assert.ok(report.includes(location+": native integer loop"),location);
+    }
+}));
+
 test("Lantern Run can rewind a hit, reset and play a winning sequence", () => temporary(dir => {
     const win = "dddwwddddssssddddwwwwdddss";
     const game = ["run",examples("arena/lantern.am")];
@@ -158,6 +170,9 @@ for (const [label, src, pattern] of [
         "print(len(Spatial.nearbyPairs(Arrays.filled(2,0),Arrays.filled(1,0),1)));}", /failed requires/],
     ["a radius beyond the limit", "import std.Arrays import std.Spatial function main(){" +
         "const xs=Arrays.filled(2,0);print(len(Spatial.nearbyPairs(xs,xs,1048577)));}", /failed requires/],
+    ["y overflow even when x is out of range", "import std.Arrays import std.Spatial function main(){" +
+        "const xs=Arrays.filled(2,0);xs[1]=5;const ys=Arrays.filled(2,4503599627370496);ys[1]=-4503599627370496;" +
+        "print(len(Spatial.nearbyPairs(xs,ys,1)));}", /safe range/],
     // The grid fails on the span exactly where all pairs fails on a difference.
     ["a scene wider than the safe range", "import std.Arrays import std.Spatial function main(){" +
         "const xs=Arrays.filled(2,4503599627370496);xs[1]=-4503599627370496;" +
