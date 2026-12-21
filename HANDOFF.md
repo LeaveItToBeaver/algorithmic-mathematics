@@ -8,7 +8,7 @@ Make clear, familiar code useful for real programs. Let developers add explicit 
 
 ## Active base and integration
 
-Continue from `feature/self-hosted-compiler`. The four commits in `cleanup/layout-on-0.1` already descended from ee871c0 and were fast-forwarded through f1ec6d4. Use the role-based [repository layout](README.md#repository-layout). The interpreter is available at [7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). Its tests belong to the historical interpreter. The active Rust code is the bootstrap seed, lexer and optional Rust-emitting tooling.
+Continue from `feature/self-hosted-compiler`. [Merge aa9a635](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/aa9a635df0f34287004a0fcb428ae1bcb664acd5) integrates `feature/nearby-pairs` at 0954d16 with the compiler work through 7c5fb8b. The four commits in `cleanup/layout-on-0.1` already descended from ee871c0 and were fast-forwarded through f1ec6d4. Use the role-based [repository layout](README.md#repository-layout). The interpreter is available at [7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). Its tests belong to the historical interpreter. The active Rust code is the bootstrap seed, lexer and optional Rust-emitting tooling.
 
 The reported arithmetic regression led to a dedicated [standalone benchmark](benchmarks/arithmetic.cjs) and an [integer loop fast path](docs/native.md#checked-integer-loops). Preserve every intermediate check and keep operations with externally visible effects outside speculative execution. `Text.lines` and ASCII case mapping now live entirely in AMLang above existing primitives. The original scalar change added two private Linux integer conversions. Indexed loops add one private storage view. Bounded terminal input adds one standard-library host operation, `sys.readLine`. The existing clock operation now supplies microseconds internally. Build the SDK and std together.
 
@@ -16,11 +16,11 @@ The ranking example now chooses ordered traversal, a suffix heap, a prefix heap 
 
 ## Game engine direction
 
-The immediate goal is a language capable of building a small interactive world. [Lantern Run](examples/arena/lantern.am) is playable with `./am run examples/arena/lantern.am`. Preview, collision, replay and undo use deterministic ticks. The [headless simulation](examples/arena/simulate.am) uses the same [axis update](examples/arena/Motion.am) for thousands of bodies. There is no window, renderer, audio, physics engine or frame scheduler yet.
+The immediate goal is a language capable of building a small interactive world. [Lantern Run](examples/arena/lantern.am) is playable with `./am run examples/arena/lantern.am`. Preview, collision, replay and undo use deterministic ticks. The [headless simulation](examples/arena/simulate.am) uses the same [axis update](examples/arena/Motion.am) for thousands of bodies. [Contact replay](examples/arena/collide.am) now adds deterministic velocity exchanges and a [60 Hz scheduler](examples/arena/FixedStep.am) for supplied frame intervals. A window, renderer, audio and continuous collision detection are still open.
 
 1. Exercise a language feature in a real program first. This workload needed indexed mutation, a stable snapshot for the patrol preview, timing finer than milliseconds, and input without reading to EOF.
 2. Use [the benchmark](benchmarks/README.md#fixed-step-motion) as a regression case. At 4,096 bodies an observed Linux median went from 8,127 µs to 44 µs. Handwritten JS still won this fixture at 15 µs. Measure again on the same hardware before attributing a change to the compiler.
-3. Develop spatial queries, collision response and a fixed-step scheduler independently of rendering. Spatial queries started with [Spatial.nearbyPairs](std/Spatial.am), described below. Keep the headless tests as a replay oracle for a later windowed version. Avoid adding graphics policy to the host layer.
+3. Keep spatial queries, collision response and the scheduler independent of rendering. [Spatial.nearbyPairs](std/Spatial.am) supplies ordered contacts. Keep the headless tests as a replay oracle for a later windowed version. Avoid adding graphics policy to the host layer.
 
 ## Execution plan
 
@@ -47,7 +47,8 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 | 0.1 D | The [packager](tools/package-sdk.sh) checks the SDK against the checkout, extracts the tarball, verifies checksums, reproduces the compiler, runs the game and checks simulation output. GitHub retains preview artifacts for 30 days. Keep binaries out of Git. |
 | Game workload | Both targets support checked indexing on IntBuffer, compound assignments, `Arrays.filled`, `Time.monotonicMicros` and `Cli.readLine`. [Recovery tests](tests/buffer-loops.am) exercise signed zero, repeated writes to an aliased address, immutable snapshots, nested indexing and iteration. Native loops also accept `&&`, `||`, `!` and buffer writes inside `if` statements, and `am loops` names the first reason a loop stays checked. [Town.am](examples/town/Town.am) is the regression workload for both. |
 | 0.2 started | [Ranking](std/Ranking.am) is a checked computational library with a frozen JS record interface. Typed inputs reject invalid scores. Negative and oversized counts produce recoverable results through `tryTop`. Mutation and lookalike records have regression tests. |
-| Nearby pairs | [Spatial.nearbyPairs](std/Spatial.am) is a checked `algorithm` with an all-pairs reference and a uniform-grid variant. Both targets compare the pair lists on every call. `compete` and `verify` accept buffer inputs and list results and shrink counterexamples. A planted cell-boundary bug shrank to two bodies. There are no per-tick timings yet. See [below](#nearby-pairs--2026-12-21). |
+| Nearby pairs | [Spatial.nearbyPairs](std/Spatial.am) is a checked `algorithm` with an all-pairs reference and a uniform-grid variant. Both targets compare the pair lists on every call. `compete` and `verify` accept buffer inputs and list results and shrink counterexamples. A planted cell-boundary bug shrank to two bodies. [Measurements](benchmarks/nearby/RESULTS.md) include build time, peak RSS and tick percentiles for four implementations. |
+| Collision replay | The strict [arena](examples/arena/collide.am) resolves ordered contacts. [Shared tests](tests/stdlib.test.cjs) compare 40 ticks of full state to a separate all-pairs model on Node and Linux. Frame replay carries fractional time and limits catch-up work. |
 | 0.3 experiment | The two runtimes agree with an independent full sort on 256 generated inputs. The ordered `position` variant matched 25 eligible calls among 70 finite combinations, with 32 precondition exclusions. The separate `top` implementation uses ordered runs, insertion or a bounded heap. See the [benchmark and tradeoffs](benchmarks/README.md#checked-feed-ranking). |
 
 ### Nearby pairs · 2026-12-21
@@ -65,30 +66,40 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 
 **Planted bug.** A compiler test copies std/Spatial.am into a temporary directory and replaces `while (nx <= cx + 1 && nx < wide) {` with `while (nx <= cx && nx < wide) {`, asserting the line occurs exactly once. Each body then skips the column to its right. The shipped module keeps the original line. On Node, `compete` failed on the 142nd generated scene, the 62nd eligible one: bodies at (−1, 12), (20, 8) and (16, 5) with radius 5, missing pair `[1,2]` at distance exactly 5. It shrank that to `[[4,0],[0,0],4]`, two bodies one radius apart across the cell boundary at x = 4, with `missing` `[[0,1]]` and `unexpected` `[]`. A jittered 16 × 16 lattice of 256 bodies shrank to `[[2,0],[0,0],2]`. `verify` on the finite domain found `[[0,-1],[0,0],1]`. The unmodified module matched on all three inputs.
 
-**What was run.** On the local machine (openSUSE Tumbleweed, AMD Ryzen 5 7600X, Node 24.22.3, rustc 1.96.0):
+**Original branch validation.** On the local machine (openSUSE Tumbleweed, AMD Ryzen 5 7600X, Node 24.22.3, rustc 1.96.0):
 
 - `./am test` ran 199 tests: 197 passed and the 2 Wasm tests skipped because the wasm32 target is not installed. `./am rebuild` converged. `./am verify-compiler` reproduced compiler/out/amc.cjs, SHA-256 e5450e09aefe5ca08c92c8cd547eca978361b8e4851a30e14afe7d351e99224f.
 - `./am compete std/Spatial.am nearbyPairs` matched: 560 cases, none excluded, 480 eligible. `./am verify std/Spatial.am nearbyPairs examples/nearby.domains.json` matched: 97,344 cases, 32,240 excluded and 65,000 eligible.
 - `./am standalone` cannot link locally because static glibc is missing (`cannot find -lm`, `-lc`). The SDK was built in a container instead.
 
-A container replica of the GitHub job ran `tests/ci.sh` with both output paths and `AMLANG_REQUIRE_OPTIONAL=1` on the working tree, committed to a throwaway repository. It used Ubuntu 24.04, Node 24.24.0 and 22.24.0, rustc 1.90.0 with wasm32, g++ 13.3.0, Python 3 and curl. On both Node versions the compiler suite passed 199 of 199 tests with no skips. The SDK harness passed every section, including `am test tests/standard.am` with the `nestedSnapshots` and `nearbyPairs` tests. The SDK integration suite passed 57 of 57. Both finite-domain checks matched, the benchmarks reported checksums, and the packager verified the archive. Nothing has been pushed, so GitHub Actions has not run this change.
+A container replica of the GitHub job ran `tests/ci.sh` with both output paths and `AMLANG_REQUIRE_OPTIONAL=1` on the working tree, committed to a throwaway repository. It used Ubuntu 24.04, Node 24.24.0 and 22.24.0, rustc 1.90.0 with wasm32, g++ 13.3.0, Python 3 and curl. On both Node versions the compiler suite passed 199 of 199 tests with no skips. The SDK harness passed every section, including `am test tests/standard.am` with the `nestedSnapshots` and `nearbyPairs` tests. The SDK integration suite passed 57 of 57. Both finite-domain checks matched, the benchmarks reported checksums, and the packager verified the archive.
 
 Informational timings from `compete` on the local machine: on generated scenes of up to 65 bodies the reference took about 79–97 µs per call and the guarded grid 106–114 µs. On the 256-body lattice they took 1.50 ms and 0.44 ms. These exclude checked dispatch, which runs both.
 
-**Uncertain or missing.**
+### Integrated benchmark and arena · 2026-12-21
 
-- Nothing measures a tick yet: no build cost, peak memory or tail latency on either target. Checked dispatch pays for all pairs on every call. The Linux SDK always checks, so the grid cannot make it faster there. Only a Node build with `--trust-variants` skips the reference.
-- Coverage is the generated scenes of up to 65 bodies, one 256-body lattice, the finite domain of up to three bodies on a 5 × 5 grid, and overflow and precondition failures on both targets. None of this is a proof.
-- Each result row is its own snapshot, one allocation per pair. Compare a flat `Array<int>` of pairs before using the result in a tick loop.
+- `./am loops std/Spatial.am` exposed the cost of calling `abs` and growing a result buffer in the distance scan. Both implementations now stage at most one row of matches in reusable scratch space. The quadratic reference and linked-list grid keep checked integer arithmetic in their inner loops. The report now visits variant bodies too. We kept all pairs as the reference, the nested output type and the original motion control.
+- Grid dimensions previously added two border cells before reducing an oversized grid. That could reject a legal span of 9,007,199,254,740,991. Both axes have regression cases at the limit. Both differences are still evaluated even when one axis alone excludes a pair. A span beyond the safe range still fails.
+- [Finite verification](tools/compete.cjs) now streams the Cartesian product, reuses each reference result across eligible variants and retains only the first failing row for each. The initial attempt timed out while benchmarking on the same host. The streaming verifier matched all 65,000 eligible grid calls out of 97,344 combinations under the same 30-second limit. The guard, exclusions, enumeration order and shrinking behavior stay the same.
+- [The benchmark](benchmarks/README.md#nearby-pairs) runs checked Node, explicitly trusted Node, the checked Linux SDK and handwritten JS. Every distinct scene is checked against an independent double loop before collecting timings. CI runs a small correctness check. Use the full command below for 100 samples per case. See [measurements](benchmarks/nearby/RESULTS.md) for latency and memory.
+- [Collisions.am](examples/arena/Collisions.am) applies `Motion.step` to both axes, then swaps one velocity component for pairs closing along their dominant axis. Pairs within eight units resolve in stable index order. Ties choose x and coincident centers are skipped. The [scheduler](examples/arena/FixedStep.am) runs at 60 Hz with a four-tick cap per frame. It reports dropped ticks while retaining fractional credit. No new host operation was needed.
+- Both backends reported 1,159 velocity exchanges over 120 ticks with 128 bodies. Shared tests compare the positions and velocities of every body and the exchange count on every tick of a 40-tick replay. They also check equivalent elapsed-time schedules, a one-second stall and negative elapsed input. AMLang tests cover closing, separating, coincident, tie and chained contacts.
+
+**Limitations.**
+
+- At 4,096 bodies the reference examines 8,386,560 pairs each tick. Checked dispatch pays this cost even in a sparse scene. Linux always checks. Only explicit Node `--trust-variants` skips the reference here. Passing sampled scenes and finite domains cannot establish equivalence on all inputs.
+- The public result allocates a snapshot per pair and output can be quadratic. The flat representation is an isolated benchmark experiment. Contact replay uses the public API. Discrete contacts can tunnel between ticks and never separate overlapping positions. A 60 Hz schedule defines simulated time and does not guarantee 60 real-time updates per second.
 - A JS library built with `node am.cjs library` rejects plain arrays for `IntBuffer` parameters. This predates the change.
 - The shrinker is greedy. It reached two bodies here, but other failures can stop at a larger input when the budget runs out.
 - Scratch-buffer rules are syntactic and do not bound allocation inside an algorithm.
 
-**Next small experiment.** Add a nearby-pairs benchmark with 256 to 4,096 bodies in uniform and clustered layouts. Report build cost, peak memory and p50, p95 and p99 per tick for Node checked, Node with `--trust-variants`, a handwritten JS grid and the checked SDK. Compare every result with all pairs before timing.
+**Next small experiment.** Split contact replay timings into wall motion, checked query and contact resolution using elapsed microseconds. Compare 128, 256, 512 and 1,024 bodies with the same independent full-state replay, including crowded and sparse scenes. Measure p95 against the 16.67 ms tick budget on an idle host. Use the measurements to decide whether to reduce result allocations or focus on the quadratic check first. Keep checking enabled.
 
 ### Verification
 
-[The integrated compiler run](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/runs/50729183682) passed on Node 22 and 24 for the previous change. That run had 175 compiler tests with Python and Wasm and 51 SDK integration tests, with no skips in either suite. The nearby-pairs change adds tests to both suites. See its container run above. Keep the counts separate because coverage overlaps. The Linux harness also checks isolated compiler reproduction, a source edit, byte-identical IR and JavaScript, native loop selection, strictness and failure behavior.
+The merged tree passed 201 tests before the follow-up work. With the distance scans, replay and streaming verification changes, `AMLANG_REQUIRE_OPTIONAL=1 ./am test` passed all 207 tests on Linux x86-64 with Node 24.24.0, Rust 1.90.0, Wasm and Python. The independent Rust build matched the bundled compiler, AMLang rebuilds converged and native stages 2 and 3 matched. A fresh SDK passed the standard tests and the focused replay tests. Check the [branch workflow](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Afeature%2Fself-hosted-compiler) for the full Node 22 and 24 jobs, SDK integration counts and tested archive for the commit you use. Keep the compiler and SDK counts separate because the suites overlap.
+
+Both full `nearby.cjs` runs completed. The 50 scenes produced 182,944 ordered pairs per target and shape before 8,000 timed queries across both runs. At 4,096 clustered bodies, peak RSS on checked Node was 447 MiB with rows and 251 MiB with flat indices. Both checked targets still exceeded the tick budget at that size. The shared machine was busy during parts of both runs. Repeat measurements before changing the API.
 
 Run `tests/ci.sh` from a clean Linux checkout for the full sequence. `tests/ci.sh compiler/out/results` keeps machine-readable outputs in a new directory. [GitHub Actions](.github/workflows/checks.yml) runs the same script on Node 22 and 24 for pushes, fork pull requests and manual dispatch. A newer push cancels an older run of the same branch. CI sets `AMLANG_REQUIRE_OPTIONAL=1` so missing Wasm, Python or curl fails the job. Local runs without it can still skip. Third-party actions are pinned to commit hashes with the release named in a comment. Keep wrong answers fatal and timing data informational. Compare successive runs on comparable hosts.
 
@@ -106,6 +117,10 @@ AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs
 ./am verify std/Spatial.am nearbyPairs examples/nearby.domains.json
 node benchmarks/arithmetic.cjs ./sdk
 node benchmarks/motion.cjs ./sdk
+node benchmarks/nearby.cjs ./sdk
+node benchmarks/nearby.cjs ./sdk --flat
+./sdk/am run examples/arena/collide.am
+./sdk/am run examples/arena/collide.am 128 frames 16666 1 33333 50000
 ./sdk/am run examples/arena/lantern.am
 node benchmarks/run.cjs
 node benchmarks/ranking.cjs
@@ -118,6 +133,7 @@ sha256sum -c SHA256SUMS
 env -i PATH=/nonexistent ./am test tests/standard.am
 env -i PATH=/nonexistent ./am test tests/buffer-loops.am
 env -i PATH=/nonexistent ./am test examples/arena/lantern.am
+env -i PATH=/nonexistent ./am test examples/arena/collide.am
 env -i PATH=/nonexistent ./am run examples/rollup.am --input examples/expenses.csv
 env -i PATH=/nonexistent ./am rebuild compiler/compiler.am next-amc
 cmp amc next-amc
@@ -125,7 +141,7 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Measure nearby-body queries.** `Spatial.nearbyPairs` has an exact all-pairs reference, a uniform-grid variant and differential, finite-domain and planted-bug tests. It does not yet have per-tick numbers. Run the experiment above on both targets. Keep the original motion benchmark unchanged and do not trust the grid based on speed. Then use the pairs for collision response in the headless simulation.
+1. **Profile a complete collision tick.** Follow the experiment above. Preserve the original motion benchmark, ordered contacts, frame replay and independent all-pairs comparison. Keep correctness gates separate from speed. Compare any proposed grid or representation change on both targets before considering an API change.
 2. **Harden remaining input paths.** `Cli.readLine(maxBytes)` bounds one UTF-8 line, reports EOF separately and drains rejected lines. Test more hostile streams and broken pipes. Whole-file and whole-stdin reads still materialize input. Plan bounded file chunks and streaming CSV, including quoted fields spanning lines. Keep exclusive output creation.
 3. **Make errors harder to ignore.** Public result records can be constructed manually and callers can skip `ok`. Specify a tagged `Result<T, E>` with exhaustive handling. Port Numbers and Fs first. Preserve diagnostics and add negative tests on both targets before migrating other modules.
 4. **Complete 0.2 safety work.** Define alias and lifetime rules for buffers and opaque handles. Start with mutation through aliases after freezing. Keep immutable snapshots independent. Address cyclic retention and test hostile host inputs. Validate one real client and publish compatibility guarantees before calling the library production-ready.
