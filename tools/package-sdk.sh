@@ -43,6 +43,7 @@ tar -C "$tmp" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - "
     am test tests/standard.am
     am test tests/buffer-loops.am
     am test examples/arena/lantern.am
+    am test examples/arena/collide.am
     am build examples/arena/simulate.am simulation
     [[ $(env -i PATH=/nonexistent ./simulation) == '4096 bodies, 144 ticks, checksum 3224072085804' ]]
     printf 'dddwwddddssssddddwwwwdddss\n' | am run examples/arena/lantern.am > game.log

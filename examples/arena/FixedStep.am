@@ -1,0 +1,17 @@
+module FixedStep
+export Batch, advance
+
+// Keep credit in 60ths of a microsecond. One tick costs exactly 1,000,000
+// units, avoiding drift from rounding a 60 Hz tick to 16,667 microseconds.
+// After a stall, execute at most four ticks and report the rest as dropped.
+record Batch(steps: uint, remainder: uint, dropped: uint);
+
+function advance(remainder: uint, elapsedMicros: uint): Batch
+    requires(remainder < 1000000 && elapsedMicros <= 3600000000)
+{
+    const credit = remainder + 60 * elapsedMicros;
+    const due = floor(credit / 1000000);
+    const carry = credit % 1000000;
+    if (due > 4) { return Batch(4, carry, due - 4); }
+    return Batch(due, carry, 0);
+}

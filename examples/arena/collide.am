@@ -1,0 +1,104 @@
+// Replay exact ticks or a list of elapsed frame times without a wall clock.
+import Motion
+import std.Spatial
+import FixedStep
+import std.Arrays
+import std.Cli
+import std.Numbers
+part Collisions;
+
+function state(b: Bodies, hits: int): void {
+    print(encode(Arrays.toInts(b.x)));
+    print(encode(Arrays.toInts(b.y)));
+    print(encode(Arrays.toInts(b.vx)));
+    print(encode(Arrays.toInts(b.vy)));
+    print(hits);
+}
+
+function advanceBodies(b: Bodies, steps: int, trace: boolean): int {
+    let hits = 0;
+    let i = 0;
+    while (i < steps) {
+        const contacts = tick(b);
+        if (trace) { state(b, contacts); }
+        hits += contacts;
+        i += 1;
+    }
+    return hits;
+}
+
+function main(): void {
+    const args = Cli.args();
+    const count = Numbers.parseInt(Cli.argument(0, "128"));
+    const mode = Cli.argument(1, "120");
+    const frames = mode == "frames";
+    const trace = arg(2) == "trace";
+    if (count < 1 || count > 4096 || (frames && len(args) < 3) ||
+        (!frames && (len(args) > 3 || (len(args) == 3 && !trace)))) {
+        fail("usage: collide [bodies 1..4096] [ticks 1..10000 [trace] | frames elapsedUs ...]");
+    }
+    const b = create(count);
+    let ticks = 0;
+    let dropped = 0;
+    let hits = 0;
+    if (frames) {
+        let carry = 0;
+        let frame = 2;
+        while (frame < len(args)) {
+            const elapsed = Numbers.parseInt(args[frame]);
+            if (elapsed < 0 || elapsed > 3600000000) { fail("expected 0..3600000000 microseconds"); }
+            const batch = FixedStep.advance(carry, elapsed);
+            carry = batch.remainder;
+            dropped += batch.dropped;
+            ticks += batch.steps;
+            hits += advanceBodies(b, batch.steps, false);
+            frame += 1;
+        }
+    } else {
+        ticks = Numbers.parseInt(mode);
+        if (ticks < 1 || ticks > 10000) { fail("expected 1..10000 ticks"); }
+        hits = advanceBodies(b, ticks, trace);
+    }
+    print(text(count) + " bodies, " + text(ticks) + " ticks, " + text(hits) +
+          " exchanges, " + text(dropped) + " dropped ticks");
+}
+
+test contacts {
+    const b = create(2);
+    const x = b.x;
+    const y = b.y;
+    const vx = b.vx;
+    const vy = b.vy;
+    x[0] = 0; x[1] = 8; y[0] = 2; y[1] = 2;
+    vx[0] = 3; vx[1] = -1; vy[0] = 1; vy[1] = 0;
+    assert(resolve(b) == 1 && vx[0] == -1 && vx[1] == 3);
+    assert(resolve(b) == 0 && vy[0] == 1 && vy[1] == 0);
+    x[1] = 0; y[1] = 10;
+    assert(resolve(b) == 1 && vy[0] == 0 && vy[1] == 1);
+    y[1] = 2;
+    assert(resolve(b) == 0);
+}
+
+test clock {
+    const early = FixedStep.advance(0, 16666);
+    assert(early.steps == 0 && early.remainder == 999960);
+    const late = FixedStep.advance(early.remainder, 1);
+    assert(late.steps == 1 && late.remainder == 20);
+    const stall = FixedStep.advance(late.remainder, 1000000);
+    assert(stall.steps == 4 && stall.dropped == 56 && stall.remainder == 20);
+}
+
+test orderedContacts {
+    // The middle body receives the first impulse and passes it to the last.
+    const b = create(3);
+    const x = b.x;
+    const y = b.y;
+    const vx = b.vx;
+    x[0] = 0; x[1] = 8; x[2] = 16;
+    y[0] = 0; y[1] = 0; y[2] = 0;
+    vx[0] = 2; vx[1] = 0; vx[2] = 0;
+    assert(resolve(b) == 2 && vx[0] == 0 && vx[1] == 0 && vx[2] == 2);
+    // Equal axis distances choose x.
+    x[2] = 13; y[2] = 5; vx[1] = 3;
+    assert(resolve(b) == 1 && vx[1] == 2 && vx[2] == 3);
+}

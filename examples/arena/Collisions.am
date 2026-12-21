@@ -1,0 +1,56 @@
+// Closed arena [0,256] x [0,192]. Use four independent buffers. Each tick
+// advances every body once and resolves contacts in stable index order.
+record Bodies(x: IntBuffer, y: IntBuffer, vx: IntBuffer, vy: IntBuffer);
+
+function create(count: uint): Bodies requires(count <= 4096) {
+    const x = Arrays.filled(count, 0);
+    const y = Arrays.filled(count, 0);
+    const vx = Arrays.filled(count, 0);
+    const vy = Arrays.filled(count, 0);
+    let i = 0;
+    while (i < count) {
+        x[i] = (37 * i + 17) % 257;
+        y[i] = (83 * i + 5) % 193;
+        vx[i] = (13 * i) % 7 - 3;
+        vy[i] = (17 * i) % 5 - 2;
+        i += 1;
+    }
+    return Bodies(x, y, vx, vy);
+}
+
+// Equal masses exchange one velocity component only while closing on
+// that axis. A coincident pair has no preferred direction and is left alone.
+function exchange(v: IntBuffer, i: int, j: int, gap: int): int {
+    if ((gap > 0 && v[i] > v[j]) || (gap < 0 && v[i] < v[j])) {
+        const saved = v[i];
+        v[i] = v[j];
+        v[j] = saved;
+        return 1;
+    }
+    return 0;
+}
+
+function resolve(b: Bodies): int
+    requires(len(b.x) == len(b.vx) && len(b.y) == len(b.vy))
+{
+    const pairs = Spatial.nearbyPairs(b.x, b.y, 8);
+    let hits = 0;
+    for (const pair of pairs) {
+        const i = pair[0];
+        const j = pair[1];
+        const dx = b.x[j] - b.x[i];
+        const dy = b.y[j] - b.y[i];
+        if (abs(dx) >= abs(dy)) {
+            hits += exchange(b.vx, i, j, dx);
+        } else {
+            hits += exchange(b.vy, i, j, dy);
+        }
+    }
+    return hits;
+}
+
+function tick(b: Bodies): int {
+    Motion.step(b.x, b.vx, 256);
+    Motion.step(b.y, b.vy, 192);
+    return resolve(b);
+}

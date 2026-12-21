@@ -39,7 +39,8 @@ function fixture(files, action) {
 
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
     for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"),
-            examples("rank.am"), examples("arena/simulate.am"), examples("arena/lantern.am")]) {
+            examples("rank.am"), examples("arena/simulate.am"), examples("arena/collide.am"),
+            examples("arena/lantern.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }
@@ -54,6 +55,57 @@ test("loop reports include the nearbyPairs reference and its grid variant", () =
         const location = file+":"+(line+1)+":"+(lines[line].indexOf("while")+1);
         assert.ok(report.includes(location+": native integer loop"),location);
     }
+}));
+
+test("headless contacts match an all-pairs replay after every tick", () => temporary(dir => {
+    const n = 128, ticks = 40;
+    const output = ok(run(dir,["run",examples("arena/collide.am"),String(n),String(ticks),"trace"]));
+    const lines = output.trim().split("\n");
+    const summary = lines.pop();
+    assert.equal(lines.length,ticks*5);
+    const bodies = Array.from({length:n},(_,i)=>({
+        x:(37*i+17)%257, y:(83*i+5)%193, vx:(13*i)%7-3, vy:(17*i)%5-2
+    }));
+    const energy = () => bodies.reduce((sum,b)=>sum+b.vx*b.vx+b.vy*b.vy,0);
+    const initial = energy();
+    let total = 0;
+    for (let t=0; t<ticks; t++) {
+        for (const b of bodies) {
+            for (const [axis,limit] of [["x",256],["y",192]]) {
+                const v = "v"+axis;
+                const next = b[axis]+b[v];
+                b[axis] = limit-Math.abs(limit-Math.abs(next));
+                if (next<=0 || next>=limit) b[v] = -b[v] || 0;
+            }
+        }
+        let hits = 0;
+        for (let i=0; i<n; i++) for (let j=i+1; j<n; j++) {
+            const a = bodies[i], b = bodies[j];
+            const dx = b.x-a.x, dy = b.y-a.y;
+            if (dx*dx+dy*dy > 64) continue;
+            const axis = dx*dx >= dy*dy ? "x" : "y";
+            const v = "v"+axis;
+            if ((a[axis]-b[axis])*(a[v]-b[v]) < 0) {
+                [a[v],b[v]] = [b[v],a[v]];
+                hits++;
+            }
+        }
+        assert.equal(energy(),initial);
+        for (const key of ["x","y","vx","vy"]) {
+            assert.deepEqual(JSON.parse(lines.shift()),bodies.map(b=>b[key]),key+" at tick "+(t+1));
+        }
+        assert.equal(JSON.parse(lines.shift()),hits);
+        total += hits;
+    }
+    assert.ok(total > 0);
+    assert.equal(summary,n+" bodies, "+ticks+" ticks, "+total+" exchanges, 0 dropped ticks");
+}));
+
+test("frame replay preserves fractional time and bounds catch-up after a stall", () => temporary(dir => {
+    const play = (...args) => run(dir,["run",examples("arena/collide.am"),"64",...args]);
+    assert.equal(ok(play("frames","16666","1","33333","50000")),ok(play("6")));
+    assert.equal(ok(play("frames","1000000")),ok(play("4")).replace("0 dropped","56 dropped"));
+    reject(play("frames","-1"),/expected 0\.\.3600000000/);
 }));
 
 test("Lantern Run can rewind a hit, reset and play a winning sequence", () => temporary(dir => {

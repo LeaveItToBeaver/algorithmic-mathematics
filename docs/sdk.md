@@ -24,6 +24,20 @@ Move @ with WASD, light all three stars and reach the right gate within 40 turns
 
 `am loops` shows which loops run as native integer loops and the first reason each other loop stays on the checked path. The default simulation advances 4,096 bodies for 144 ticks and prints checksum 3224072085804. Pass body and tick counts as arguments to change the workload. The compiled executable can run by itself on a compatible host. Builds require a new output path.
 
+## Replay collisions
+
+```sh
+./am run examples/arena/collide.am
+./am run examples/arena/collide.am 8 3 trace
+./am run examples/arena/collide.am 128 frames 16666 1 33333 50000
+```
+
+The default run prints `128 bodies, 120 ticks, 1159 exchanges, 0 dropped ticks`. The first two arguments select 1–4,096 bodies and 1–10,000 ticks. With `trace`, each tick prints five JSON lines containing x, y, horizontal speed, vertical speed and the number of exchanges. The last line is a human-readable summary.
+
+Each tick moves all bodies and reflects them at the walls. `Spatial.nearbyPairs` finds centers up to eight units apart. Pairs are processed in ascending index order. Equal masses swap the velocity component along the axis with the larger gap if they are closing on that axis. Ties choose x. Coincident centers do nothing. This preserves the sum of squared speeds. It models discrete contacts and can miss crossings between ticks. Overlapping bodies are never moved apart by the contact rule.
+
+In `frames` mode, give one or more elapsed intervals in microseconds, each between zero and one hour. The scheduler accumulates time at 60 Hz using integer arithmetic. After a stall it runs up to four ticks, counts excess whole ticks as dropped and keeps the fractional remainder. A one-second frame on an empty clock runs four ticks and drops 56. These rules make a replay independent of how fast the host executes it.
+
 ## Verify the SDK
 
 ```sh
@@ -31,6 +45,7 @@ sha256sum -c SHA256SUMS
 ./am test tests/standard.am
 ./am test tests/buffer-loops.am
 ./am test examples/arena/lantern.am
+./am test examples/arena/collide.am
 ./am rebuild compiler/compiler.am next-amc
 cmp amc next-amc
 ```

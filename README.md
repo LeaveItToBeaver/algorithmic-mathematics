@@ -26,6 +26,8 @@ The first reviews a Git diff. The second totals cents from CSV and prints JSON. 
 
 Use WASD and Enter to move, a period to wait, U to rewind and Q to quit. You can also paste a sequence. The same [movement loop](examples/arena/Motion.am) drives a headless simulation. Run `./am run examples/arena/simulate.am` to update 4,096 bodies for 144 ticks. The expected final checksum is 3224072085804.
 
+[Replay collisions](examples/arena/collide.am) uses the checked spatial grid and all-pairs reference at every tick. Try `./am run examples/arena/collide.am` for 128 bodies over 120 ticks. Add `8 3 trace` to inspect positions, velocities and exchanges after each tick. Supply elapsed microseconds with `128 frames 16666 1 33333 50000` to replay six ticks in four frames. See [the simulation rules](docs/sdk.md#replay-collisions).
+
 ## Native compiler preview for Linux x86-64
 
 AMLang can now compile itself directly to a Linux executable. The standalone SDK builds, runs and tests programs and rebuilds its own compiler without Node, Rust, C++ tooling or an external linker. The included driver, linker and runtime are precompiled C++ components. Building the SDK from scratch requires additional tools.
@@ -95,6 +97,7 @@ A variant inherits the parameters, return type and contracts of the preceding al
 | Check every tuple in a small specified domain | `node am.cjs verify examples/search.am hasValue examples/search.domains.json` |
 | Compare search implementations including startup | `node benchmarks/run.cjs` |
 | Measure game updates and check all positions and velocities | `node benchmarks/motion.cjs ./sdk` |
+| Compare nearby pairs with an independent all-pairs scan | `node benchmarks/nearby.cjs ./sdk` ([method](benchmarks/README.md#nearby-pairs)) |
 | Measure warmed batches with repeated and unique keys | `node benchmarks/hot.cjs` (also requires Python 3) |
 
 Build commands refuse to overwrite outputs. The [examples](examples) and [standard modules](std) are small programs you can change. The Node backend has the broadest language coverage. The Rust-based `native`, Python and WebAssembly commands support [a smaller typed subset](docs/targets.md).
