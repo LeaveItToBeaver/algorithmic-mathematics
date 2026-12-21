@@ -64,7 +64,7 @@ Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [stand
 - Read [the native guide](docs/native.md). The repository launcher `./am standalone ./sdk` builds the SDK in a new directory with C++17, static libraries, binutils and a seed. Use `tests/native.sh ./sdk` alongside the original compiler tests. Leave built SDKs out of Git.
 - The compiler and x86-64 emitter are AMLang. The launcher, linker and runtime use C++. Inspect X64Expressions.am, X64Statements.am and X64Functions.am. Keep bootstrap and runtime symbol names synchronized. Regenerate the bundled Node compiler after AMLang changes.
 - The isolated suite compared successive native compilers, rebuilt a source edit beyond the seed grammar, checked typed IR and JS against Node, and exercised failures. All 114 earlier compiler tests passed. These checks cover examples and specific boundaries. The SDK does not implement the whole Node CLI.
-- Most operations use a boxed value stack. Checked integer loops can stay in native slots. See the [native guide](docs/native.md#checked-integer-loops) before changing their guards. Treat prior search speedups as specific to the Node and Rust-emitting targets.
+- Most operations use a boxed value stack. Eligible integer and buffer loops use native slots and packed words. See the [native guide](docs/native.md#checked-integer-loops) before changing their guards. Treat prior search speedups as specific to the Node and Rust-emitting targets.
 
 ## Repository cleanup handoff
 
@@ -72,7 +72,13 @@ Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [stand
 - Parts accept dotted names that map to subfolders (`part backend.x64.X64Functions;`). The front end and the seed both support them. Each segment must be an identifier, so a part cannot leave the root's folder. Five tests cover the rule.
 - The compiler moved into frontend/, analysis/ and backend/. Node tooling moved to tools/, runtimes and host primitives to runtime/node and runtime/linux, tests (including tests/standard.am) to tests/, documentation to docs/ and all examples and their data to examples/.
 - The layout-only comparison was against the preceding dotted-part compiler. Later backend changes require rebuilding the native SDK. The [living handoff](HANDOFF.md) records current test results, including Wasm coverage.
-- Use `tests/ci.sh` for a complete Linux run, including the standalone arithmetic, Rust-emitter search and Node ranking benchmarks. Keep checksum checks mandatory and timings informational. For a direct comparison, pass an older SDK to `node benchmarks/arithmetic.cjs ./sdk ./old-sdk`.
-- Keep the integer loop eligibility rules in compiler/analysis/IntegerLoops.am and code generation in compiler/backend/x64/X64Integers.am synchronized. Any new operation must preserve the fallback's behavior on every intermediate failure. Never replay external effects.
+- Use `tests/ci.sh` for a complete Linux run, including the standalone arithmetic, motion, Rust-emitter search and Node ranking benchmarks. Keep checksum checks mandatory and timings informational. For a direct comparison, pass an older SDK to `node benchmarks/arithmetic.cjs ./sdk ./old-sdk`.
+- Keep compiler/analysis/IntegerLoops.am in sync with both emitters. The Linux implementation spans X64Integers.am and X64Buffers.am. Never run user code, resize storage or expose a raw view in a specialized body. Undo only the current iteration before resuming after a failed check. Preserve tests for aliases, overlapping writes, negative zero and intermediate overflow.
 - The ranking selector is in std/Ranking.am and std/RankingHeap.am. Keep new input distributions in benchmarks/ranking.cjs and benchmark against the specialized baseline as well as full sorting.
 
+
+## Game and simulation handoff
+
+- Start with [Lantern Run](examples/arena/lantern.am) for the interactive path and [simulate.am](examples/arena/simulate.am) for the workload. They share [Motion.step](examples/arena/Motion.am). The game and simulation pass strict checks. Keep the terminal path independent of any future window adapter.
+- Use `node benchmarks/motion.cjs ./sdk` for the whole-state comparison, scalar batch control, latency distribution and handwritten JS baseline. A checksum alone can hide errors. See [the methodology](benchmarks/README.md#fixed-step-motion).
+- Run `AMLANG_REQUIRE_OPTIONAL=1 tests/ci.sh compiler/out/reports compiler/out/dist` with two unused paths to test packaging too. Keep the newest SDK, compiler, runtime and std together. Use [the roadmap](HANDOFF.md) for the next collision workload and update it when the work changes.

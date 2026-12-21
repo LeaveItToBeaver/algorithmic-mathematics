@@ -77,6 +77,7 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 | `boolean`, `string` | Boolean and text values |
 | `Array<T>` | Immutable scalar snapshot. Elements can be `int`, `uint`, `number`, `boolean` or `string` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
+| `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
 | `void` | No return value |
 | `record Point(x: int, y: int);` | Named record with two read-only fields |
 
@@ -84,9 +85,32 @@ The compiler infers local types from initializers when possible. Unannotated par
 
 Integer literals and integer addition, subtraction, multiplication and remainder use checked safe-integer results. The dynamic path also checks these operations when both runtime operands are integers. Division, powers and floating-point operations use binary64 arithmetic on Node. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
 
-Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type, including compound assignments such as `cursor.index += 1`. Slices of strings and typed arrays retain their types. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The native subset uses Rust, including shared immutable storage for integer arrays. It has no ownership or lifetime checker, concurrency guarantees or sandbox. Run only code you trust.
+Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type, including compound assignments such as `cursor.index += 1`. Slices of strings and typed arrays retain their types. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The standalone Linux runtime uses reference counting and packed integer storage. The separate Rust emitter supports a smaller subset. AMLang currently lacks an ownership or lifetime checker, concurrency guarantees and a sandbox. Run only code you trust.
 
 Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Multiple clauses are checked in declaration order. Calls in contracts are restricted to selected pure builtins. A successful runtime check covers the actual call only.
+
+### Updating a typed buffer
+
+```am
+import std.Arrays
+
+function main() {
+    const x = Arrays.filled(3, 10);
+    const speed: Array<int> = [1, -2, 3];
+    const before = Arrays.toInts(x);
+    let i = 0;
+    while (i < len(x)) {
+        x[i] += speed[i];
+        i += 1;
+    }
+    print(encode(before));  // [10,10,10]
+    print(encode(Arrays.toInts(x)));  // [11,8,13]
+}
+```
+
+An `IntBuffer` variable supports indexed reads, `=`, `+=`, `-=`, `*=`, `/=` and `%=`. A compound assignment evaluates the index once, reads the old element, then evaluates the right side and checks the result. The index must be a nonnegative integer below the length. Writing at the end fails. Use `Arrays.appendInt` to grow the buffer. For writes through a record field, first bind the buffer to a local variable. A `const` binding keeps the same buffer identity while its elements can change. Typed array snapshots remain read-only.
+
+The Node and Linux backends share [loop eligibility checks](../compiler/analysis/IntegerLoops.am). Node can resolve a stable buffer's storage once per loop. Linux can keep intermediate integers in machine slots. The [Linux guide](native.md#checked-integer-loops) explains how failures preserve the ordinary loop's behavior.
 
 ### Check, inspect and test
 
@@ -167,7 +191,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
 | Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |
 | Import resolution and the two passes across source files | [Modules.am](../compiler/frontend/Modules.am) |
-| Native integer loop eligibility and code generation | [IntegerLoops.am](../compiler/analysis/IntegerLoops.am), [X64Integers.am](../compiler/backend/x64/X64Integers.am) |
+| Integer loops and indexed storage | [IntegerLoops.am](../compiler/analysis/IntegerLoops.am), [X64Integers.am](../compiler/backend/x64/X64Integers.am), [X64Buffers.am](../compiler/backend/x64/X64Buffers.am) |
 | Recognition of optimizable search loops | [Scans.am](../compiler/analysis/Scans.am) |
 | JavaScript generation | [JsExpressions.am](../compiler/backend/js/JsExpressions.am), [JsStatements.am](../compiler/backend/js/JsStatements.am), [JsFunctions.am](../compiler/backend/js/JsFunctions.am) |
 | Native AMD64 generation | [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am), [X64Functions.am](../compiler/backend/x64/X64Functions.am) |

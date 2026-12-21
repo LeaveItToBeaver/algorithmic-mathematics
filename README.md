@@ -16,6 +16,16 @@ git diff --numstat | ./am run examples/review.am
 
 The first reviews a Git diff. The second totals cents from CSV and prints JSON. The third ranks JSON records by score while preserving the order of ties. Use `./am check examples/rank.am --strict` to check the program and its imports. With the Linux SDK below, substitute `./sdk/am` for `./am` in these commands.
 
+## Play Lantern Run
+
+[Lantern Run](examples/arena/lantern.am) is a turn-based terminal game written in strict AMLang. Collect three lights and reach the gate in 40 turns. A patrol's next position is visible before you move. Undo rebuilds the world from your input history.
+
+```sh
+./am run examples/arena/lantern.am
+```
+
+Use WASD and Enter to move, a period to wait, U to rewind and Q to quit. You can also paste a sequence. The same [movement loop](examples/arena/Motion.am) drives a headless simulation. Run `./am run examples/arena/simulate.am` to update 4,096 bodies for 144 ticks. The expected final checksum is 3224072085804.
+
 ## Native compiler preview for Linux x86-64
 
 AMLang can now compile itself directly to a Linux executable. The standalone SDK builds, runs and tests programs and rebuilds its own compiler without Node, Rust, C++ tooling or an external linker. The included driver, linker and runtime are precompiled C++ components. Building the SDK from scratch requires additional tools.
@@ -28,7 +38,9 @@ AMLang can now compile itself directly to a Linux executable. The standalone SDK
 cmp sdk/amc next-amc
 ```
 
-See the [native guide](docs/native.md) for prerequisites, the prebuilt SDK layout, the self-hosting test and current limitations. The Linux backend emits [checked scalar loops](docs/native.md#checked-integer-loops) directly. [Benchmarks](benchmarks/README.md) distinguish the standalone SDK from the Rust emitter and compare ranking strategies separately.
+For a tested prebuilt copy, open a successful [compiler branch push](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Afeature%2Fself-hosted-compiler) and download the `amlang-linux-x86_64-…` artifact. See the [native guide](docs/native.md) for extraction, prerequisites and current limitations.
+
+The Linux backend emits [checked integer and buffer loops](docs/native.md#checked-integer-loops) directly. The [motion benchmark](benchmarks/README.md#fixed-step-motion) compares the standalone compiler with AMLang on Node and a handwritten JavaScript loop.
 
 ## Try it with Node
 
@@ -82,6 +94,7 @@ A variant inherits the parameters, return type and contracts of the preceding al
 | Build a WebAssembly module with the optional Rust target | `node am.cjs wasm examples/gcd.am gcd.wasm` |
 | Check every tuple in a small specified domain | `node am.cjs verify examples/search.am hasValue examples/search.domains.json` |
 | Compare search implementations including startup | `node benchmarks/run.cjs` |
+| Measure game updates and check all positions and velocities | `node benchmarks/motion.cjs ./sdk` |
 | Measure warmed batches with repeated and unique keys | `node benchmarks/hot.cjs` (also requires Python 3) |
 
 Build commands refuse to overwrite outputs. The [examples](examples) and [standard modules](std) are small programs you can change. The Node backend has the broadest language coverage. The Rust-based `native`, Python and WebAssembly commands support [a smaller typed subset](docs/targets.md).

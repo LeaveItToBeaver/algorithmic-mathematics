@@ -4,7 +4,17 @@ The SDK runs the AMLang compiler as a native executable. It builds standalone EL
 
 ## Using a prebuilt SDK
 
-Keep am, amc, runtime.elf, runtime.map and std/ together. These examples assume you are inside the extracted SDK with the compiler sources and examples included.
+Download the Linux artifact from a successful compiler branch push. GitHub retains it for 30 days. Unzip the artifact, then run these commands in the directory containing the tarball and SHA256SUMS.
+
+```sh
+sha256sum -c SHA256SUMS
+tar -xzf amlang-linux-x86_64.tar.gz
+cd amlang-linux-x86_64
+sha256sum -c SHA256SUMS
+./am run examples/arena/lantern.am
+```
+
+The [SDK guide](sdk.md) covers game controls, builds and verification. Keep am, amc, runtime.elf, runtime.map and std/ together. These examples assume you are inside the extracted SDK with the compiler sources and examples included.
 
 ```sh
 ./am run examples/hello.am Jason
@@ -56,13 +66,17 @@ The AM64-1 object format contains hex instruction bytes, named labels, 32-bit im
 
 ## Checked integer loops
 
-[IntegerLoops.am](../compiler/analysis/IntegerLoops.am) recognizes a bounded subset of `while` loops on `int` and `uint` locals. Eligible expressions use comparisons, small unsigned literal words, negation, addition, subtraction, multiplication and remainder. The loop may have local declarations and conditional assignments. The compiler keeps calls, dynamic values, array operations, field access, nested loops and early returns on the ordinary runtime path. It limits the optimized body to 64 operand nodes and 16 named slots.
+[IntegerLoops.am](../compiler/analysis/IntegerLoops.am) recognizes a bounded subset of `while` loops on `int` and `uint` locals. Typed integer `for ... of` loops use the same path after evaluating the iterable once. Supported operations include comparisons, negation, addition, subtraction, multiplication, remainder, `len`, integer snapshot reads and `IntBuffer` indexing. A buffer store must be unconditional at the loop body's top level. Scalar assignments can be conditional. The limits per loop are 64 operand nodes, 16 scalar slots, eight collection variables and eight stores. Calls to user functions, growth, rebinding, dynamic values, fields, nested loops and early exits keep the enclosing loop on the ordinary path.
 
-[X64Integers.am](../compiler/backend/x64/X64Integers.am) copies inputs into private stack slots and emits AMD64 arithmetic directly. Two internal runtime functions convert between boxed values and signed 64-bit machine integers at the boundary. They introduce no library API. Every intermediate must fit AMLang's exact integer range. The emitter checks multiplication overflow before the range check, guards division by zero before using the remainder instruction, and preserves unsigned checks.
+[X64Integers.am](../compiler/backend/x64/X64Integers.am) checks intermediate results against the safe-integer range, including multiplication overflow, invalid remainder and unsigned underflow. The emitter keeps private scalars on the stack. Loops without stores can start over on the ordinary path if any guard fails.
 
-A normal exit commits updated locals. On overflow, a negative unsigned result, remainder by zero or a case involving negative zero, the machine code discards its scratch space and replays the ordinary loop from its original state. The old path reports the original error or preserves signed zero. An exceptional loop can pay for both executions. Replay is valid only while no observable effect can escape the speculative region. Extend [the native tests](../tests/native.sh) and [integer cases](../tests/integer-loops.am) before relaxing those rules.
+### Indexed storage and recovery
 
-Rebuild the compiler and runtime together. The two conversion symbols require a matching SDK. Run `node benchmarks/arithmetic.cjs ./sdk` after `./am standalone ./sdk`. The [benchmark notes](../benchmarks/README.md) explain comparison with an earlier SDK.
+Linux stores `IntBuffer`, `Array<int>` and `Array<uint>` elements as eight-byte words. The otherwise unused minimum signed 64-bit value encodes negative zero. An immutable snapshot owns its copy. Aliases of a mutable buffer share storage. [X64Buffers.am](../compiler/backend/x64/X64Buffers.am) requests the address and count from the private `rt_view_i64` runtime operation. Only an IntBuffer can receive writes. The owning frame stays live and no call or resize can occur while native code uses those addresses. Every access checks its index against the count before dereferencing.
+
+For a loop with stores, each iteration saves its input scalars and records the previous word and address before every write. Later reads see the new value immediately. A failed check unwinds only that iteration's completed stores in reverse order, restores the scalars and resumes at the ordinary loop header. This preserves earlier iterations, repeated writes through aliases, the sign of zero and error order. Storage for recovery depends on the loop body size and stays fixed as the world grows.
+
+Run [the buffer tests](../tests/buffer-loops.am) on both backends and [the selection checks](../tests/native.sh) on a freshly built SDK. Rebuild the compiler and runtime together. The [benchmark notes](../benchmarks/README.md#fixed-step-motion) cover the scalar control and before/after SDKs.
 
 ## Preview limits
 
@@ -71,4 +85,4 @@ Rebuild the compiler and runtime together. The two conversion symbols require a 
 - This preview covers compiler self-hosting and the tested examples. It can differ from Node on list formatting, Unicode edge cases, floating-point formatting, diagnostics and failure order. The native check command omits the separate Node constant analyzer. There is a recursion limit of 8,192 frames.
 - The native CLI omits library packaging, Python, Wasm, compete, tune and finite-domain verification. Keep using the original driver for those. Search indexing and the published timings cover the previous Node and Rust paths. Benchmark the new backend separately.
 
-Next, profile self-compilation and a simulation update loop with indexed reads. Compare the ordinary path against any specialization, preserving every intermediate arithmetic and bounds failure.
+The current simulation measures independent wall bounces. The next experiment is a grid for nearby-body queries with exact comparisons against a small all-pairs implementation.

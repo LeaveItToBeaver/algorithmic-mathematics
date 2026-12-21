@@ -1,6 +1,31 @@
 # AMLang benchmarks
 
-Run `tests/ci.sh compiler/out/results` from a clean Linux checkout to keep compiler checks and measurements together. The output directory must be new. GitHub Actions runs on Node 22 and 24, displays standalone arithmetic for each in the job summary and retains the JSON reports and toolchain versions for 30 days, one artifact per Node version. Results check output equality. Wall-clock measurements never determine success.
+Run `tests/ci.sh compiler/out/results` from a clean Linux checkout to keep compiler checks and measurements together. The output directory must be new. GitHub Actions runs on Node 22 and 24, displays standalone arithmetic and game loop timings for each in the job summary and retains the JSON reports and toolchain versions for 30 days, one artifact per Node version. Results check output equality. Wall-clock measurements never determine success.
+
+## Fixed-step motion
+
+[simulate.am](../examples/arena/simulate.am) runs the same [wall reflections](../examples/arena/Motion.am) as Lantern Run. Each tick updates two position buffers and two velocity buffers for 4,096 independent bodies. Run from a checkout with Node and a fresh Linux SDK.
+
+```sh
+node benchmarks/motion.cjs ./sdk
+# Optional comparison against a second SDK that supports IntBuffer indexing
+node benchmarks/motion.cjs ./sdk ./boxed-sdk
+```
+
+The [boxed baseline](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/e4bdf45993028e6ad189af58ae90ee5043c4fdea) includes the syntax and timer required by the same simulation. To reproduce it, check out that commit separately and run `./am standalone /absolute/path/to/boxed-sdk` there. The older 0.1 SDK predates this syntax.
+
+The [runner](motion.cjs) compares all final positions and velocities and the checksum against a closed-form reflection calculation. Smaller checks also cover 1, 2, 17 and 73 ticks. The full runs rotate start order over three rounds, discard 24 warmup ticks each and pool 360 tick samples. Times in microseconds include both axis updates and exclude process startup, initialization, recording the sample, snapshots, validation and output. The scalar control advances one body through all 144 ticks at once. Its totals are reported separately in `scalarBatchUs` because the intermediate world is unavailable for interactions.
+
+One local side-by-side run used Linux x86-64 on an AMD EPYC 9V74, Node 24.24.0 and the standard static SDK build (`-O2`). All targets returned 3224072085804.
+
+| Implementation | Median µs | p95 µs | p99 µs |
+| --- | ---: | ---: | ---: |
+| AMLang Linux before packed access | 8,127 | 9,874 | 21,711 |
+| AMLang on Node | 115 | 204 | 404 |
+| AMLang Linux with direct indexed loops | 44 | 105 | 211 |
+| [Handwritten JS](motion-reference.cjs) | 15 | 76 | 457 |
+
+The JavaScript comparison uses Int32Array and assumes the fixture stays in range. AMLang keeps safe-integer, contract and bounds checks. Tail timings on shared hardware vary. The source has no broad-phase collision detection, rendering, input polling or frame pacing. Use this benchmark for update costs only. Timings never grant permission to remove checks.
 
 ## Standalone checked arithmetic
 
