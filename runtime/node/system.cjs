@@ -104,15 +104,21 @@ const $sys = {
     iso: ms => new Date(ms).toISOString()
 };
 
-// Opaque handles carry no user-accessible mutable fields. Only a typed
-// immutable copy crosses into array operations and adaptive algorithms.
-const $collections = new WeakMap();
-function $handle(type, storage) {
-    const value = $record({$type:type, $writable:{}});
-    $collections.set(value, storage);
-    return value;
+// Opaque handles carry no user-accessible mutable fields. The storage is a
+// private field that only this runtime can read. Only a typed immutable copy
+// crosses into array operations and adaptive algorithms.
+class $Handle {
+    #storage;
+    constructor(type, storage) {
+        this.$type = type;
+        this.$writable = {};
+        this.#storage = storage;
+    }
+    static storage(handle) { return handle.#storage; }
+    static is(value) { return value !== null && typeof value === "object" && #storage in value; }
 }
-const $store = handle => $collections.get(handle);
+const $handle = (type, storage) => $record(new $Handle(type, storage));
+const $store = handle => $Handle.storage(handle);
 Object.assign($sys, {
     newMap: () => $handle("StringMap", new Map()),
     mapSize: m => $store(m).size,
@@ -136,14 +142,20 @@ Object.assign($sys, {
     strings: b => $strings($store(b)),
     newInts: () => $handle("IntBuffer", []),
     appendInt(b, v) { $store(b).push(v); },
-    intAt: (b, i) => $index($store(b), i),
-    setInt(b, i, v) { $writeIndex($store(b), i, v); },
+    intAt: (b, i) => $word($store(b), i),
+    setInt(b, i, v) { $setWord($store(b), i, v); },
     ints: b => $snapshot($store(b), "List:Z"),
-    // std.Arrays checks the width. Each row is its own immutable snapshot.
-    chunks(xs, width) {
+    // std.Arrays checks the width. Each row is its own immutable snapshot of
+    // elements that were checked when the integer snapshot was made.
+    chunks(values, width) {
         if (!(width > 0)) am_fail("expected an integer snapshot and a positive width");
+        const xs = $snapshot(values, "List:Z");
         const rows = [];
-        for (let i = 0; i < xs.length; i += width) rows.push($snapshot(xs.slice(i, i + width), "List:Z"));
-        return $snapshot(rows, "List:List:Z");
+        for (let i = 0; i < xs.length; i += width) {
+            const row = [];
+            for (let k = i; k < i + width && k < xs.length; k++) row.push(xs[k]);
+            rows.push($typed(row, "List:Z"));
+        }
+        return $typed(rows, "List:List:Z");
     }
 });

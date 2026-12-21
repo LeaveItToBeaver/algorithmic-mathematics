@@ -17,7 +17,7 @@ function am_text(value) { return String(value); }
 function am_quote(value) { return JSON.stringify(value); }
 function am_list(...items) { return items; }
 function am_len(xs) {
-    if ($collections.has(xs) && xs.$type === "IntBuffer") return $store(xs).length;
+    if ($Handle.is(xs) && xs.$type === "IntBuffer") return $store(xs).length;
     return $seq(xs).length;
 }
 function am_push(xs, x) { $check(xs, "List", "push").push(x); }
@@ -27,8 +27,9 @@ function am_pop(xs) {
 }
 function am_slice(xs, start, end) {
     const value = $seq(xs).slice(start, end);
-    const ty = $types.get(xs);
-    return ty ? $snapshot(value, ty) : value;
+    const ty = $Typed.of(xs);
+    // The elements of a typed snapshot were checked when it was made.
+    return ty ? $typed(value, ty) : value;
 }
 function am_contains(xs, x) { return $seq(xs).includes(x); }
 function am_join(xs, sep) { return $check(xs, "List", "join").join(sep); }
@@ -43,12 +44,25 @@ function $seq(xs) {
     am_fail("expected List or String");
 }
 function $at(xs, i) { return $index($seq(xs), i); }
+// Strings and dynamic lists. Typed snapshots use $item and integer buffer
+// storage uses $word, so each helper sees few array shapes and V8 keeps its
+// loads monomorphic. All of them apply the same bounds check.
 function $index(xs, i) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length)
         am_fail("index out of bounds: " + i);
     return xs[i];
 }
-function $writeIndex(xs, i, value) {
+function $item(xs, i) {
+    if (!Number.isInteger(i) || i < 0 || i >= xs.length)
+        am_fail("index out of bounds: " + i);
+    return xs[i];
+}
+function $word(xs, i) {
+    if (!Number.isInteger(i) || i < 0 || i >= xs.length)
+        am_fail("index out of bounds: " + i);
+    return xs[i];
+}
+function $setWord(xs, i, value) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length) am_fail("index out of bounds: " + i);
     xs[i] = value;
 }
@@ -116,11 +130,24 @@ function $dynamic(op, a, b) {
 }
 function am_half(x) { return Math.floor(x / 2); }
 
-// Only compiler-validated immutable arrays can carry cached facts.
-const $types = new WeakMap();
+// Only compiler-validated immutable arrays carry a type stamp and cached
+// facts. The stamp is a private field: only this runtime can add or read it,
+// so JS code cannot make an unchecked array pass for a typed snapshot. Adding
+// one costs about as much as allocating the array, unlike a WeakMap entry.
+class $Stamp { constructor(target) { return target; } }
+class $Typed extends $Stamp {
+    #type;
+    constructor(target, type) { super(target); this.#type = type; }
+    static of(xs) { return xs !== null && typeof xs === "object" && #type in xs ? xs.#type : undefined; }
+}
+// Stamp, then freeze, an array this runtime built from checked elements.
+function $typed(xs, ty) {
+    new $Typed(xs, ty);
+    return Object.freeze(xs);
+}
 const $sorted = new WeakMap();
 function $snapshot(xs, ty, where = "array") {
-    if ($types.get(xs) === ty) return xs;
+    if ($Typed.of(xs) === ty) return xs;
     $check(xs, "List", where);
     // Read each element once. The common integer path avoids formatting a
     // diagnostic for every successful check and never trusts an external array.
@@ -132,8 +159,7 @@ function $snapshot(xs, ty, where = "array") {
         if (item === "Z" && Number.isSafeInteger(x)) result.push(x);
         else result.push($check(x, item, where + "[" + i + "]"));
     }
-    $types.set(result, ty);
-    return Object.freeze(result);
+    return $typed(result, ty);
 }
 function am_isSorted(xs) {
     const known = $sorted.get(xs);
@@ -142,7 +168,7 @@ function am_isSorted(xs) {
     for (let i = 1; i < xs.length; i++) {
         if (xs[i - 1] > xs[i]) { ordered = false; break; }
     }
-    if ($types.has(xs)) $sorted.set(xs, ordered);
+    if ($Typed.of(xs) !== undefined) $sorted.set(xs, ordered);
     return ordered;
 }
 function am_lowerBound(xs, key) {
@@ -163,7 +189,7 @@ function am_sorted(xs) {
 function am_encode(value) {
     return JSON.stringify(value, (_, item) => {
         if (!item?.$type) return item;
-        if ($collections.has(item)) am_fail("use a snapshot to encode a collection");
+        if ($Handle.is(item)) am_fail("use a snapshot to encode a collection");
         return Object.fromEntries(Object.keys(item).filter(k => k.startsWith("am_"))
             .map(k => [k.slice(3), item[k]]));
     });
@@ -204,7 +230,7 @@ const $trace = !!process.env.AMLANG_TRACE;
 // caller-owned mutable arrays. A WeakMap lets the index die with its snapshot.
 const $indexes = new WeakMap();
 function $firstIndex(xs, key) {
-    if (xs.length < 64 || xs.length > 65536 || $types.get(xs) !== "List:Z")
+    if (xs.length < 64 || xs.length > 65536 || $Typed.of(xs) !== "List:Z")
         return xs.indexOf(key);
     let state = $indexes.get(xs);
     if (!state) {
@@ -244,12 +270,15 @@ function $firstIndex(xs, key) {
 function $same(a, b) {
     if (a === b) return true;
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!$same(a[i], b[i])) return false;
+    for (let i = 0; i < a.length; i++) {
+        const x = a[i], y = b[i];
+        if (x !== y && !$same(x, y)) return false;
+    }
     return true;
 }
 // Show buffer contents in a disagreement instead of an opaque handle.
 function $shown(args) {
-    return JSON.stringify(args, (_, value) => $collections.has(value) && value.$type === "IntBuffer" ? $store(value) : value);
+    return JSON.stringify(args, (_, value) => $Handle.is(value) && value.$type === "IntBuffer" ? $store(value) : value);
 }
 // The family object stays live so tuning can still change the candidate order.
 function $dispatchPair(f, a, b) {

@@ -38,8 +38,8 @@ function jsValue(e, direct): string {
         if (e.ty == "N") { return "$uint(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
         return "$check(" + jsValue(a[0], direct) + "," + quote(a[1]) + "," + quote(v) + ")";
     }
-    if (k == "host" && direct && v == "intAt") { return "$index(" + jsArgs(a, direct) + ")"; }
-    if (k == "host" && direct && v == "setInt") { return "$writeIndex(" + jsArgs(a, direct) + ")"; }
+    if (k == "host" && direct && v == "intAt") { return "$word(" + jsArgs(a, direct) + ")"; }
+    if (k == "host" && direct && v == "setInt") { return "$setWord(" + jsArgs(a, direct) + ")"; }
     if (k == "host") { return "$sys." + v + "(" + jsArgs(a, direct) + ")"; }
     if (k == "call") {
         if (v == "len" && (typedList(a[0].ty) || a[0].ty == "String" || (direct && a[0].ty == "IntBuffer"))) {
@@ -52,9 +52,12 @@ function jsValue(e, direct): string {
         if (typedList(e.ty)) { return "$snapshot(" + code + "," + quote(e.ty) + ")"; }
         return code;
     }
+    // The checked front end resolved the field of a typed record receiver.
+    if (k == "field" && !primitive(a[0].ty)) { return "(" + jsValue(a[0], direct) + ").am_" + v; }
     if (k == "field") { return "$get(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
     if (k == "at") {
-        if (typedList(a[0].ty) || a[0].ty == "String") { return "$index(" + jsArgs(a, direct) + ")"; }
+        if (typedList(a[0].ty)) { return "$item(" + jsArgs(a, direct) + ")"; }
+        if (a[0].ty == "String") { return "$index(" + jsArgs(a, direct) + ")"; }
         return "$at(" + jsArgs(a, direct) + ")";
     }
     if (k == "letIn") { return "((v_" + v + ")=>" + jsValue(a[1], direct) + ")(" + jsValue(a[0], direct) + ")"; }

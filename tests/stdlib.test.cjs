@@ -384,6 +384,30 @@ if (!sdk) test("checked JS ranking library accepts ordinary arrays and returns p
     assert.throws(() => lib.position(scores, 3), /failed requires/);
 }));
 
+// Typed snapshots carry a private stamp. A JS caller can pass one back but
+// cannot make an unchecked array or handle pass for one.
+if (!sdk) test("JS callers cannot forge nested snapshots or buffers", () => fixture({
+    lib: "module lib import std.Arrays export pairs, total, size " +
+        "function pairs(n: uint): Array<Array<int>> { return Arrays.chunks(Arrays.range(0, 2 * n), 2); } " +
+        "function total(rows: Array<Array<int>>): int { let t = 0; for (const row of rows) { t += row[0] * row[1]; } return t; } " +
+        "function size(b: IntBuffer): int { return len(b); }"
+}, dir => {
+    ok(run(dir, ["library", "lib.am", "lib.cjs"]));
+    const lib = require(path.join(dir, "lib.cjs"));
+    const rows = lib.pairs(3);
+    assert.deepEqual(rows, [[0,1],[2,3],[4,5]]);
+    assert.ok(Object.isFrozen(rows) && rows.every(row => Object.isFrozen(row)));
+    assert.equal(lib.total(rows), 26);
+    assert.equal(lib.total([[1,2],[3,4]]), 14);
+    assert.throws(() => lib.total([[1,2],[3,"4"]]), /argument 1\[1\]\[1\] expected int/);
+    assert.throws(() => lib.total([rows[0], [1.5, 2]]), /argument 1\[1\]\[0\] expected int/);
+    const copy = rows.map(row => [...row]);
+    copy[1][1] = 2 ** 53;
+    assert.throws(() => lib.total(copy), /argument 1\[1\]\[1\] expected int/);
+    assert.throws(() => lib.size({$type: "IntBuffer"}), /expected IntBuffer/);
+    assert.throws(() => lib.size(Object.create(Object.getPrototypeOf(rows))), /expected IntBuffer/);
+}));
+
 test("bounded capture returns UTF-8 and handles missing tools and oversized output",
     {skip:process.platform !== "linux"}, () => fixture({
         app:'import std.Process function main(){' +
