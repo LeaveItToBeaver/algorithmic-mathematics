@@ -8,7 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const {compile, compiler, temporary} = require("../tools/host.cjs");
 const {sorted, inserted} = require("./ranking-baselines.cjs");
-const n = 16384, warmup = 5, samples = 21, rounds = warmup + samples;
+const n = 16384, warmup = 25, samples = 51, rounds = warmup + samples;
 const kinds = ["votes","bursts","longTail"], counts = [10,50];
 
 function feed(kind) {

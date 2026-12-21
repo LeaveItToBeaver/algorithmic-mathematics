@@ -73,6 +73,9 @@ function feed(prior: Batch, chunk: string, final: boolean, limit: uint): Batch
     requires(limit > 0 && limit <= 1048576 && len(chunk) <= 1048576)
     requires(!prior.done && prior.error == "")
 {
+    if (len(prior.pending) > limit) {
+        return Batch([], "", false, false, true, "CSV record exceeds limit");
+    }
     const rows = Arrays.strings();
     let prefix = prior.pending;
     let quoted = prior.quoted;

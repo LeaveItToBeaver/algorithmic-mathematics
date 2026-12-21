@@ -1,25 +1,3 @@
-// Keep the lowest-priority admitted index at the root. A later equal score
-// always loses. The heap owns at most count integer indices.
-function worse(scores: Array<int>, a: uint, b: uint): boolean {
-    return scores[a] < scores[b] || (scores[a] == scores[b] && a > b);
-}
-function sift(scores: Array<int>, heap: IntBuffer, start: uint, size: uint): void {
-    let root = start;
-    const value = Arrays.intAt(heap, root);
-    let moving = true;
-    while (moving && root < half(size)) {
-        let child = root * 2 + 1;
-        if (child + 1 < size && worse(scores, Arrays.intAt(heap, child + 1), Arrays.intAt(heap, child))) {
-            child += 1;
-        }
-        const next = Arrays.intAt(heap, child);
-        if (worse(scores, next, value)) {
-            Arrays.setInt(heap, root, next);
-            root = child;
-        } else { moving = false; }
-    }
-    Arrays.setInt(heap, root, value);
-}
 function heapTop(scores: Array<int>, count: uint): Array<int> {
     const heap = Arrays.ints();
     let i = 0;
@@ -50,34 +28,54 @@ function suffixTop(scores: Array<int>, count: uint): Array<int> {
     return finishHeap(scores, heap, count, 0, start);
 }
 function finishHeap(scores: Array<int>, heap: IntBuffer, count: uint, start: uint, end: uint): Array<int> {
+    // One sift loop serves three phases. Keeping it here lets the native
+    // compiler retain the index and heap view across every admission.
     let i = start;
     let parent = half(count);
-    while (parent > 0) {
-        parent -= 1;
-        sift(scores, heap, parent, count);
-    }
-    // A suffix seed can encounter an earlier item tied with its cutoff.
-    let worst = Arrays.intAt(heap, 0);
-    let cutoff = scores[worst];
-    while (i < end) {
-        // This scan has no calls. The native compiler can keep its index
-        // unboxed until a candidate actually needs a heap update.
-        while (i < end && (scores[i] < cutoff || (scores[i] == cutoff && i >= worst))) { i += 1; }
-        if (i < end) {
-            Arrays.setInt(heap, 0, i);
-            sift(scores, heap, 0, count);
-            worst = Arrays.intAt(heap, 0);
-            cutoff = scores[worst];
-            i += 1;
+    let size = count;
+    while (parent > 0 || i < end || size > 1) {
+        let root = 0;
+        if (parent > 0) {
+            // Build bottom-up from the last parent of the seed.
+            parent -= 1;
+            root = parent;
+        } else if (i < end) {
+            // With a suffix seed an earlier item wins a tie at the cutoff.
+            const worst = heap[0];
+            const cutoff = scores[worst];
+            while (i < end && (scores[i] < cutoff || (scores[i] == cutoff && i >= worst))) { i += 1; }
+            if (i < end) {
+                heap[0] = i;
+                i += 1;
+            }
+        } else {
+            // Drain the lowest priority item to the back of the live range.
+            size -= 1;
+            Arrays.swap(heap, 0, size);
         }
-    }
-    let remaining = count;
-    while (remaining > 1) {
-        remaining -= 1;
-        const last = Arrays.intAt(heap, 0);
-        Arrays.setInt(heap, 0, Arrays.intAt(heap, remaining));
-        Arrays.setInt(heap, remaining, last);
-        sift(scores, heap, 0, remaining);
+
+        // Sift the displaced item down. Lower scores lose first, then
+        // larger original indices. Reaching the end of a scan may leave
+        // an unchanged root, in which case the first comparison stops.
+        const value = heap[root];
+        const score = scores[value];
+        let child = root * 2 + 1;
+        while (child < size) {
+            let next = heap[child];
+            if (child + 1 < size) {
+                const right = heap[child + 1];
+                if (scores[right] < scores[next] || (scores[right] == scores[next] && right > next)) {
+                    child += 1;
+                    next = right;
+                }
+            }
+            if (scores[next] < score || (scores[next] == score && next > value)) {
+                heap[root] = next;
+                root = child;
+                child = root * 2 + 1;
+            } else { child = size; }
+        }
+        heap[root] = value;
     }
     return Arrays.toInts(heap);
 }

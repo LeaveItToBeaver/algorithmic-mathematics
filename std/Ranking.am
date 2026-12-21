@@ -96,12 +96,13 @@ function descendingPrefix(scores: Array<int>, count: uint): boolean {
 // Count the actual shifts. If maintaining order becomes expensive, heapify
 // the best K already admitted and resume at the next unseen input index.
 function insertionTop(scores: Array<int>, count: uint): Array<int> {
-    const order = Arrays.ints();
+    const order = Arrays.filled(count, 0);
     let used = 0;
     let cutoff = 0;
     let shifts = 0;
     let i = 0;
-    while (i < len(scores)) {
+    let switchToHeap = 0;
+    while (i < len(scores) && switchToHeap == 0) {
         // Later equal scores cannot displace an earlier item. Scan past
         // rejected candidates without touching the mutable order buffer.
         if (used == count) {
@@ -110,7 +111,6 @@ function insertionTop(scores: Array<int>, count: uint): Array<int> {
         if (i < len(scores)) {
             const score = scores[i];
             if (used < count) {
-                Arrays.appendInt(order, i);
                 used += 1;
             }
             let j = used - 1;
@@ -121,11 +121,12 @@ function insertionTop(scores: Array<int>, count: uint): Array<int> {
             order[j] = i;
             shifts += used - 1 - j;
             if (used == count && shifts > (i + 1) * 8 && i + 1 < len(scores)) {
-                return finishHeap(scores, order, count, i + 1, len(scores));
+                switchToHeap = 1;
             }
             cutoff = scores[order[used - 1]];
             i += 1;
         }
     }
+    if (switchToHeap == 1) { return finishHeap(scores, order, count, i, len(scores)); }
     return Arrays.toInts(order);
 }

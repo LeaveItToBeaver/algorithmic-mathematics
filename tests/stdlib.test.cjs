@@ -629,3 +629,43 @@ test("native register values survive normal exit, nested loops and a mid-express
             assert(total==6 && k==5);
         }`
 }, dir => ok(run(dir,["run","app.am"]))));
+
+test("ranking preserves ties, safe endpoints and rejected counts after changing strategies", () => fixture({
+    app: `import std.Arrays import std.Cli import std.Numbers import std.Ranking import std.Text
+        function main(){
+            const b=Arrays.ints();
+            for (const v of Text.split(Cli.stdin(),",")){Arrays.appendInt(b,Numbers.parseInt(v));}
+            const scores=Arrays.toInts(b);
+            const counts:Array<int>=[-1,0,1,10,16,17,50,256,1024,1025];
+            for (const k of counts) {
+                match (Ranking.select(scores,k)){
+                    Err(e){print(e);}
+                    Ok(ids){print(encode(ids));}
+                }
+            }
+        }`
+}, dir => {
+    const bad = "count must be between zero and the number of scores";
+    for (const xs of [
+        Array.from({length:1024},(_,i)=>i<80 ? 90-i : i%97),
+        Array.from({length:1024},(_,i)=>i<400 ? i%5 : 100+i%9),
+        Array.from({length:1024},(_,i)=>i%17===0 ? Number.MIN_SAFE_INTEGER : Number.MAX_SAFE_INTEGER)
+    ]) {
+        const sorted = xs.map((_,i)=>i).sort((a,b)=>xs[b]-xs[a] || a-b);
+        const expected = [bad,...[0,1,10,16,17,50,256,1024].map(k=>JSON.stringify(sorted.slice(0,k))),bad];
+        assert.deepEqual(ok(run(dir,["run","app.am"],xs.join(","))).trim().split("\n"),expected);
+    }
+}));
+
+if (!sdk) test("reusing a ranking snapshot never re-reads a mutable source", () => temporary(dir => {
+    ok(run(dir,["library",path.join(root,"std/Ranking.am"),"ranking.cjs"]));
+    const lib = require(path.join(dir,"ranking.cjs"));
+    const raw = [8,11,8];
+    const saved = lib.snapshot(raw);
+    raw[1] = NaN;
+    assert.ok(Object.isFrozen(saved));
+    assert.equal(lib.snapshot(saved),saved);
+    assert.deepEqual(lib.select(saved,2),{ok:true,value:[1,0]});
+    assert.throws(()=>lib.select(raw,2),/expected int/);
+    assert.throws(()=>lib.select([1,NaN],-1),/expected int/);
+}));
