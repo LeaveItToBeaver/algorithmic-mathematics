@@ -61,6 +61,10 @@ Integer and string builders, string maps and string sets are mutable handles. Al
 | [Stats](Stats.am) and [Search](Search.am) | `Stats.sum(xs)`, `Stats.maximum(xs)`, `Stats.countEqual(xs, n)` and `Search.indexOf(xs, n)` accept integer snapshots. Maximum needs a nonempty array. Search returns the first index or −1. |
 | [Ranking](Ranking.am) | `position(scores, item)` gives the zero-based rank of a valid index. `top(scores, count)` returns the best original indices, highest score first, with stable input order on ties. Count must be between zero and the array length. `tryTop` returns `{ok, indices, error}` for callers that want to recover from an invalid count. |
 
+### Stable ranking
+
+`Ranking.top` chooses a strategy in AMLang. On ascending scores it visits equal-score runs from the end while keeping the original order inside each run. When the last K scores all beat the first K, it can initialize the heap at the end and still compare every earlier item. Otherwise it starts with insertion for short lists or a descending prefix, and with a heap for larger disordered prefixes. Heavy insertion work triggers a switch to a heap containing the already admitted indices. Earlier tied indices always win. See [measurements](../benchmarks/README.md#checked-feed-ranking) for the difference between library and compiler optimizations.
+
 ## Structured data
 
 `Csv.next(source, offset)` reads one [CSV](Csv.am) record. Start at 0, check `row.ok`, use `row.fields` and advance to `row.next`. Stop at the input length. A call at the end returns zero fields. A blank record has one empty field. Errors include the offset. Quoted fields may contain commas, doubled quotes and line breaks. Outside quotes, CRLF, CR and LF terminate records. `Csv.format(fields)` writes one record without a terminator. Add the newline yourself. Formatting does not neutralize spreadsheet formulas.

@@ -6,6 +6,14 @@
 
 Make clear, familiar code useful for real programs. Let developers add explicit types, contracts and faster implementations while keeping observable results and safety checks. Keep the native compiler able to rebuild itself. [DESIGN.md](docs/DESIGN.md) defines the longer-term principles and [AGENTS.md](AGENTS.md) covers contribution and bootstrap rules.
 
+## Active base and integration
+
+Continue from `feature/self-hosted-compiler`. The four commits in `cleanup/layout-on-0.1` already descended from ee871c0 and were fast-forwarded through f1ec6d4. Use the role-based [repository layout](README.md#repository-layout). The interpreter is available at [7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). Its tests belong to the historical interpreter. The active Rust code is the bootstrap seed, lexer and optional Rust-emitting tooling.
+
+The reported arithmetic regression led to a dedicated [standalone benchmark](benchmarks/arithmetic.cjs) and an [integer loop fast path](docs/native.md#checked-integer-loops). Preserve every intermediate check and keep operations with externally visible effects outside speculative execution. `Text.lines` and ASCII case mapping now live entirely in AMLang above existing primitives. The only new runtime operations are two private Linux integer conversions. No additional standard-library host bindings were added.
+
+The ranking example now chooses ordered traversal, a suffix heap, a prefix heap or insertion with a mid-scan heap handoff. Selection uses actual data and work performed. This is library policy. `Ranking.position` remains the separate checked `algorithm` and `variant` example. A specialized JS insertion loop still wins many random cases.
+
 ## Execution plan
 
 | Step | Deliverable | Evidence needed |
@@ -34,9 +42,11 @@ The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the R
 
 ### Verification
 
-The compiler suite passed 148 tests, including Python and Wasm, with zero skips. The Linux integration suite passed 32 tests without a usable PATH in the child processes. The shared AMLang standard-library file has 12 named groups. The Linux harness checks successive compiler bytes, a source edit, output protection, strictness and failure behavior. Keep the suite counts separate because some cases overlap.
+The [first hosted run](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/runs/50697930958) completed successfully. In a separate clean checkout the compiler suite passed 154 tests, including Python and Wasm, with zero skips. The Linux integration suite passed 32 tests without a usable PATH in the child processes. The shared AMLang standard-library file has 14 named groups. The Linux harness checks successive compiler bytes, a source edit, output protection, strictness and failure behavior. Keep the suite counts separate because some cases overlap.
 
-From a clean checkout, use new output paths. The compiler suite requires Rust with the wasm32-unknown-unknown standard library, Python 3 and Node. The optional HTTP integration test requires /usr/bin/curl. See [native build prerequisites](docs/native.md).
+Run `tests/ci.sh` from a clean Linux checkout for the full sequence. `tests/ci.sh compiler/out/results` keeps machine-readable outputs in a new directory. [GitHub Actions](.github/workflows/checks.yml) runs the same script for pushes and pull requests. Keep wrong answers fatal and timing data informational. Compare successive runs on comparable hosts.
+
+For focused checks use new output paths. The compiler suite requires Rust with the wasm32-unknown-unknown standard library, Python 3 and Node. The optional HTTP integration test requires /usr/bin/curl. See [native build prerequisites](docs/native.md).
 
 ```sh
 ./am verify-compiler
@@ -47,6 +57,8 @@ From a clean checkout, use new output paths. The compiler suite requires Rust wi
 tests/native.sh ./sdk
 AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs
 ./am verify std/Ranking.am position examples/ranking.domains.json
+node benchmarks/arithmetic.cjs ./sdk
+node benchmarks/run.cjs
 node benchmarks/ranking.cjs
 ```
 
@@ -62,10 +74,11 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Harden CLI input.** File and stdin reads currently materialize the full input. Add a bounded chunk reader with explicit EOF and UTF-8 errors. Test split multi-byte characters, broken pipes, CRLF across chunks and quoted CSV fields spanning chunks. Measure peak memory on a large file. Keep exclusive output creation.
-2. **Make errors harder to ignore.** Public result records can be constructed manually and callers can skip `ok`. Specify a tagged `Result<T, E>` with exhaustive handling. Port Numbers and Fs first. Preserve diagnostics and add negative tests on both targets before migrating other modules.
-3. **Complete 0.2 safety work.** Define alias and lifetime rules for buffers and opaque handles. Start with mutation through aliases after freezing. Keep immutable snapshots independent. Address cyclic retention and test hostile host inputs. Validate one real client and publish compatibility guarantees before calling the library production-ready.
-4. **Complete 0.3 evidence.** Repeat the checked ranking workload with realistic score distributions. Compare specialized baselines, validation costs, short-lived versus reused snapshots, native performance and peak memory. Preserve tie order and intermediate errors. The optimized JS baseline still wins many inputs. Keep checked dispatch on by default.
-5. **Portability and release work.** The standalone runtime and linker still use C++ and target Linux x86-64. New host APIs are absent from the Rust emitter and its Python and Wasm bridges. Regex is a bounded subset. HTTP currently needs external curl and supports GET only. Test on another Linux distribution and automate matched SDK packaging before tagging a stable release.
+1. **Measure a representative update loop.** Add a fixed-step headless simulation over positions and velocities. Record exact state and tail latencies. Compare the checked scalar loop with the array version before extending specialization to immutable indexed reads. Require identical out-of-bounds and overflow behavior.
+2. **Harden CLI input.** File and stdin reads currently materialize the full input. Add a bounded chunk reader with explicit EOF and UTF-8 errors. Test split multi-byte characters, broken pipes, CRLF across chunks and quoted CSV fields spanning chunks. Measure peak memory on a large file. Keep exclusive output creation.
+3. **Make errors harder to ignore.** Public result records can be constructed manually and callers can skip `ok`. Specify a tagged `Result<T, E>` with exhaustive handling. Port Numbers and Fs first. Preserve diagnostics and add negative tests on both targets before migrating other modules.
+4. **Complete 0.2 safety work.** Define alias and lifetime rules for buffers and opaque handles. Start with mutation through aliases after freezing. Keep immutable snapshots independent. Address cyclic retention and test hostile host inputs. Validate one real client and publish compatibility guarantees before calling the library production-ready.
+5. **Complete 0.3 evidence.** Repeat the checked ranking workload with realistic score distributions. Compare specialized baselines, validation costs, short-lived versus reused snapshots, native performance and peak memory. Preserve tie order and intermediate errors. The optimized JS baseline still wins many inputs. Keep checked dispatch on by default.
+6. **Portability and release work.** The standalone runtime and linker still use C++ and target Linux x86-64. New host APIs are absent from the Rust emitter and its Python and Wasm bridges. Regex is a bounded subset. HTTP currently needs external curl and supports GET only. Test on another Linux distribution and automate matched SDK packaging before tagging a stable release.
 
 **Keep this handoff current.** After each change revise the status, verified commands, known gaps and next experiment. Keep the public API reference and [contributor notes](AGENTS.md) synchronized.

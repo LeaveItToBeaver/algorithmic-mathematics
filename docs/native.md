@@ -54,6 +54,16 @@ The front end in [compiler.am](../compiler/compiler.am) parses and checks the sa
 
 The AM64-1 object format contains hex instruction bytes, named labels, 32-bit immediates, relative relocations and literal data. [link.hpp](../runtime/linux/link.hpp) resolves references and fills the reserved executable section of the matched runtime image at build time. [driver.cpp](../runtime/linux/driver.cpp) runs the companion compiler and handles output and process management. [runtime.cpp](../runtime/linux/runtime.cpp) and [value.hpp](../runtime/linux/value.hpp) implement checked values, arrays, records, strings and host operations. These support components are compiled from C++ when creating the SDK. Rebuilding amc reuses them unchanged.
 
+## Checked integer loops
+
+[IntegerLoops.am](../compiler/analysis/IntegerLoops.am) recognizes a bounded subset of `while` loops on `int` and `uint` locals. Eligible expressions use comparisons, small unsigned literal words, negation, addition, subtraction, multiplication and remainder. The loop may have local declarations and conditional assignments. The compiler keeps calls, dynamic values, array operations, field access, nested loops and early returns on the ordinary runtime path. It limits the optimized body to 64 operand nodes and 16 named slots.
+
+[X64Integers.am](../compiler/backend/x64/X64Integers.am) copies inputs into private stack slots and emits AMD64 arithmetic directly. Two internal runtime functions convert between boxed values and signed 64-bit machine integers at the boundary. They introduce no library API. Every intermediate must fit AMLang's exact integer range. The emitter checks multiplication overflow before the range check, guards division by zero before using the remainder instruction, and preserves unsigned checks.
+
+A normal exit commits updated locals. On overflow, a negative unsigned result, remainder by zero or a case involving negative zero, the machine code discards its scratch space and replays the ordinary loop from its original state. The old path reports the original error or preserves signed zero. An exceptional loop can pay for both executions. Replay is valid only while no observable effect can escape the speculative region. Extend [the native tests](../tests/native.sh) and [integer cases](../tests/integer-loops.am) before relaxing those rules.
+
+Rebuild the compiler and runtime together. The two conversion symbols require a matching SDK. Run `node benchmarks/arithmetic.cjs ./sdk` after `./am standalone ./sdk`. The [benchmark notes](../benchmarks/README.md) explain comparison with an earlier SDK.
+
 ## Preview limits
 
 - Linux x86-64 only. The runtime is static, uses fixed addresses and reserves 1 MiB for code and constants. Oversized programs fail at link time. Each executable includes the runtime.
@@ -61,4 +71,4 @@ The AM64-1 object format contains hex instruction bytes, named labels, 32-bit im
 - This preview covers compiler self-hosting and the tested examples. It can differ from Node on list formatting, Unicode edge cases, floating-point formatting, diagnostics and failure order. The native check command omits the separate Node constant analyzer. There is a recursion limit of 8,192 frames.
 - The native CLI omits library packaging, Python, Wasm, compete, tune and finite-domain verification. Keep using the original driver for those. Search indexing and the published timings cover the previous Node and Rust paths. Benchmark the new backend separately.
 
-For the next optimization, profile self-compilation and a checked arithmetic workload. Specialize arithmetic on proven integer inputs and retain checks at every intermediate result. Compare compiler generations and emitted programs across backends before and after each change.
+Next, profile self-compilation and a simulation update loop with indexed reads. Compare the ordinary path against any specialization, preserving every intermediate arithmetic and bounds failure.

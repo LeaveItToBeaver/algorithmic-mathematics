@@ -28,7 +28,7 @@ AMLang can now compile itself directly to a Linux executable. The standalone SDK
 cmp sdk/amc next-amc
 ```
 
-See the [native guide](docs/native.md) for prerequisites, the prebuilt SDK layout, the self-hosting test and current limitations. The new backend prioritizes independence. Existing benchmark results cover the earlier Node and Rust backends.
+See the [native guide](docs/native.md) for prerequisites, the prebuilt SDK layout, the self-hosting test and current limitations. The Linux backend emits [checked scalar loops](docs/native.md#checked-integer-loops) directly. [Benchmarks](benchmarks/README.md) distinguish the standalone SDK from the Rust emitter and compare ranking strategies separately.
 
 ## Try it with Node
 
@@ -88,6 +88,8 @@ Build commands refuse to overwrite outputs. The [examples](examples) and [standa
 
 ## Repository layout
 
+Start new compiler work on `feature/self-hosted-compiler`. It includes the four commits from `cleanup/layout-on-0.1`. Read [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md) before editing. Run `tests/ci.sh` to check the compiler, build a temporary Linux SDK, exercise both runtimes and print benchmark reports. Pass a new directory such as `tests/ci.sh compiler/out/results` to keep the JSON files.
+
 | Folder | Contents |
 | --- | --- |
 | [compiler](compiler) | The self-hosted compiler in AMLang. [compiler.am](compiler/compiler.am) lists its parts. `frontend/` parses, resolves modules and type-checks, `analysis/` holds strict checking and loop recognition, and `backend/js/` and `backend/x64/` generate code. `out/amc.cjs` is the generated, bundled compiler. |
@@ -121,4 +123,4 @@ This is a language preview. Run trusted code only. Bounds checks, integer checks
 
 ## Original interpreter
 
-The original Rust interpreter, its REPL and the SymPy proof mode are preserved at the `legacy-interpreter` tag. Run `git checkout legacy-interpreter` to use them. The [notation document](docs/NOTATION.md) describes that earlier dialect. The compiler still understands a subset of it, shown in the [notation examples](examples/notation). See the [license](LICENSE).
+The original Rust interpreter, its REPL and the SymPy proof mode are preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). To inspect them separately, run `git worktree add --detach ../amlang-interpreter 7ba9268520a70f0d56723009b48c03d697496ede` from a full clone. The [notation document](docs/NOTATION.md) describes that earlier dialect. The compiler still understands a subset of it, shown in the [notation examples](examples/notation). See the [license](LICENSE).

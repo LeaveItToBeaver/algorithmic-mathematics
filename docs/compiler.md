@@ -167,6 +167,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
 | Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |
 | Import resolution and the two passes across source files | [Modules.am](../compiler/frontend/Modules.am) |
+| Native integer loop eligibility and code generation | [IntegerLoops.am](../compiler/analysis/IntegerLoops.am), [X64Integers.am](../compiler/backend/x64/X64Integers.am) |
 | Recognition of optimizable search loops | [Scans.am](../compiler/analysis/Scans.am) |
 | JavaScript generation | [JsExpressions.am](../compiler/backend/js/JsExpressions.am), [JsStatements.am](../compiler/backend/js/JsStatements.am), [JsFunctions.am](../compiler/backend/js/JsFunctions.am) |
 | Native AMD64 generation | [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am), [X64Functions.am](../compiler/backend/x64/X64Functions.am) |
@@ -199,4 +200,4 @@ Add support for new syntax first, and rebuild before using the syntax in the com
 node am.cjs test
 ```
 
-This bootstraps from Rust and runs [the compiler suite](../tests/compiler.test.cjs) with [multi-file and distribution tests](../tests/parts.test.cjs) and [standard library checks](../tests/stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at the `legacy-interpreter` tag. See [build targets](targets.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
+This bootstraps from Rust and runs [the compiler suite](../tests/compiler.test.cjs) with [multi-file and distribution tests](../tests/parts.test.cjs) and [standard library checks](../tests/stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). See [build targets](targets.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.

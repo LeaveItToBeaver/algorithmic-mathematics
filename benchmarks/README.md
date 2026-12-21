@@ -1,4 +1,31 @@
-# Measuring search performance
+# AMLang benchmarks
+
+Run `tests/ci.sh compiler/out/results` from a clean Linux checkout to keep compiler checks and measurements together. The output directory must be new. GitHub Actions displays standalone arithmetic in the job summary and retains the JSON reports and toolchain versions for 30 days. Results check output equality. Wall-clock measurements never determine success.
+
+## Standalone checked arithmetic
+
+```sh
+./am standalone ./sdk
+node benchmarks/arithmetic.cjs ./sdk
+# Optional second SDK, built with the same toolchain from an earlier revision
+node benchmarks/arithmetic.cjs ./sdk ./previous-sdk
+```
+
+[arithmetic.am](arithmetic.am) sums `(i * 17 + 3) % 97` over two million iterations. Every complete period contains all residues. The independent expected sum is 95,999,975. The [runner](arithmetic.cjs) builds once, rotates the executables, warms each once and reports five individual process times and the median, including startup. Run the same harness on all SDKs. A missing checksum or wrong answer fails the run.
+
+A local comparison on Linux x86-64, Intel Xeon Platinum 8573C, Node 24.24.0, GCC 14.2.0, static C++17 with `-O2` measured the following medians. Both SDKs compiled the exact same program. The [baseline](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/f1ec6d4eb50db2b6f3cc444f1ff28773fa18b1de) includes the cleanup.
+
+| Target | Median ms |
+| --- | ---: |
+| Standalone Linux SDK before integer specialization | 1,215.69 |
+| AMLang on Node | 111.17 |
+| Standalone Linux SDK with checked integer specialization | 12.40 |
+
+This is a synthetic scalar loop. It primarily measures how much work is avoided by keeping checked integers in local machine slots instead of repeatedly calling the boxed runtime. It does not measure indexing, host calls, rendering or a real game. See [eligibility and replay](../docs/native.md#checked-integer-loops).
+
+## Search performance
+
+The search benchmarks below use Node and the Rust emitter. The `AMLang rustc` labels in `run.cjs` distinguish that executable from direct x86-64 generation.
 
 Run from the repository root with Node, rustc and Python 3. Both runners use temporary directories and exclude compilation. Keep tracing off. A fresh bootstrap picks up changes to the compiler and runtime.
 
@@ -48,7 +75,15 @@ These are search measurements on one shared machine. They do not establish a gen
 
 ## Checked feed ranking
 
-Run `node benchmarks/ranking.cjs` from the repository root. This in-process comparison includes argument checks and a new immutable snapshot on every AMLang library call. The JavaScript baselines use an ordinary full sort and a specialized insertion loop. The benchmark compares the exact ordered indices before timing, rotates method order, warms four batches and reports the median of eleven batches with checksums. It excludes compilation and JSON parsing. Never gate tests on timings.
+Run `node benchmarks/ranking.cjs` from the repository root. It measures public `Ranking.top`, an insertion start that may switch to a heap, a forced prefix heap, JS full sort and JS insertion. The benchmark exports the private candidates only in a temporary module. Distributions include random scores, ties, monotone input in both directions and rising scores with local inversions.
+
+The selector first checks ascending order. If the last K all outrank the first K, it can start a heap at the end and compare earlier candidates with explicit tie breaking. Otherwise the first K can start as a short ordered list when K is at most 16 or the prefix is descending. After more than eight shifts per item seen, transfer the list into a heap and continue at the next item. A transfer can happen only after filling K places. No input is dropped. These thresholds are heuristics. Recheck them on new workloads.
+
+For 16,384 rising scores and K=50 a local run measured about 650 µs for checked selection, 15,350 µs for a prefix heap and 2,633 µs for JS insertion. For random scores at the same K, JS insertion took about 79 µs and checked selection 932 µs. The difference between full sorting and selecting K is an algorithm comparison. Use the standalone arithmetic benchmark to isolate compiler changes.
+
+### Historical 0.1 results
+
+The original run used the earlier input generator and count-based choice. The table below predates the new selector and the use of higher random bits. Compare new revisions using matching fixtures. This in-process comparison includes argument checks and a new immutable snapshot on every AMLang library call. The JavaScript baselines use an ordinary full sort and a specialized insertion loop. The benchmark compares the exact ordered indices before timing, rotates method order, warms four batches and reports the median of eleven batches with checksums. It excludes compilation and JSON parsing. Never gate tests on timings.
 
 One local run with Node 24.24.0, default flags and an Intel Xeon Platinum 8573C on Linux x86-64 produced these microseconds per call for 16,384 scores. The input generator is deterministic. The data are synthetic.
 

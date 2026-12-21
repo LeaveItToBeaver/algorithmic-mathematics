@@ -1,6 +1,8 @@
 # Working on AMLang
 
-Start with [the language charter](docs/DESIGN.md), then [the compiler guide](docs/compiler.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. docs/NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at the `legacy-interpreter` tag.
+**Active base for compiler work is `feature/self-hosted-compiler`.** Fetch its latest commit before starting a new branch. The cleanup was fast-forwarded from `cleanup/layout-on-0.1`. That branch records the layout change. Continue from the compiler branch so later changes are included. The old flat layout and archived interpreter are outside the active build.
+
+Start with [the language charter](docs/DESIGN.md), then [the compiler guide](docs/compiler.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. docs/NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede).
 
 ## Direction
 
@@ -48,27 +50,29 @@ Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [stand
 
 - The self-hosted front end recognizes two complete typed loops in `recognizeScan`. Inspect the `scan` field with `node am.cjs ir std/Search.am`. Maintain the original loop in the IR. Node probes for `compete` and `verify` use that loop. The normal Node and Rust backends can share a first-occurrence index across lookups on the same immutable snapshot. The candidate still runs in checked mode. See [the index policy](docs/adaptive.md#when-a-loop-becomes-an-index).
 - Reproduce with `node benchmarks/hot.cjs` and `node benchmarks/run.cjs`. The first uses Python 3 and measures in-process batches. Keep the unique-key workload, verification of checksums, and independent per-query tests. Changing the input distribution or launch policy changes the comparison. See [measurements and methodology](benchmarks/README.md).
-- A clean checkout passed 104 compiler tests including WebAssembly and Python, the quick starts, strict checking of Search, the finite search domain and both search competitions. The Rust and AMLang bootstraps converged. All seven interpreter tests passed.
+- A clean checkout passed 104 compiler tests including WebAssembly and Python, the quick starts, strict checking of Search, the finite search domain and both search competitions. The Rust and AMLang bootstraps converged.
 - Next, measure a range of array lifetimes and sizes around the index cutoffs. Include sorted and shuffled values, early hits, misses, one query per snapshot and peak memory. A dense table pays for a whole range and a sparse map pays per distinct value. Profile the sparse path before changing the cutoffs. Add a workload outside search such as checked aggregation over sensor readings. Preserve intermediate overflow failures when optimizing sums.
 
 ## Multi-file compiler handoff
 
 - The shared namespace is intentional. Each part owns its source and token cursor. The root owns imports, exports and the part list. Extend the list in compiler/compiler.am and test both compiler generations. The seed handles part declarations, including dotted subfolder names, but never module resolution.
 - Normal Node programs run directly from the bundled compiler without Rust. Keep the isolated distribution test in tests/parts.test.cjs. When reviewing a snapshot diff, verify it before running any command that replaces it.
-- The split passed 114 compiler tests and seven interpreter tests. All nine example and standard-library files compared against the prior compiler produced byte-identical JS and IR. Both bootstrap paths converged. Native compilation now resolves private record types in their declaring module.
+- The split passed 114 compiler tests. All nine example and standard-library files compared against the prior compiler produced byte-identical JS and IR. Both bootstrap paths converged. Native compilation now resolves private record types in their declaring module.
 
 ## Standalone Linux x86-64 handoff
 
 - Read [the native guide](docs/native.md). The repository launcher `./am standalone ./sdk` builds the SDK in a new directory with C++17, static libraries, binutils and a seed. Use `tests/native.sh ./sdk` alongside the original compiler tests. Leave built SDKs out of Git.
 - The compiler and x86-64 emitter are AMLang. The launcher, linker and runtime use C++. Inspect X64Expressions.am, X64Statements.am and X64Functions.am. Keep bootstrap and runtime symbol names synchronized. Regenerate the bundled Node compiler after AMLang changes.
-- The isolated suite compared successive native compilers, rebuilt a source edit beyond the seed grammar, checked typed IR and JS against Node, and exercised failures. All 114 earlier compiler tests and seven Rust tests passed. These checks cover examples and specific boundaries. The SDK does not implement the whole Node CLI.
-- Next, profile self-compilation, strengthen memory and Unicode tests, and compare checked arithmetic across all three backends. The new emitter uses a boxed value stack. Treat the prior search speedups as specific to the Node and Rust targets.
+- The isolated suite compared successive native compilers, rebuilt a source edit beyond the seed grammar, checked typed IR and JS against Node, and exercised failures. All 114 earlier compiler tests passed. These checks cover examples and specific boundaries. The SDK does not implement the whole Node CLI.
+- Most operations use a boxed value stack. Checked integer loops can stay in native slots. See the [native guide](docs/native.md#checked-integer-loops) before changing their guards. Treat prior search speedups as specific to the Node and Rust-emitting targets.
 
 ## Repository cleanup handoff
 
-- Replayed on top of the 0.1 preview (ee871c0). Removed about 230 tracked Cargo build files and the REPL history. Archived the original Rust interpreter, Cargo project and interpreter-only examples at the `legacy-interpreter` tag (7ba9268; the interpreter is unchanged after it). The seed and the lexer it reuses live in bootstrap/.
+- Replayed on top of the 0.1 preview (ee871c0). Removed about 230 tracked Cargo build files and the REPL history. Archived the original Rust interpreter, Cargo project and interpreter-only examples at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). The seed and the lexer it reuses live in bootstrap/.
 - Parts accept dotted names that map to subfolders (`part backend.x64.X64Functions;`). The front end and the seed both support them. Each segment must be an identifier, so a part cannot leave the root's folder. Five tests cover the rule.
 - The compiler moved into frontend/, analysis/ and backend/. Node tooling moved to tools/, runtimes and host primitives to runtime/node and runtime/linux, tests (including tests/standard.am) to tests/, documentation to docs/ and all examples and their data to examples/.
-- The regenerated compiler differs from the pre-move one only in a comment inside the linked runtime/node/system.cjs, and a fresh native SDK produced a byte-identical amc. verify-compiler passed, 151 of 153 compiler tests passed with 2 Wasm skips (no wasm32 target installed), tests/native.sh passed, and the AMLANG_SDK standard-library run passed 32 of 32.
-- Next: add CI that runs verify-compiler, `node am.cjs test`, `./am standalone`, tests/native.sh and the AMLANG_SDK standard-library tests on every push. Include benchmarks/run.cjs and a native arithmetic loop as tracked (not gating) timings, since the native backend slowed by about 30% during 0.1 without anyone noticing.
+- The layout-only comparison was against the preceding dotted-part compiler. Later backend changes require rebuilding the native SDK. The [living handoff](HANDOFF.md) records current test results, including Wasm coverage.
+- Use `tests/ci.sh` for a complete Linux run, including the standalone arithmetic, Rust-emitter search and Node ranking benchmarks. Keep checksum checks mandatory and timings informational. For a direct comparison, pass an older SDK to `node benchmarks/arithmetic.cjs ./sdk ./old-sdk`.
+- Keep the integer loop eligibility rules in compiler/analysis/IntegerLoops.am and code generation in compiler/backend/x64/X64Integers.am synchronized. Any new operation must preserve the fallback's behavior on every intermediate failure. Never replay external effects.
+- The ranking selector is in std/Ranking.am and std/RankingHeap.am. Keep new input distributions in benchmarks/ranking.cjs and benchmark against the specialized baseline as well as full sorting.
 
