@@ -1,6 +1,6 @@
 # AMLang benchmarks
 
-Run `tests/ci.sh compiler/out/results` from a clean Linux checkout to keep compiler checks and measurements together. The output directory must be new. GitHub Actions displays standalone arithmetic in the job summary and retains the JSON reports and toolchain versions for 30 days. Results check output equality. Wall-clock measurements never determine success.
+Run `tests/ci.sh compiler/out/results` from a clean Linux checkout to keep compiler checks and measurements together. The output directory must be new. GitHub Actions runs on Node 22 and 24, displays standalone arithmetic for each in the job summary and retains the JSON reports and toolchain versions for 30 days, one artifact per Node version. Results check output equality. Wall-clock measurements never determine success.
 
 ## Standalone checked arithmetic
 
