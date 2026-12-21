@@ -91,6 +91,9 @@ echo 'function main(){let x=94906267;let i=0;while(i<2){let j=0;while(j<3){if(j=
 reject 'safe range' run invalid.am
 echo 'import std.Arrays function main(){const b=Arrays.filled(3,0);let i=0;while(i<4){let j=0;while(j<2){b[i]+=j;j+=1;}i+=1;}print(b[0]);}' > invalid.am
 reject 'index out of bounds: 3' run invalid.am
+# A native swap checks both indices before it moves either word.
+echo 'import std.Arrays function main(){const b=Arrays.filled(3,7);let i=0;while(i<4){Arrays.swap(b,0,i);i+=1;}}' > invalid.am
+reject 'index out of bounds: 3' run invalid.am
 am test "$root/tests/native-regions.am"
 # Both nearbyPairs implementations append natively, as does Arrays.filled.
 native ./third "$root/examples/arena/collide.am" x64 "$sdk/std/index" > collide.obj
@@ -121,6 +124,7 @@ function g(n:int):int{const x=Arrays.ints();let i=0;while(i<n){Arrays.appendInt(
 function h(xs:Array<int>):int{let s=0;let i=0;while(i<len(xs)){for(const v of xs){s+=v;}i+=1;}return s;}
 function k(n:int):int{let i=0;while(i<n){let j=0;while(j<i){j+=1;}i+=1;if(i>5){return i;}}return i;}
 function main(){print(a(1)+b(3)+c(1)+d(1)+e(2)+f(9)+g(3)+h([1,2])+k(9));}
+record P(xs:IntBuffer,w:int); function m(p:P):int{let i=1;while(i<len(p.xs)){if(abs(p.xs[i-1])>p.w){Arrays.swap(p.xs,i-1,i);}i+=1;}return i;}
 EOF
 am loops explain.am > explain.out
 grep -Fx 'explain.am:2:31: checked loop: calls print' explain.out >/dev/null
@@ -134,6 +138,7 @@ grep -Fx 'explain.am:9:47: checked loop: contains a nested for loop' explain.out
 grep -Fx 'explain.am:9:64: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:10:31: checked loop: contains a return statement' explain.out >/dev/null
 grep -Fx 'explain.am:10:50: native integer loop' explain.out >/dev/null
+grep -Fx 'explain.am:12:59: native integer loop' explain.out >/dev/null
 [ "$(am run explain.am)" = '0
 31' ]
 echo 'Integer loop selection and checked replay passed'

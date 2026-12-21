@@ -120,10 +120,13 @@ WordView rt_view_i64(unsigned buffer) {
     if (!xs->packed()) fail("expected an integer snapshot");
     return {xs->words.data(),xs->words.size()};
 }
-// A native region appends only to buffers it does not view. It calls this
-// before entering, once per appended and viewed buffer, to rule out aliases.
-int rt_alias_i64(unsigned appended, unsigned viewed) {
-    return intBuffer(appended)==intBuffer(viewed);
+// A native region appends only to buffers it does not view. Before entering,
+// it pushes each appended and viewed buffer pair to rule out aliases.
+int rt_alias_i64() {
+    auto viewed=take(), appended=take();
+    auto a=get_if<Handle>(&appended), b=get_if<Handle>(&viewed);
+    if (!a || !b) fail("expected IntBuffer");
+    return *a==*b;
 }
 // The word is a safe integer other than negative zero.
 void rt_append_i64(unsigned buffer, int64_t word) { intBuffer(buffer)->words.push_back(word); }

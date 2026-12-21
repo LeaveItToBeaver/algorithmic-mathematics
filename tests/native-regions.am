@@ -1,9 +1,12 @@
-// Native regions: nested loops, appends, exact division and declarations
-// inside if statements. Each twin makes a call, which keeps it on the
-// checked path, and must agree with the region for every input.
+// Native regions: nested loops, appends, exact division, declarations
+// inside if statements, record fields, abs and swaps. Each twin makes a call,
+// which keeps it on the checked path, and must agree with the region for
+// every input.
 import std.Arrays
 
 function same(x: int): int { return x; }
+
+record Pack(xs: IntBuffer, ys: IntBuffer, width: int);
 
 // Nested loops with a declaration in each branch. A negative product of zero
 // in the inner loop makes the region resume at that statement.
@@ -181,4 +184,161 @@ test forLoopsWithNestedWhile {
     let first = 5;
     for (const n of slice(signed, 1, 2)) { first = n; }
     assert(1 / first == -inf);
+}
+
+// Two buffer fields and an integer field, read through p. A zero product
+// with a negative width is negative zero, which resumes at the store.
+function spread(p: Pack): int {
+    let total = 0;
+    let i = 0;
+    while (i < len(p.xs)) {
+        p.ys[i] = p.xs[i] * p.width;
+        const gap: int = abs(p.xs[i] - p.width);
+        total += gap;
+        i += 1;
+    }
+    return total;
+}
+function spreadTwin(p: Pack): int {
+    let total = 0;
+    let i = 0;
+    while (i < len(p.xs)) {
+        p.ys[i] = same(p.xs[i]) * p.width;
+        const gap: int = abs(p.xs[i] - p.width);
+        total += gap;
+        i += 1;
+    }
+    return total;
+}
+
+test recordFieldsAgree {
+    let n = 0;
+    while (n < 24) {
+        const xs = Arrays.ints();
+        let k = 0;
+        while (k < n) {
+            Arrays.appendInt(xs, (k * 7919 + n) % 23 - 11);
+            k += 1;
+        }
+        const p = Pack(xs, Arrays.filled(n, 1), n % 7 - 3);
+        const q = Pack(xs, Arrays.filled(n, 1), n % 7 - 3);
+        assert(spread(p) == spreadTwin(q));
+        k = 0;
+        while (k < n) {
+            // Equal reciprocals also compare the sign of zero.
+            assert(1 / p.ys[k] == 1 / q.ys[k]);
+            k += 1;
+        }
+        n += 1;
+    }
+    const zeros = Pack(Arrays.filled(3, 0), Arrays.filled(3, 1), -2);
+    assert(spread(zeros) == 6 && 1 / zeros.ys[0] == -inf && 1 / zeros.ys[2] == -inf);
+}
+
+test appendingToAnAliasOfAFieldViewUsesTheCheckedPath {
+    // The loop writes p.xs and appends to alias, the same buffer.
+    const p = Pack(Arrays.filled(16, 0), Arrays.ints(), 2);
+    const alias = p.xs;
+    let i = 0;
+    while (i < 16) {
+        Arrays.appendInt(alias, i);
+        p.xs[i] = i * p.width;
+        i += 1;
+    }
+    assert(len(p.xs) == 32 && p.xs[1] == 2 && p.xs[15] == 30 && p.xs[16] == 0 && p.xs[31] == 15);
+}
+
+function bubble(b: IntBuffer): int {
+    let swaps = 0;
+    let n = len(b);
+    while (n > 1) {
+        let i = 1;
+        while (i < n) {
+            if (b[i - 1] > b[i]) {
+                Arrays.swap(b, i - 1, i);
+                swaps += 1;
+            }
+            i += 1;
+        }
+        n -= 1;
+    }
+    return swaps;
+}
+function bubbleTwin(b: IntBuffer): int {
+    let swaps = 0;
+    let n = len(b);
+    while (n > 1) {
+        let i = 1;
+        while (i < n) {
+            if (same(b[i - 1]) > b[i]) {
+                Arrays.swap(b, i - 1, i);
+                swaps += 1;
+            }
+            i += 1;
+        }
+        n -= 1;
+    }
+    return swaps;
+}
+
+test swapsAgree {
+    let n = 0;
+    while (n < 20) {
+        const a = Arrays.ints();
+        const b = Arrays.ints();
+        let k = 0;
+        while (k < n) {
+            const v = (k * 40503 + n * 17) % 13 - 6;
+            Arrays.appendInt(a, v);
+            Arrays.appendInt(b, v);
+            k += 1;
+        }
+        assert(bubble(a) == bubbleTwin(b) && encode(Arrays.toInts(a)) == encode(Arrays.toInts(b)));
+        n += 1;
+    }
+    // A swap moves words without reading them, so negative zero survives,
+    // and swapping an element with itself changes nothing.
+    const w = Arrays.filled(6, 0);
+    let i = 0;
+    while (i < 6) {
+        w[i] = 50 - i * 10;
+        i += 1;
+    }
+    w[2] = 0 * -1;
+    i = 0;
+    while (i < 5) {
+        Arrays.swap(w, i, i);
+        Arrays.swap(w, i, i + 1);
+        i += 1;
+    }
+    assert(encode(Arrays.toInts(w)) == "[40,0,20,10,0,50]" && 1 / w[1] == -inf && 1 / w[4] == inf);
+}
+
+test absoluteValues {
+    const b = Arrays.ints();
+    let v = -5;
+    while (v <= 5) {
+        Arrays.appendInt(b, v * 3);
+        v += 1;
+    }
+    Arrays.appendInt(b, -9007199254740991);
+    let total = 0;
+    let far = 0;
+    let i = 0;
+    while (i < len(b) - 1) {
+        const m: int = abs(b[i]);
+        total += m;
+        if (abs(b[i]) > abs(far) || (abs(b[i]) == abs(far) && b[i] > far)) { far = b[i]; }
+        i += 1;
+    }
+    assert(total == 90 && far == 15);
+    // The largest magnitude is still a safe integer.
+    let big = 0;
+    i = 0;
+    while (i < len(b)) {
+        const m: int = abs(b[i]);
+        if (m > big) { big = m; }
+        i += 1;
+    }
+    assert(big == 9007199254740991);
 }

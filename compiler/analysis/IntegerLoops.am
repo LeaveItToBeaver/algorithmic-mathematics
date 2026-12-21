@@ -1,18 +1,25 @@
 // A native region is a loop, including the loops nested inside it, built
-// from integer statements, buffer stores and appends. No user calls,
+// from integer statements, buffer stores, swaps and appends. No user calls,
 // rebinding of a viewed collection or control transfers. Each statement
 // commits its effect last, so a failed check resumes the ordinary code at
 // the statement that failed. Conditions may combine integer comparisons
 // with &&, || and !. appends names the buffers that grow in the region.
-record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, appends: Array, let nodes: int, let reason: string);
-function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), list(), 0, ""); }
+// fields holds the integer record fields the region reads, such as b.width.
+// A region cannot change a field, because it runs no calls or field writes.
+record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, appends: Array, fields: Array, let nodes: int, let reason: string);
+function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), list(), list(), 0, ""); }
 
 // Keep the first reason a loop stays on the checked path. Always false.
 function loopReject(plan, reason): boolean {
     if (plan.reason == "") { plan.reason = reason; }
     return false;
 }
-// Spell internal type codes the way programs write them.
+// Spell internal type codes the way programs write them, after an article.
+function loopTyped(ty): string {
+    const shown = loopType(ty);
+    if (contains(list("a", "e", "i", "o", "A", "E", "I", "O"), shown[0])) { return "an " + shown; }
+    return "a " + shown;
+}
 function loopType(ty): string {
     if (ty == "Z") { return "int"; }
     if (ty == "N") { return "uint"; }
@@ -47,16 +54,24 @@ function wordLiteral(e): boolean {
     return e.kind == "literal" && e.ty == "Z"
         && (len(e.value) < 10 || (len(e.value) == 10 && e.value <= "4294967295"));
 }
+// A variable, or a field of a record variable, such as b.x.
+function loopNamed(e): boolean {
+    return e.kind == "var" || (e.kind == "field" && e.args[0].kind == "var");
+}
+function loopOwner(e): string {
+    if (e.kind == "field") { return e.args[0].value + "." + e.value; }
+    return e.value;
+}
 function loopView(plan, owner): boolean {
-    if (owner.kind != "var") { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
+    if (!loopNamed(owner)) { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
     if (!contains(list("IntBuffer", "List:Z", "List:N"), owner.ty)) {
-        return loopReject(plan, "indexes " + owner.value + ", an " + loopType(owner.ty) + " rather than an IntBuffer or integer array");
+        return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than an IntBuffer or integer array");
     }
     let i = 0;
     while (i < len(plan.views)) {
-        if (plan.views[i].value == owner.value) {
+        if (loopOwner(plan.views[i]) == loopOwner(owner)) {
             if (plan.views[i].ty == owner.ty) { return true; }
-            return loopReject(plan, "uses " + owner.value + " with two different types");
+            return loopReject(plan, "uses " + loopOwner(owner) + " with two different types");
         }
         i = i + 1;
     }
@@ -75,10 +90,12 @@ function loopOperand(plan, e): boolean {
     if (e.kind == "check" && (integer(e.ty) || e.ty == "Number")) {
         return loopOperand(plan, e.args[0]);
     }
+    // abs of an integer is an integer, although its type is number.
+    if (matchesNode(e, "call", "abs") && len(e.args) == 1) { return loopOperand(plan, e.args[0]); }
     if (e.kind == "call" && e.value != "len") { return loopReject(plan, "calls " + loopCallee(e)); }
     if (!integer(e.ty)) {
         if (loopDivides(e)) { return loopReject(plan, "divides with /, which produces a number rather than an integer"); }
-        return loopReject(plan, "uses a " + loopType(e.ty) + " value");
+        return loopReject(plan, "uses " + loopTyped(e.ty) + " value");
     }
     if (matchesNode(e, "call", "len")) { return loopView(plan, e.args[0]); }
     if (e.kind == "at" || matchesNode(e, "host", "intAt")) {
@@ -86,6 +103,11 @@ function loopOperand(plan, e): boolean {
     }
     if (e.kind == "var") {
         loopName(plan, e.value);
+        return true;
+    }
+    if (e.kind == "field" && loopNamed(e)) {
+        if (!contains(plan.names, loopOwner(e))) { push(plan.fields, e); }
+        loopName(plan, loopOwner(e));
         return true;
     }
     // A positive decimal immediate must fit in a 32-bit object word.
@@ -108,6 +130,10 @@ function loopStore(plan, e): boolean {
         if (!loopOperand(plan, e.args[1])) { return false; }
         if (!contains(plan.appends, e.args[0].value)) { push(plan.appends, e.args[0].value); }
         return true;
+    }
+    // Both indices are checked before either word moves.
+    if (matchesNode(e, "call", "std$Arrays$swap")) {
+        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
     }
     if (matchesNode(e, "letIn", "$index")) {
         if (!loopOperand(plan, e.args[0])) { return false; }
@@ -143,7 +169,7 @@ function loopStatementName(kind): string {
     return "a " + kind + " statement";
 }
 function loopAssign(plan, line): boolean {
-    if (!integer(line.ty)) { return loopReject(plan, "stores a " + loopType(line.ty) + " in " + line.value); }
+    if (!integer(line.ty)) { return loopReject(plan, "stores " + loopTyped(line.ty) + " in " + line.value); }
     if (!loopOperand(plan, line.args[0])) { return false; }
     const id = line.value;
     loopName(plan, id);
@@ -177,8 +203,8 @@ function integerLoop(plan, condition, body): boolean {
     if (len(plan.names) > 64) { return loopReject(plan, "uses more than 64 integer variables"); }
     let i = 0;
     while (i < len(plan.views)) {
-        if (contains(plan.appends, plan.views[i].value)) {
-            return loopReject(plan, "appends to " + plan.views[i].value + " while reading it");
+        if (contains(plan.appends, loopOwner(plan.views[i]))) {
+            return loopReject(plan, "appends to " + loopOwner(plan.views[i]) + " while reading it");
         }
         i = i + 1;
     }

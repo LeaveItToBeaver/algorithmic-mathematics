@@ -200,6 +200,15 @@ test nestedSnapshots {
     }
     assert(total == 6 && len(nested[1]) == 0 && encode(slice(nested, 1, 3)) == "[[],[2,3]]");
 }
+test swaps {
+    // A swap moves stored words, so negative zero keeps its sign.
+    const b = buffer([4, -0, 9]);
+    Arrays.swap(b, 0, 2);
+    Arrays.swap(b, 1, 1);
+    assert(encode(Arrays.toInts(b)) == "[9,0,4]" && 1 / b[1] == -inf);
+    Arrays.swap(b, 1, 0);
+    assert(1 / b[0] == -inf && b[1] == 9 && b[2] == 4 && len(b) == 3);
+}
 // Checked dispatch compares the grid with the all-pairs reference on every call.
 test nearbyPairs {
     assert(near([], [], 3) == "[]" && near([5], [5], 3) == "[]");

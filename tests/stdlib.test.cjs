@@ -218,6 +218,10 @@ for (const [label, src, pattern] of [
     ["malformed JSON member", 'import std.Json function main(){Json.object(["key"],["1,2"]);}', /trailing input/],
     ["rows of zero width", "import std.Arrays function main(){print(len(Arrays.chunks([1,2],0)));}", /failed requires/],
     ["a partial final row", "import std.Arrays function main(){print(len(Arrays.chunks([1,2,3],2)));}", /failed requires/],
+    ["a swap past the end", "import std.Arrays function main(){const b=Arrays.filled(3,7);let i=0;" +
+        "while(i<4){Arrays.swap(b,0,i);i+=1;}}", /index out of bounds: 3/],
+    ["a swap at a negative index", "import std.Arrays function main(){const b=Arrays.filled(3,7);let i=2;" +
+        "while(i>-2){Arrays.swap(b,i,0);i-=1;}}", /expected uint/],
     ["bodies with unequal axes", "import std.Arrays import std.Spatial function main(){" +
         "print(len(Spatial.nearbyPairs(Arrays.filled(2,0),Arrays.filled(1,0),1)));}", /failed requires/],
     ["a radius beyond the limit", "import std.Arrays import std.Spatial function main(){" +

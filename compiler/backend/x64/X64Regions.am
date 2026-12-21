@@ -88,6 +88,18 @@ function xBail(c, plan, stubs, bytes) {
     push(c.lines, "#" + text(bytes));
     push(c.lines, "ffe0"); // jmp rax
 }
+// An outer variable, or a record field the region reads.
+function xLoadName(c, plan, id) {
+    let i = 0;
+    while (i < len(plan.fields)) {
+        if (loopOwner(plan.fields[i]) == id) {
+            xLoadOwner(c, plan.fields[i]);
+            return;
+        }
+        i = i + 1;
+    }
+    xSlot(c, "load", id);
+}
 // start is the loop's header in the checked code and end its exit.
 function xIntegerLoop(c, condition, body, start, end) {
     const plan = newIntegerLoop();
@@ -109,7 +121,7 @@ function xIntegerLoop(c, condition, body, start, end) {
             xLoopSlot(c, plan, "48c785", id); // mov qword [rbp+slot],0
             push(c.lines, "#0");
         } else {
-            xSlot(c, "load", id);
+            xLoadName(c, plan, id);
             xOp(c, "unbox_i64");
             push(c.lines, "4883f801"); // cmp rax,1 overflows only for the INT64_MIN sentinel
             xJump(c, "0f80", slow);

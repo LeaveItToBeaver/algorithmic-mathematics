@@ -30,7 +30,11 @@ function xLoopPair(c, plan, args, slow) {
 function xLoopValue(c, plan, e, slow) {
     const op = e.value;
     if (e.kind == "var") { xLoopSlot(c, plan, "488b85", op); }
-    else if (e.kind == "call") { xWord(c, "488b85", xViewSlot(plan, e.args[0]) + 1); }
+    else if (e.kind == "field") { xLoopSlot(c, plan, "488b85", loopOwner(e)); }
+    else if (e.kind == "call" && op == "abs") {
+        xLoopValue(c, plan, e.args[0], slow);
+        push(c.lines, "4885c0790348f7d8"); // test rax,rax / jns +3 / neg rax
+    } else if (e.kind == "call") { xWord(c, "488b85", xViewSlot(plan, e.args[0]) + 1); }
     else if (e.kind == "at" || e.kind == "host") { xReadWord(c, plan, e.args, slow); }
     else if (e.kind == "literal") {
         push(c.lines, "b8"); // mov eax,imm32

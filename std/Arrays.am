@@ -1,5 +1,5 @@
 module Arrays
-export strings, appendString, toStrings, ints, filled, appendInt, intAt, setInt, toInts, chunks, range, reversed
+export strings, appendString, toStrings, ints, filled, appendInt, intAt, setInt, swap, toInts, chunks, range, reversed
 
 // Builders are mutable. A finished snapshot is independent of later appends.
 function strings(): StringBuffer { return sys.newStrings(); }
@@ -20,6 +20,13 @@ function filled(count: uint, value: int): IntBuffer {
 function appendInt(b: IntBuffer, value: int): void { sys.appendInt(b, value); }
 function intAt(b: IntBuffer, index: uint): int { return sys.intAt(b, index); }
 function setInt(b: IntBuffer, index: uint, value: int): void { sys.setInt(b, index, value); }
+// Exchange two elements. Both indices are checked before either write, so a
+// failure leaves the buffer unchanged.
+function swap(b: IntBuffer, i: uint, j: uint): void {
+    const saved = b[i];
+    b[i] = b[j];
+    b[j] = saved;
+}
 function toInts(b: IntBuffer): Array<int> { return sys.ints(b); }
 // Split a flat snapshot into consecutive rows of one width, such as pairs.
 function chunks(values: Array<int>, width: uint): Array<Array<int>>

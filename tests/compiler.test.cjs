@@ -256,8 +256,9 @@ test("integer loop reference and fallback agree on Node", () => {
 test("native regions agree with their checked twins on Node", () => {
     const file = path.resolve(__dirname, "native-regions.am");
     const output = ok(node(cli,"test",file));
-    assert.match(output, /6\/6 passed/);
+    assert.match(output, /10\/10 passed/);
     assert.match(output, /PASS appendingToAnAliasOfAViewUsesTheCheckedPath/);
+    assert.match(output, /PASS appendingToAnAliasOfAFieldViewUsesTheCheckedPath/);
 });
 test("a direct Node loop reads views and appends through the buffer itself", () => {
     fixture("import std.Arrays function main(){const xs=Arrays.range(0,6);const b=Arrays.filled(6,0);" +
@@ -268,6 +269,37 @@ test("a direct Node loop reads views and appends through the buffer itself", () 
         assert.match(js, /am_std\$Arrays\$appendInt\(v_out,\$word\(\$view_b,/);
         assert.doesNotMatch(js, /\$view_out/);
         assert.equal(ok(node(cli,"run",file)), "[0,0,0,4,0,4,0,4,8]");
+    });
+});
+test("a direct Node loop views read-only record fields and swaps through the buffer", () => {
+    fixture("import std.Arrays record P(xs:IntBuffer,w:int); function main(){const p=P(Arrays.filled(4,0),3);" +
+        "let i=0;while(i<len(p.xs)){p.xs[i]=i*p.w;if(i>0&&abs(p.xs[i-1]-p.xs[i])>=3){Arrays.swap(p.xs,i-1,i);}i+=1;}" +
+        "print(encode(Arrays.toInts(p.xs)));}", file => {
+        const js = compile(file);
+        assert.match(js, /const \$view_p\$xs=\$store\(/);
+        assert.match(js, /\$setWord\(\$view_p\$xs,/);
+        assert.equal(ok(node(cli,"run",file)), "[3,6,9,0]");
+    });
+});
+test("am loops accepts record fields, abs and swaps, and rejects appends to a field", () => {
+    fixture([
+        "import std.Arrays record P(xs:IntBuffer,w:int);",
+        "function a(p:P):int{let s=0;let i=0;while(i<len(p.xs)){if(abs(p.xs[i])>p.w){s+=1;}i+=1;}return s;}",
+        "function b(p:P):int{let i=1;while(i<len(p.xs)){if(p.xs[i-1]>p.xs[i]){Arrays.swap(p.xs,i-1,i);}i+=1;}return i;}",
+        "function c(p:P):int{let i=0;while(i<p.w){Arrays.appendInt(p.xs,i);i+=1;}return i;}",
+        "function d(p:P):int{let s=0;let i=0;while(i<len(p.xs)){s+=abs(p.xs[i]);i+=1;}return s;}",
+        "function e(p:P):int{let s=0;let i=0;while(i<len(p.xs)){const m:int=abs(p.xs[i]);s+=m;i+=1;}return s;}",
+        "function main(){const p=P(Arrays.filled(3,-2),1);print(a(p)+b(p)+c(p)+d(p)+e(p));}"
+    ].join("\n"), file => {
+        const lines = ok(node(cli,"loops",file)).trim().split("\n").map(line => line.slice(file.length + 1));
+        assert.deepEqual(lines, [
+            "2:37: native integer loop",
+            "3:29: native integer loop",
+            "4:29: checked loop: calls Arrays.appendInt",
+            "5:37: checked loop: uses a number value",
+            "6:37: native integer loop"
+        ]);
+        assert.equal(ok(node(cli,"run",file)), "19");
     });
 });
 test("am loops accepts nested loops, appends and exact quotients, and names what it rejects", () => {

@@ -10,6 +10,11 @@ function jsArgs(items, direct): string {
     return join(out, ",");
 }
 function js(e): string { return jsValue(e, false); }
+// The backing array of a buffer variable or record field in a direct loop.
+function jsView(owner): string {
+    if (owner.kind == "field") { return "$view_" + owner.args[0].value + "$" + owner.value; }
+    return "$view_" + owner.value;
+}
 function jsValue(e, direct): string {
     const a = e.args;
     const v = e.value;
@@ -37,13 +42,13 @@ function jsValue(e, direct): string {
     }
     // In a direct loop every buffer read, write or length names a view. Other
     // uses, such as appending, still pass the buffer itself.
-    if (k == "host" && direct && v == "intAt") { return "$word($view_" + a[0].value + "," + jsValue(a[1], direct) + ")"; }
+    if (k == "host" && direct && v == "intAt") { return "$word(" + jsView(a[0]) + "," + jsValue(a[1], direct) + ")"; }
     if (k == "host" && direct && v == "setInt") {
-        return "$setWord($view_" + a[0].value + "," + jsValue(a[1], direct) + "," + jsValue(a[2], direct) + ")";
+        return "$setWord(" + jsView(a[0]) + "," + jsValue(a[1], direct) + "," + jsValue(a[2], direct) + ")";
     }
     if (k == "host") { return "$sys." + v + "(" + jsArgs(a, direct) + ")"; }
     if (k == "call") {
-        if (v == "len" && direct && a[0].ty == "IntBuffer") { return "$view_" + a[0].value + ".length"; }
+        if (v == "len" && direct && a[0].ty == "IntBuffer") { return jsView(a[0]) + ".length"; }
         if (v == "len" && (typedList(a[0].ty) || a[0].ty == "String")) {
             return "(" + jsValue(a[0], direct) + ").length";
         }

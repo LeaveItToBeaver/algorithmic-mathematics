@@ -8,9 +8,16 @@ function xWord(c, op, slot) {
 }
 function xViewSlot(plan, owner): int {
     let i = 0;
-    while (i < len(plan.views) && plan.views[i].value != owner.value) { i = i + 1; }
-    if (i == len(plan.views)) { fail("missing integer view " + owner.value); }
+    while (i < len(plan.views) && loopOwner(plan.views[i]) != loopOwner(owner)) { i = i + 1; }
+    if (i == len(plan.views)) { fail("missing integer view " + loopOwner(owner)); }
     return len(plan.names) + 2 * i;
+}
+// Push a variable, or a field of a record variable, on the value stack.
+function xLoadOwner(c, owner) {
+    if (owner.kind == "field") {
+        xSlot(c, "load", owner.args[0].value);
+        xString(c, "field", owner.value);
+    } else { xSlot(c, "load", owner.value); }
 }
 function xResumeSlot(plan): int { return len(plan.names) + 2 * len(plan.views); }
 function xLoopWords(plan): int { return xResumeSlot(plan) + 1; }
@@ -19,7 +26,7 @@ function xViews(c, plan, slow) {
     while (i < len(plan.views)) {
         const owner = plan.views[i];
         const slot = xViewSlot(plan, owner);
-        xSlot(c, "load", owner.value);
+        xLoadOwner(c, owner);
         if (owner.ty == "IntBuffer") { xInt(c, "view_i64", 1); }
         else { xInt(c, "view_i64", 0); }
         xWord(c, "488985", slot);     // base = rax
@@ -33,10 +40,8 @@ function xViews(c, plan, slow) {
         let k = 0;
         while (k < len(plan.views)) {
             if (plan.views[k].ty == "IntBuffer") {
-                push(c.lines, "bf"); // mov edi,appended
-                push(c.lines, "#" + text(xSlotIndex(c, plan.appends[i])));
-                push(c.lines, "be"); // mov esi,viewed
-                push(c.lines, "#" + text(xSlotIndex(c, plan.views[k].value)));
+                xSlot(c, "load", plan.appends[i]);
+                xLoadOwner(c, plan.views[k]);
                 xOp(c, "alias_i64");
                 push(c.lines, "85c0"); // test eax,eax
                 xJump(c, "0f85", slow);
@@ -66,6 +71,15 @@ function xLoopEffect(c, plan, e, slow) {
         xLoopValue(c, plan, e.args[0], slow);
         xLoopSlot(c, plan, "488985", "$index");
         xLoopEffect(c, plan, e.args[1], slow);
+        return;
+    }
+    if (matchesNode(e, "call", "std$Arrays$swap")) {
+        // Check both indices, then move both words. Raw words keep negative zero.
+        xCheckedIndex(c, plan, list(e.args[0], e.args[1]), slow);
+        push(c.lines, "488d0cc151"); // lea rcx,[rcx+rax*8] / push rcx
+        xCheckedIndex(c, plan, list(e.args[0], e.args[2]), slow);
+        push(c.lines, "488d14c159"); // lea rdx,[rcx+rax*8] / pop rcx
+        push(c.lines, "488b01488b32488931488902"); // mov rax,[rcx] / mov rsi,[rdx] / mov [rcx],rsi / mov [rdx],rax
         return;
     }
     if (e.kind == "call") {

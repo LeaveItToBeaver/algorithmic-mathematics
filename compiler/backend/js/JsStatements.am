@@ -9,7 +9,7 @@ function jsWhile(condition, body): string {
         while (i < len(plan.views)) {
             const view = plan.views[i];
             if (view.ty == "IntBuffer") {
-                bindings = bindings + "const $view_" + view.value + "=$store(v_" + view.value + ");";
+                bindings = bindings + "const " + jsView(view) + "=$store(" + js(view) + ");";
             }
             i = i + 1;
         }
