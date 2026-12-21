@@ -29,7 +29,7 @@ The JavaScript comparison uses Int32Array and assumes the fixture stays in range
 
 ## Nearby pairs
 
-Run on Linux with Python 3, Node and a fresh matching SDK. Use the same checkout for the SDK and Node compiler.
+See [measurements from the first run](nearby/RESULTS.md). Run on Linux with Python 3, Node and a fresh matching SDK. Use the same checkout for the SDK and Node compiler.
 
 ```sh
 node benchmarks/nearby.cjs ./sdk > rows.json

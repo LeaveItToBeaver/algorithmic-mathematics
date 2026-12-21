@@ -58,7 +58,7 @@ Validation happens before timing. Inputs that fail a declared precondition are c
 node am.cjs verify examples/search.am hasValue examples/search.domains.json
 ```
 
-The [domain file](../examples/search.domains.json) contains one list of choices per parameter. The tool enumerates their Cartesian product, limited to 100,000 rows. The example specifies ten arrays and twelve targets. All 120 calls are checked against the domain. The binary variant qualifies for 48. This only establishes agreement for the qualifying tuples in that file on the Node implementation.
+The [domain file](../examples/search.domains.json) contains one list of choices per parameter. The tool enumerates their Cartesian product one row at a time, limited to 100,000 rows. The last parameter changes fastest. Each valid row gets one reference result to compare with all eligible variants. A disagreement retains the first failing input for that variant so it can be shrunk after enumeration. The example specifies ten arrays and twelve targets. All 120 calls are checked against the domain. The binary variant qualifies for 48. This only establishes agreement for the qualifying tuples in that file on the Node implementation.
 
 ## Nearby pairs
 
@@ -69,7 +69,7 @@ node am.cjs compete std/Spatial.am nearbyPairs
 node am.cjs verify std/Spatial.am nearbyPairs examples/nearby.domains.json
 ```
 
-The [domain file](../examples/nearby.domains.json) lists all 156 arrays of zero to three coordinates from −2 to 2 for each axis, and radii 0 to 3. Axes of different lengths fail the precondition, leaving 97,344 combinations with 32,240 excluded. The grid qualifies for 65,000. [The compiler tests](../tests/compiler.test.cjs) plant a cell-boundary bug in a copy of the module, where each body skips the column to its right. `compete` finds a failing generated scene with three bodies and shrinks it to `[[4,0],[0,0],4]`, two bodies exactly one radius apart across a cell boundary. The report lists the pair `[0,1]` as missing. A 256-body lattice and the finite domain also shrink to two bodies. These results cover the listed inputs on Node. Checked dispatch compares every call on both targets.
+The [domain file](../examples/nearby.domains.json) lists all 156 arrays of zero to three coordinates from −2 to 2 for each axis, and radii 0 to 3. Of 97,344 combinations, 32,240 have unequal axis lengths and fail the precondition. The grid qualifies for 65,000 of the remaining 65,104. [The compiler tests](../tests/compiler.test.cjs) plant a cell-boundary bug in a copy of the module, where each body skips the column to its right. `compete` finds a failing generated scene with three bodies and shrinks it to `[[4,0],[0,0],4]`, two bodies exactly one radius apart across a cell boundary. The report lists the pair `[0,1]` as missing. A 256-body lattice and the finite domain also shrink to two bodies. These results cover the listed inputs on Node. Checked dispatch compares every call on both targets.
 
 ## Choosing the execution policy
 
