@@ -101,6 +101,7 @@ Start new compiler work on `feature/self-hosted-compiler`. It includes the four 
 | [tests](tests) | The compiler suite, multi-file tests, standard-library tests for Node and the SDK, the shared AMLang test file and the native SDK harness. |
 | [benchmarks](benchmarks) | Reproducible timing harnesses. |
 | [docs](docs) | The charter, compiler guide, adaptive algorithm policy, build targets, native notes and the earlier notation. |
+| [editors](editors) | Editor support. [editors/vscode](editors/vscode) adds AMLang syntax highlighting and a compiler problem matcher to VS Code. |
 
 [HANDOFF.md](HANDOFF.md) tracks the current milestone.
 

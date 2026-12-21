@@ -10,27 +10,43 @@ import std.Numbers
 function summarize(source: string): string {
     const header = Csv.next(source, 0);
     if (!header.ok) { fail(header.error); }
+    
     if (len(header.fields) != 2 || header.fields[0] != "category" || header.fields[1] != "cents") {
         fail("expected a category,cents header");
     }
+
     const totals = Map.create();
     let pos = header.next;
     let line = 1;
+
     while (pos < len(source)) {
         const row = Csv.next(source, pos);
+        
         line += 1;
+
         if (!row.ok) { fail(row.error); }
-        if (len(row.fields) != 2 || row.fields[0] == "") { fail("invalid CSV record " + text(line)); }
+        
+        if (len(row.fields) != 2 || row.fields[0] == "") { 
+            fail("invalid CSV record " + text(line)); 
+        }
+
         const category = row.fields[0];
         const amount = Numbers.tryInt(row.fields[1]);
+        
         if (!amount.ok) { fail("CSV record " + text(line) + " " + amount.error); }
+        
         const prior = Numbers.parseInt(Map.get(totals, category, "0"));
         Map.set(totals, category, text(prior + amount.value));
         pos = row.next;
     }
+
     const keys = Map.keys(totals);
     const values = Arrays.strings();
-    for (const key of keys) { Arrays.appendString(values, Map.get(totals, key, "0")); }
+
+    for (const key of keys) { 
+        Arrays.appendString(values, Map.get(totals, key, "0")); 
+    }
+
     return Json.object(keys, Arrays.toStrings(values));
 }
 
@@ -39,10 +55,16 @@ function main(): void {
         print("rollup [--input file.csv] [--output new-file.json]");
         return;
     }
+
     const result = summarize(Cli.input(Cli.option("--input", "-"))) + "\n";
     const dest = Cli.option("--output", "-");
-    if (dest == "-") { Cli.write(result); }
-    else { Fs.createText(dest, result); }
+
+    if (dest == "-") { 
+        Cli.write(result); 
+    }
+    else { 
+        Fs.createText(dest, result); 
+    }
 }
 
 test quotedCategory {

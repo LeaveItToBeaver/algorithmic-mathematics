@@ -1,0 +1,267 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "AMLang",
+  "scopeName": "source.amlang",
+  "fileTypes": ["am"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#module-header" },
+    { "include": "#declarations" },
+    { "include": "#type-annotations" },
+    { "include": "#keywords" },
+    { "include": "#literals" },
+    { "include": "#calls" },
+    { "include": "#members" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        { "include": "#line-comment" },
+        { "include": "#block-comment" }
+      ]
+    },
+    "line-comment": {
+      "name": "comment.line.double-slash.amlang",
+      "begin": "//",
+      "beginCaptures": { "0": { "name": "punctuation.definition.comment.amlang" } },
+      "end": "$"
+    },
+    "block-comment": {
+      "comment": "Block comments nest, as in compiler/frontend/Lexer.am.",
+      "name": "comment.block.amlang",
+      "begin": "/\\*",
+      "beginCaptures": { "0": { "name": "punctuation.definition.comment.begin.amlang" } },
+      "end": "\\*/",
+      "endCaptures": { "0": { "name": "punctuation.definition.comment.end.amlang" } },
+      "patterns": [{ "include": "#block-comment" }]
+    },
+    "strings": {
+      "comment": "Strings stay on one line and accept only the escapes the lexer accepts.",
+      "name": "string.quoted.double.amlang",
+      "begin": "\"",
+      "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.amlang" } },
+      "end": "(\")|((?:[^\\\\\\n])$)",
+      "endCaptures": {
+        "1": { "name": "punctuation.definition.string.end.amlang" },
+        "2": { "name": "invalid.illegal.newline.amlang" }
+      },
+      "patterns": [
+        { "name": "constant.character.escape.amlang", "match": "\\\\[\"\\\\nrt]" },
+        { "name": "invalid.illegal.escape.amlang", "match": "\\\\." }
+      ]
+    },
+    "module-header": {
+      "comment": "module, part, import, use and export are contextual words, so they only count at the start of a line.",
+      "patterns": [
+        {
+          "match": "^\\s*(module)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "keyword.other.module.amlang" },
+            "2": { "name": "entity.name.namespace.amlang" }
+          }
+        },
+        {
+          "match": "^\\s*(part)\\s+([A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)",
+          "captures": {
+            "1": { "name": "keyword.control.import.amlang" },
+            "2": { "name": "entity.name.namespace.amlang" }
+          }
+        },
+        {
+          "match": "^\\s*(import)\\s+([A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)(?:\\s+(as)\\s+([A-Za-z_]\\w*))?",
+          "captures": {
+            "1": { "name": "keyword.control.import.amlang" },
+            "2": { "name": "entity.name.namespace.amlang" },
+            "3": { "name": "keyword.control.as.amlang" },
+            "4": { "name": "entity.name.namespace.amlang" }
+          }
+        },
+        {
+          "begin": "^\\s*(use)\\s+(?=[A-Za-z_])",
+          "beginCaptures": { "1": { "name": "keyword.control.import.amlang" } },
+          "end": "(?=;|//|$)",
+          "patterns": [
+            {
+              "match": "([A-Za-z_]\\w*)(\\.)",
+              "captures": {
+                "1": { "name": "entity.name.namespace.amlang" },
+                "2": { "name": "punctuation.accessor.amlang" }
+              }
+            },
+            { "include": "#punctuation" }
+          ]
+        },
+        {
+          "match": "^\\s*(export)\\s+(?=[A-Za-z_])",
+          "captures": { "1": { "name": "keyword.control.export.amlang" } }
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(record)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.record.amlang" },
+            "2": { "name": "entity.name.type.record.amlang" }
+          }
+        },
+        {
+          "match": "\\b(function|algorithm)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.function.amlang" },
+            "2": { "name": "entity.name.function.amlang" }
+          }
+        },
+        {
+          "match": "\\b(variant)\\s+([A-Za-z_]\\w*)(?:\\s+(when)\\b)?",
+          "captures": {
+            "1": { "name": "storage.type.variant.amlang" },
+            "2": { "name": "entity.name.function.variant.amlang" },
+            "3": { "name": "keyword.control.when.amlang" }
+          }
+        },
+        {
+          "match": "^\\s*(test)\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.test.amlang" },
+            "2": { "name": "entity.name.function.test.amlang" }
+          }
+        },
+        {
+          "comment": "Earlier math notation: @Name(params) := expression",
+          "match": "^\\s*(@)([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "storage.type.function.notation.amlang" },
+            "2": { "name": "entity.name.function.amlang" }
+          }
+        }
+      ]
+    },
+    "type-annotations": {
+      "patterns": [
+        {
+          "comment": "name: Type, name: Module.Type or name: Array<Type>. A colon followed by = is the notation definition operator.",
+          "match": "(:)(?!=)\\s*([A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)?)(?:\\s*(<)\\s*([A-Za-z_]\\w*)\\s*(>))?",
+          "captures": {
+            "1": { "name": "punctuation.separator.type.amlang" },
+            "2": { "patterns": [{ "include": "#type-name" }] },
+            "3": { "name": "punctuation.definition.typeparameters.begin.amlang" },
+            "4": { "patterns": [{ "include": "#type-name" }] },
+            "5": { "name": "punctuation.definition.typeparameters.end.amlang" }
+          }
+        },
+        {
+          "comment": "Notation return type: @F(x: Z) -> Z := ...",
+          "match": "(->)\\s*([A-Za-z_]\\w*)(?=\\s*:=)",
+          "captures": {
+            "1": { "name": "keyword.operator.arrow.amlang" },
+            "2": { "patterns": [{ "include": "#type-name" }] }
+          }
+        }
+      ]
+    },
+    "type-name": {
+      "patterns": [
+        {
+          "match": "\\b(int|uint|number|string|boolean|void|Array|Z|N|R|Number|Bool|String|Unit|Any|List|StringMap|StringSet|StringBuffer|IntBuffer)\\b",
+          "name": "support.type.builtin.amlang"
+        },
+        {
+          "match": "\\b([A-Za-z_]\\w*)(\\.)([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "entity.name.namespace.amlang" },
+            "2": { "name": "punctuation.accessor.amlang" },
+            "3": { "name": "entity.name.type.amlang" }
+          }
+        },
+        { "match": "[A-Za-z_]\\w*", "name": "entity.name.type.amlang" }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        { "match": "\\b(if|else|while|for|return)\\b", "name": "keyword.control.amlang" },
+        { "match": "\\b(of|in)\\b", "name": "keyword.operator.expression.amlang" },
+        { "match": "\\b(const|let)\\b", "name": "storage.type.amlang" },
+        { "match": "\\b(function|record)\\b", "name": "storage.type.amlang" },
+        { "match": "\\b(requires|ensures)\\b", "name": "keyword.other.contract.amlang" },
+        { "match": "\\bwhen\\b(?=\\s*\\()", "name": "keyword.control.when.amlang" },
+        { "match": "\\bmod\\b", "name": "keyword.operator.arithmetic.amlang" }
+      ]
+    },
+    "literals": {
+      "patterns": [
+        { "match": "\\b(true|false)\\b", "name": "constant.language.boolean.amlang" },
+        {
+          "comment": "The lexer rejects a leading zero.",
+          "match": "\\b0[0-9]+(?:\\.[0-9]+)?\\b",
+          "name": "invalid.illegal.numeric.amlang"
+        },
+        { "match": "\\b(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?\\b", "name": "constant.numeric.amlang" }
+      ]
+    },
+    "calls": {
+      "patterns": [
+        {
+          "comment": "Host primitives used by the standard library (compiler/frontend/System.am).",
+          "match": "\\b(sys)(\\.)([A-Za-z_]\\w*)",
+          "captures": {
+            "1": { "name": "support.variable.host.amlang" },
+            "2": { "name": "punctuation.accessor.amlang" },
+            "3": { "name": "support.function.host.amlang" }
+          }
+        },
+        {
+          "comment": "Notation self-call: @Name(...)",
+          "match": "(@)([A-Za-z_]\\w*)(?=\\s*\\()",
+          "captures": {
+            "1": { "name": "keyword.operator.recursion.amlang" },
+            "2": { "name": "entity.name.function.amlang" }
+          }
+        },
+        {
+          "comment": "Builtins from compiler/frontend/Builtins.am.",
+          "match": "(?<![.\\w])(encode|lowerBound|isSorted|sorted|half|assert|print|fail|sibling|read|arg|text|quote|list|len|push|pop|slice|contains|join|sqrt|abs|floor|min|max)(?=\\s*\\()",
+          "name": "support.function.builtin.amlang"
+        },
+        {
+          "comment": "Module-qualified call: Text.lines(...)",
+          "match": "\\b([A-Za-z_]\\w*)(\\.)(?=[A-Za-z_]\\w*\\s*\\()",
+          "captures": {
+            "1": { "name": "entity.name.namespace.amlang" },
+            "2": { "name": "punctuation.accessor.amlang" }
+          }
+        },
+        { "match": "\\b[A-Za-z_]\\w*(?=\\s*\\()", "name": "entity.name.function.amlang" }
+      ]
+    },
+    "members": {
+      "match": "(\\.)([A-Za-z_]\\w*)\\b",
+      "captures": {
+        "1": { "name": "punctuation.accessor.amlang" },
+        "2": { "name": "variable.other.property.amlang" }
+      }
+    },
+    "operators": {
+      "patterns": [
+        { "match": ":=", "name": "keyword.operator.definition.amlang" },
+        { "match": "->", "name": "keyword.operator.arrow.amlang" },
+        { "match": "===|!==|==|!=|<=|>=|<|>", "name": "keyword.operator.comparison.amlang" },
+        { "match": "&&|\\|\\||!", "name": "keyword.operator.logical.amlang" },
+        { "match": "\\+=|-=|\\*=|/=|%=", "name": "keyword.operator.assignment.compound.amlang" },
+        { "match": "=", "name": "keyword.operator.assignment.amlang" },
+        { "match": "\\+|-|\\*|/|%|\\^", "name": "keyword.operator.arithmetic.amlang" }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        { "match": ";", "name": "punctuation.terminator.statement.amlang" },
+        { "match": ",", "name": "punctuation.separator.comma.amlang" },
+        { "match": "\\.", "name": "punctuation.accessor.amlang" }
+      ]
+    }
+  }
+}

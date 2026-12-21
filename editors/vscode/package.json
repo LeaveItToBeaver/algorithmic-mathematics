@@ -1,0 +1,60 @@
+{
+  "name": "amlang",
+  "displayName": "AMLang",
+  "description": "Syntax highlighting, comments, brackets and a compiler problem matcher for AMLang (.am) sources.",
+  "version": "0.1.0",
+  "publisher": "amlang",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LeaveItToBeaver/algorithmic-mathematics"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "amlang",
+        "aliases": [
+          "AMLang",
+          "amlang"
+        ],
+        "extensions": [
+          ".am"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "amlang",
+        "scopeName": "source.amlang",
+        "path": "./syntaxes/amlang.tmLanguage.json"
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "amlang",
+        "label": "AMLang compiler diagnostics",
+        "owner": "amlang",
+        "source": "amlang",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "severity": "error",
+        "pattern": {
+          "regexp": "^(.+\\.am):(\\d+):(\\d+): (.+)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        }
+      }
+    ]
+  }
+}

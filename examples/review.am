@@ -31,7 +31,9 @@ function rank(report: Report, change: Change): void {
 
 function addRow(report: Report, row: string, exclude: string): void {
     const fields = Text.split(row, "\t");
-    if (len(fields) != 3 || fields[2] == "") { fail("Expected git diff --numstat input, got " + quote(row)); }
+    if (len(fields) != 3 || fields[2] == "") { 
+        fail("Expected git diff --numstat input, got " + quote(row)); 
+    }
     const path = fields[2];
     if (path == exclude) {
         report.excluded += 1;
@@ -62,7 +64,9 @@ function review(input: string, exclude: string): Report {
 }
 
 function display(change: Change): void {
-    if (change.lines > 0) { print("  " + text(change.lines) + "  " + quote(change.path)); }
+    if (change.lines > 0) { 
+        print("  " + text(change.lines) + "  " + quote(change.path)); 
+    }
 }
 
 function main() {
