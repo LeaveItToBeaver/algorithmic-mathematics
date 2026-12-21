@@ -1,7 +1,7 @@
-// A speculative loop can restart only if all its writes are private until
-// commit. Reject calls, fields, arrays, dynamic values and control transfers.
-// Limit code growth and scratch space per loop, including nested expressions.
-record IntegerLoop(names: Array, locals: Array, writes: Array, let nodes: int);
+// No user calls, resizing or control transfers while a view is live.
+// Only unconditional buffer stores can be rolled back in a fixed order.
+record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, let stores: int, let nodes: int);
+function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), 0, 0); }
 
 function loopName(plan, id) {
     if (!contains(plan.names, id)) { push(plan.names, id); }
@@ -10,6 +10,16 @@ function wordLiteral(e): boolean {
     return e.kind == "literal" && e.ty == "Z"
         && (len(e.value) < 10 || (len(e.value) == 10 && e.value <= "4294967295"));
 }
+function loopView(plan, owner): boolean {
+    if (owner.kind != "var" || !contains(list("IntBuffer", "List:Z", "List:N"), owner.ty)) { return false; }
+    let i = 0;
+    while (i < len(plan.views)) {
+        if (plan.views[i].value == owner.value) { return plan.views[i].ty == owner.ty; }
+        i = i + 1;
+    }
+    push(plan.views, owner);
+    return len(plan.views) <= 8;
+}
 function loopOperand(plan, e): boolean {
     plan.nodes = plan.nodes + 1;
     if (plan.nodes > 64) { return false; }
@@ -17,6 +27,10 @@ function loopOperand(plan, e): boolean {
         return loopOperand(plan, e.args[0]);
     }
     if (!integer(e.ty)) { return false; }
+    if (matchesNode(e, "call", "len")) { return loopView(plan, e.args[0]); }
+    if (e.kind == "at" || matchesNode(e, "host", "intAt")) {
+        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+    }
     if (e.kind == "var") {
         loopName(plan, e.value);
         return true;
@@ -26,6 +40,18 @@ function loopOperand(plan, e): boolean {
     if (e.kind == "unary" && e.value == "-") { return loopOperand(plan, e.args[0]); }
     return e.kind == "binary" && contains(list("+", "-", "*", "%"), e.value)
         && loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
+}
+function loopStore(plan, e): boolean {
+    if (matchesNode(e, "letIn", "$index")) {
+        if (!loopOperand(plan, e.args[0])) { return false; }
+        loopName(plan, "$index");
+        push(plan.locals, "$index");
+        return loopStore(plan, e.args[1]);
+    }
+    if (!matchesNode(e, "host", "setInt") || e.args[0].ty != "IntBuffer") { return false; }
+    plan.stores = plan.stores + 1;
+    return plan.stores <= 8 && loopView(plan, e.args[0])
+        && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
 }
 function loopCondition(plan, condition): boolean {
     return condition.kind == "binary" && contains(list("<", "<=", ">", ">=", "==", "!="), condition.value)
@@ -39,6 +65,8 @@ function loopStatements(plan, body, declarations): boolean {
             // An inner declaration would need a branch-local scratch slot.
             if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1], false)
                 || !loopStatements(plan, line.args[2], false)) { return false; }
+        } else if (line.kind == "eval" && declarations) {
+            if (!loopStore(plan, line.args[0])) { return false; }
         } else {
             if (line.kind != "assign" && !(declarations && (line.kind == "let" || line.kind == "const"))) {
                 return false;

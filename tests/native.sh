@@ -47,6 +47,19 @@ echo 'Self-compilation, source edits and typed IR passed'
 # Verify selection independently of timings. Computation that could change
 # visible state must never be replayed after an exceptional result.
 am test "$root/tests/integer-loops.am"
+am test "$root/tests/buffer-loops.am"
+native ./third "$root/examples/arena/simulate.am" x64 "$sdk/std/index" > motion.obj
+# The step function and the immutable checksum must each use both views.
+for fn in 'Motion$step' checksum; do
+    awk -v fn=":fn_$fn" '/^:fn_/ { active=($0==fn) }
+        active && /^@rt_view_i64$/ { count++ } END { exit count!=2 }' motion.obj
+done
+echo 'function sum(a:Array<int>):int{let n=0;for(const x of a){n+=x;}return n;}function main(){print(sum([1,2]));}' > fold.am
+native ./third fold.am x64 > fold.obj
+grep -Fx '@rt_view_i64' fold.obj >/dev/null
+echo 'import std.Arrays function main(){const b=Arrays.ints();let i=0;while(i<3){Arrays.appendInt(b,i);b[i]=9;i+=1;}}' > grow.am
+native ./third grow.am x64 "$sdk/std/index" > grow.obj
+if grep -Fx '@rt_view_i64' grow.obj >/dev/null; then exit 1; fi
 native ./third "$root/benchmarks/arithmetic.am" x64 > arithmetic.obj
 grep -Fx '@rt_unbox_i64' arithmetic.obj >/dev/null
 echo 'function main(){let i=0;while(i<3){print(i);i+=1;}}' > effect.am

@@ -1,0 +1,84 @@
+// The immutable positions are the current turn. The mutable buffers run one
+// tick ahead, so the preview and collision checks use the same simulation.
+record Patrol(let x: Array<int>, let y: Array<int>, nextX: IntBuffer, nextY: IntBuffer,
+              vx: IntBuffer, vy: IntBuffer);
+record Run(let x: int, let y: int, patrol: Patrol, lights: IntBuffer,
+           let lit: int, let moves: string, let hit: boolean);
+
+function patrolStep(p: Patrol): void {
+    p.x = Arrays.toInts(p.nextX);
+    p.y = Arrays.toInts(p.nextY);
+    Motion.step(p.nextX, p.vx, 14);
+    Motion.step(p.nextY, p.vy, 6);
+}
+
+function spawn(p: Patrol, x: int, y: int, vx: int, vy: int): void {
+    Arrays.appendInt(p.nextX, x);
+    Arrays.appendInt(p.nextY, y);
+    Arrays.appendInt(p.vx, vx);
+    Arrays.appendInt(p.vy, vy);
+}
+
+function startRun(): Run {
+    const p = Patrol([], [], Arrays.ints(), Arrays.ints(), Arrays.ints(), Arrays.ints());
+    spawn(p, 4, 1, 0, 1);
+    spawn(p, 8, 6, 0, -1);
+    spawn(p, 12, 4, 0, -1);
+    spawn(p, 1, 2, 1, 0);
+    spawn(p, 10, 4, -1, 0);
+    patrolStep(p);
+    return Run(0, 3, p, Arrays.filled(3, 0), 0, "", false);
+}
+
+function lantern(x: int, y: int): int {
+    if (x == 3 && y == 1) { return 0; }
+    if (x == 7 && y == 5) { return 1; }
+    if (x == 11 && y == 1) { return 2; }
+    return -1;
+}
+
+function occupied(p: Patrol, x: int, y: int, future: boolean): boolean {
+    let i = 0;
+    while (i < len(p.x)) {
+        if (future) {
+            if (p.nextX[i] == x && p.nextY[i] == y) { return true; }
+        } else if (p.x[i] == x && p.y[i] == y) { return true; }
+        i += 1;
+    }
+    return false;
+}
+
+function escaped(run: Run): boolean {
+    return !run.hit && run.lit == 3 && run.x == 14 && run.y == 3;
+}
+function finished(run: Run): boolean {
+    return run.hit || escaped(run) || len(run.moves) == 40;
+}
+
+// Movement is simultaneous. Sharing a destination is a hit, swapping is safe.
+function move(run: Run, key: string): void {
+    if (finished(run)) { return; }
+    if (key == "w" && run.y > 0) { run.y -= 1; }
+    if (key == "s" && run.y < 6) { run.y += 1; }
+    if (key == "a" && run.x > 0) { run.x -= 1; }
+    if (key == "d" && run.x < 14) { run.x += 1; }
+    run.moves = run.moves + key;
+    patrolStep(run.patrol);
+    run.hit = occupied(run.patrol, run.x, run.y, false);
+    const id = lantern(run.x, run.y);
+    if (!run.hit && id >= 0 && run.lights[id] == 0) {
+        const lights = run.lights;
+        lights[id] = 1;
+        run.lit += 1;
+    }
+}
+
+function replay(moves: string): Run {
+    const run = startRun();
+    for (const key of moves) { move(run, key); }
+    return run;
+}
+function undo(run: Run): Run {
+    if (len(run.moves) == 0) { return run; }
+    return replay(slice(run.moves, 0, len(run.moves) - 1));
+}

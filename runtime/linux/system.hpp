@@ -25,19 +25,17 @@ static void splitText(const Text& s,const Text& sep) {
     give(xs);
 }
 // wstring_convert can consume a truncated final character without throwing.
-static bool readUtf8(istream& input,Text& out) {
+static bool validUtf8(const string& bytes,Text& out) {
     try {
-        string bytes(istreambuf_iterator<char>(input),{});
         wstring_convert<codecvt_utf8_utf16<char16_t>,char16_t> codec;
         out=codec.from_bytes(bytes);
-        if (input.bad() || codec.converted()!=bytes.size()) return false;
-        for (size_t i=0;i<out.size();++i) {
-            if (out[i]>=0xd800 && out[i]<=0xdfff) {
-                if (out[i]>=0xdc00 || ++i==out.size() || out[i]<0xdc00 || out[i]>0xdfff) return false;
-            }
-        }
-        return true;
+        // Reject surrogate code points, including separately encoded pairs.
+        return codec.converted()==bytes.size() && codec.to_bytes(out)==bytes;
     } catch (const exception&) { return false; }
+}
+static bool readUtf8(istream& input,Text& out) {
+    string bytes(istreambuf_iterator<char>(input),{});
+    return !input.bad() && validUtf8(bytes,out);
 }
 static string fileName() {
     auto path=utf8(stringOf(take()));
@@ -99,6 +97,24 @@ void rt_sys_stdin() {
     if (!readUtf8(cin,input)) fail("cannot read UTF-8 from stdin");
     give(str(move(input)));
 }
+void rt_sys_readLine() {
+    const auto limit=size_t(num(take()));
+    auto result=strings();
+    string bytes;
+    int ch;
+    while ((ch=cin.get())!=EOF && ch!='\n') {
+        // Keep at most one extra CR and one overflow byte, then drain.
+        if (bytes.size()<limit+2) bytes.push_back(char(ch));
+    }
+    if (ch=='\n' && !bytes.empty() && bytes.back()=='\r') bytes.pop_back();
+    Text value;
+    if (cin.bad()) result->items.push_back(str("io"));
+    else if (ch==EOF && bytes.empty()) result->items.push_back(str("eof"));
+    else if (bytes.size()>limit) result->items.push_back(str("limit"));
+    else if (!validUtf8(bytes,value)) result->items.push_back(str("utf8"));
+    else result->items={str("ok"),str(move(value))};
+    give(result);
+}
 void rt_sys_write() {
     auto& out=boolean(take()) ? cerr : cout;
     out<<utf8(stringOf(take()))<<flush;
@@ -150,9 +166,8 @@ void rt_sys_entries() {
 }
 void rt_sys_clock() {
     using namespace chrono;
-    auto ms=boolean(take()) ? duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
-                            : duration_cast<milliseconds>(system_clock::now().time_since_epoch());
-    give(double(ms.count()));
+    if (boolean(take())) give(double(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()));
+    else give(double(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count()));
 }
 void rt_sys_iso() {
     auto ms=static_cast<long long>(num(take()));

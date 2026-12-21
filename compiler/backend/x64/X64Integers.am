@@ -1,13 +1,12 @@
 // Linux AMD64 register convention inside a private integer loop
 // rax = result, rcx = right operand, rdx/rsi = scratch, r8/r9 = range bounds.
-// No calls between the loop header and its exit. Ordinary checked code is
-// emitted after the bailout label, with the original locals still intact.
+// No calls between the loop header and its exit. Read-only loops can restart
+// from scratch. Updating loops can resume from the last iteration boundary.
 function xLoopSlot(c, plan, op, id) {
     let i = 0;
     while (i < len(plan.names) && plan.names[i] != id) { i = i + 1; }
     if (i == len(plan.names)) { fail("missing integer loop slot " + id); }
-    push(c.lines, op); // [rbp + disp32]
-    push(c.lines, "#" + text(i * 8));
+    xWord(c, op, i);
 }
 function xCheckMagnitude(c, slow) {
     // Unsigned (result + MAX_SAFE_INTEGER) <= 2 * MAX_SAFE_INTEGER.
@@ -32,6 +31,8 @@ function xLoopPair(c, plan, args, slow) {
 function xLoopValue(c, plan, e, slow) {
     const op = e.value;
     if (e.kind == "var") { xLoopSlot(c, plan, "488b85", op); }
+    else if (e.kind == "call") { xWord(c, "488b85", xViewSlot(plan, e.args[0]) + 1); }
+    else if (e.kind == "at" || e.kind == "host") { xReadWord(c, plan, e.args, slow); }
     else if (e.kind == "literal") {
         push(c.lines, "b8"); // mov eax,imm32
         push(c.lines, "#" + op);
@@ -77,19 +78,22 @@ function xLoopGuard(c, plan, condition, slow, other) {
     push(c.lines, "4839c8"); // cmp rax,rcx
     xJump(c, xLoopExit(condition.value), other);
 }
-function xLoopBlock(c, plan, body, slow) {
+function xLoopBlock(c, plan, body, exits) {
     let i = 0;
     while (i < len(body)) {
         const line = body[i];
+        const slow = exits[len(exits) - 1];
         if (line.kind == "if") {
             const other = xLabel(c);
             const done = xLabel(c);
             xLoopGuard(c, plan, line.args[0], slow, other);
-            xLoopBlock(c, plan, line.args[1], slow);
+            xLoopBlock(c, plan, line.args[1], exits);
             xJump(c, "e9", done);
             xMark(c, other);
-            xLoopBlock(c, plan, line.args[2], slow);
+            xLoopBlock(c, plan, line.args[2], exits);
             xMark(c, done);
+        } else if (line.kind == "eval") {
+            xWriteWord(c, plan, line.args[0], exits);
         } else {
             xLoopValue(c, plan, line.args[0], slow);
             xLoopSlot(c, plan, "488985", line.value);
@@ -102,14 +106,25 @@ function xLoopRestore(c, bytes) {
     push(c.lines, "4889ec4881c4"); // mov rsp,rbp / add rsp,bytes
     push(c.lines, "#" + text(bytes));
 }
+function xBoxWrites(c, plan, restore) {
+    let i = 0;
+    while (i < len(plan.writes)) {
+        const id = plan.writes[i];
+        if (restore) { xWord(c, "488bbd", xSavedStart(plan) + i); }
+        else { xLoopSlot(c, plan, "488bbd", id); }
+        xOp(c, "box_i64");
+        xSlot(c, "store", id);
+        i = i + 1;
+    }
+}
 function xIntegerLoop(c, condition, body, end) {
-    const plan = IntegerLoop(list(), list(), list(), 0);
+    const plan = newIntegerLoop();
     if (!integerLoop(plan, condition, body)) { return; }
     const slow = xLabel(c);
     const header = xLabel(c);
     const commit = xLabel(c);
     // xFunction saves the caller's rbp. Keep the stack 16-byte aligned.
-    const bytes = half(len(plan.names) + 1) * 16;
+    const bytes = half(xLoopWords(plan) + 1) * 16;
     push(c.lines, "4881ec");
     push(c.lines, "#" + text(bytes));
     push(c.lines, "4889e5"); // mov rbp,rsp
@@ -125,22 +140,21 @@ function xIntegerLoop(c, condition, body, end) {
         }
         i = i + 1;
     }
+    xViews(c, plan);
+    let retry = slow;
+    if (plan.stores > 0) { retry = xLabel(c); }
+    const exits = list(retry);
     push(c.lines, "49b8ffffffffffff1f0049b9feffffffffff3f00"); // MAX_SAFE_INTEGER and twice that
     xMark(c, header);
-    xLoopGuard(c, plan, condition, slow, commit);
-    xLoopBlock(c, plan, body, slow);
+    if (plan.stores > 0) { xCheckpoint(c, plan); }
+    xLoopGuard(c, plan, condition, retry, commit);
+    xLoopBlock(c, plan, body, exits);
     xJump(c, "e9", header);
     xMark(c, commit);
-    i = 0;
-    while (i < len(plan.writes)) {
-        const id = plan.writes[i];
-        xLoopSlot(c, plan, "488bbd", id); // mov rdi,[rbp+disp32]
-        xOp(c, "box_i64");
-        xSlot(c, "store", id);
-        i = i + 1;
-    }
+    xBoxWrites(c, plan, false);
     xLoopRestore(c, bytes);
     xJump(c, "e9", end);
+    if (plan.stores > 0) { xRollback(c, plan, exits); }
     xMark(c, slow);
     xLoopRestore(c, bytes);
 }

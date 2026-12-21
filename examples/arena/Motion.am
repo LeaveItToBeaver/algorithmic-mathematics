@@ -1,0 +1,25 @@
+module Motion
+export step
+
+// One fixed tick on a closed interval. The caller initializes positions in
+// [0, limit] and speeds in [-limit, limit], so a tick crosses at most one wall.
+function step(positions: IntBuffer, velocities: IntBuffer, limit: int): void
+    requires(limit > 0)
+    requires(len(positions) == len(velocities))
+{
+    let i = 0;
+    while (i < len(positions)) {
+        let speed = velocities[i];
+        let next = positions[i] + speed;
+        if (next <= 0) {
+            next = 0 - next;
+            speed = 0 - speed;
+        } else if (next >= limit) {
+            next = limit - (next - limit);
+            speed = 0 - speed;
+        }
+        positions[i] = next;
+        velocities[i] = speed;
+        i += 1;
+    }
+}

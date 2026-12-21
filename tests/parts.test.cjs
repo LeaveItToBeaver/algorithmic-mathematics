@@ -101,7 +101,9 @@ test("verification neither executes nor replaces a mismatched snapshot", () => t
     copy(dir,["am.cjs","tools/host.cjs","tools/bootstrap.cjs","runtime/node/runtime.cjs","runtime/node/system.cjs",
         "bootstrap/seed.rs","bootstrap/lexer.rs","bootstrap/token.rs","compiler/out/amc.cjs",
         ...fs.readdirSync(path.join(root,"compiler"),{recursive:true})
-            .filter(file => file.endsWith(".am")).map(file => path.join("compiler",file))]);
+            // Local SDKs in compiler/out contain their own std/*.am files.
+            .filter(file => !file.startsWith("out"+path.sep) && file.endsWith(".am"))
+            .map(file => path.join("compiler",file))]);
     const bundled = path.join(dir,"compiler/out/amc.cjs");
     const marker = 'require("node:fs").writeFileSync("executed", "unexpected");';
     fs.writeFileSync(bundled,marker);

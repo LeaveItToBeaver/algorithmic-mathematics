@@ -39,6 +39,9 @@ function xStatement(c, item, exitLabel) {
         xSlot(c, "store", data);
         xInt(c, "box_i64", 0);
         xSlot(c, "store", index);
+        if (typedList(a[0].ty) && integer(item.ty)) {
+            xIntegerFor(c, item, data, index, end);
+        }
         xMark(c, start);
         xSlot(c, "load", index);
         xSlot(c, "load", data);

@@ -16,7 +16,10 @@ function am_arg(i) { return process.argv[2 + i] ?? ""; }
 function am_text(value) { return String(value); }
 function am_quote(value) { return JSON.stringify(value); }
 function am_list(...items) { return items; }
-function am_len(xs) { return $seq(xs).length; }
+function am_len(xs) {
+    if ($collections.has(xs) && xs.$type === "IntBuffer") return $store(xs).length;
+    return $seq(xs).length;
+}
 function am_push(xs, x) { $check(xs, "List", "push").push(x); }
 function am_pop(xs) {
     if (!$check(xs, "List", "pop").length) am_fail("cannot pop an empty list");
@@ -45,6 +48,14 @@ function $index(xs, i) {
         am_fail("index out of bounds: " + i);
     return xs[i];
 }
+function $writeIndex(xs, i, value) {
+    if (!Number.isInteger(i) || i < 0 || i >= xs.length) am_fail("index out of bounds: " + i);
+    xs[i] = value;
+}
+function $uint(value, where) {
+    if (!Number.isSafeInteger(value) || value < 0) am_fail(where + " expected uint");
+    return value;
+}
 // A type tag alone does not establish the origin of a record or collection
 // passed into a compiled library by JavaScript.
 const $records = new WeakSet();
@@ -59,7 +70,7 @@ function $check(x, ty, where) {
         case "Any": return x;
         case "Number": if (typeof x === "number") return x; break;
         case "R": if (Number.isFinite(x)) return x; break;
-        case "N": if (Number.isSafeInteger(x) && x >= 0) return x; break;
+        case "N": return $uint(x, where);
         case "Z": if (Number.isSafeInteger(x)) return x; break;
         case "String": if (typeof x === "string") return x; break;
         case "Bool": if (typeof x === "boolean") return x; break;
