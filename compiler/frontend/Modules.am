@@ -25,7 +25,7 @@ function checkParts(root, program) {
         const file = sibling(root.path, relative + ".am");
         const contents = read(file);
         const child = Parser(file, contents, lex(file, contents), 0, root.defs, list(),
-            false, false, "Any", root.prefix, root.uses, false);
+            false, false, "Any", root.prefix, root.uses, false, list());
         if (contains(list("module", "part", "import", "use", "export"), peek(child))) {
             error(child, "put the module header and part declarations in the root file");
         }
@@ -113,7 +113,7 @@ function header(p, modules, program) {
     return exports;
 }
 function unit(path, source, requested, modules, program) {
-    const p = Parser(path, source, lex(path, source), 0, builtins(), list(), false, false, "Any", "", list(), false);
+    const p = Parser(path, source, lex(path, source), 0, builtins(), list(), false, false, "Any", "", list(), false, list());
     let id = "";
     if (eat(p, "module")) { id = name(p); eat(p, ";"); }
     if (requested != "") {

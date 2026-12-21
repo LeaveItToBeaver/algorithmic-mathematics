@@ -6,7 +6,7 @@ Write a readable algorithm, then give it faster implementations for inputs where
 
 ## AMLang 0.1 preview
 
-The [standard library](std/README.md) has 18 modules for command-line work, structured data and computation. The [living handoff](HANDOFF.md) tracks the plan, results and open work. From a checkout with Node 22 or 24, try these three tools.
+The [standard library](std/README.md) has 19 modules for command-line work, structured data and computation. The [living handoff](HANDOFF.md) tracks the plan, results and open work. From a checkout with Node 22 or 24, try these three tools.
 
 ```sh
 git diff --numstat | ./am run examples/review.am

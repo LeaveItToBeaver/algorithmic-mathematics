@@ -84,6 +84,34 @@ test("an IntBuffer index runs once before a compound RHS, aliases share writes, 
     ok(run(dir, ["check","app.am","--strict"]));
     assert.equal(ok(run(dir, ["run","app.am"])), "index\nrhs\n");
 }));
+// The reference appends to a scratch buffer and the variant writes a filled
+// one. Their rows are fresh allocations, so dispatch must compare contents.
+const indexed = second => `import std.Arrays
+    algorithm pairs(xs: IntBuffer): Array<Array<int>> {
+        const out = Arrays.ints();
+        let i = 0;
+        while (i < len(xs)) { Arrays.appendInt(out, i); Arrays.appendInt(out, xs[i]); i += 1; }
+        return Arrays.chunks(Arrays.toInts(out), 2);
+    }
+    variant direct when (len(xs) > 1) {
+        const out = Arrays.filled(2 * len(xs), 0);
+        let i = 0;
+        while (i < len(xs)) { out[2 * i] = i; out[2 * i + 1] = ${second}; i += 1; }
+        return Arrays.chunks(Arrays.toInts(out), 2);
+    }
+    function main() {
+        const xs = Arrays.filled(3, -0);
+        xs[0] = 7;
+        print(encode(pairs(xs)));
+    }`;
+test("checked dispatch compares nested results by contents, with negative zero equal to zero", () => fixture({
+    good: indexed("xs[i] + 0"),
+    reordered: indexed("xs[len(xs) - 1 - i]")
+}, dir => {
+    ok(run(dir, ["check", "good.am", "--strict"]));
+    assert.equal(ok(run(dir, ["run", "good.am"])), "[[0,7],[1,0],[2,0]]\n");
+    reject(run(dir, ["run", "reordered.am"]), /direct disagrees with reference/);
+}));
 
 for (const [label, src, pattern, lib] of [
     ["immutable snapshot write", "function main(){const a:Array<int>=[1];a[0]=9;}", /typed arrays are immutable/],
@@ -123,7 +151,17 @@ for (const [label, src, pattern] of [
     ["invalid exit status", "import std.Cli function main(){Cli.exit(256);}", /exit status/],
     ["invalid date", "import std.Time function main(){Time.isoUtc(253402300800000);}", /timestamp/],
     ["zero random seed", "import std.Random function main(){Random.next(0);}", /failed requires/],
-    ["malformed JSON member", 'import std.Json function main(){Json.object(["key"],["1,2"]);}', /trailing input/]
+    ["malformed JSON member", 'import std.Json function main(){Json.object(["key"],["1,2"]);}', /trailing input/],
+    ["rows of zero width", "import std.Arrays function main(){print(len(Arrays.chunks([1,2],0)));}", /failed requires/],
+    ["a partial final row", "import std.Arrays function main(){print(len(Arrays.chunks([1,2,3],2)));}", /failed requires/],
+    ["bodies with unequal axes", "import std.Arrays import std.Spatial function main(){" +
+        "print(len(Spatial.nearbyPairs(Arrays.filled(2,0),Arrays.filled(1,0),1)));}", /failed requires/],
+    ["a radius beyond the limit", "import std.Arrays import std.Spatial function main(){" +
+        "const xs=Arrays.filled(2,0);print(len(Spatial.nearbyPairs(xs,xs,1048577)));}", /failed requires/],
+    // The grid fails on the span exactly where all pairs fails on a difference.
+    ["a scene wider than the safe range", "import std.Arrays import std.Spatial function main(){" +
+        "const xs=Arrays.filled(2,4503599627370496);xs[1]=-4503599627370496;" +
+        "print(len(Spatial.nearbyPairs(xs,Arrays.filled(2,0),1)));}", /safe range/]
 ]) test(label, () => fixture({app:src}, dir => reject(run(dir, ["run", "app.am"]), pattern)));
 
 test("pipes, exact output, flags, options, environment and process status", () => fixture({

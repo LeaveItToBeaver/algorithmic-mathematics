@@ -1,0 +1,138 @@
+module Spatial
+import std.Arrays
+export nearbyPairs
+
+// Every pair of bodies whose Euclidean distance is at most the radius, as
+// [i, j] with i < j, ordered by i and then j. Body k sits at (xs[k], ys[k]).
+// Coordinates may repeat. Squared distances are compared exactly.
+// Both implementations subtract coordinates on each axis, so a scene whose
+// coordinates differ by more than 9,007,199,254,740,991 fails the same way.
+algorithm nearbyPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<Array<int>>
+    requires(len(xs) == len(ys))
+    requires(radius <= 1048576)
+{
+    const found = Arrays.ints();
+    let i = 0;
+    while (i < len(xs)) {
+        let j = i + 1;
+        while (j < len(xs)) {
+            const dx = xs[j] - xs[i];
+            const dy = ys[j] - ys[i];
+            if (abs(dx) <= radius && abs(dy) <= radius && dx * dx + dy * dy <= radius * radius) {
+                Arrays.appendInt(found, i);
+                Arrays.appendInt(found, j);
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    return Arrays.chunks(Arrays.toInts(found), 2);
+}
+
+// A uniform grid. Cells are at least the radius wide, so a nearby pair lies in
+// the same or an adjacent cell. Boundaries sit at multiples of the cell size,
+// whatever the other bodies are. Sparse scenes double the size until at most
+// 4n + 16 cells cover them. Each body meets only earlier bodies, then a stable
+// counting sort by the first index restores the reference order.
+variant grid when (len(xs) > 1) {
+    const count = len(xs);
+    let lowX = xs[0];
+    let highX = xs[0];
+    let lowY = ys[0];
+    let highY = ys[0];
+    let k = 1;
+    while (k < count) {
+        if (xs[k] < lowX) { lowX = xs[k]; }
+        if (xs[k] > highX) { highX = xs[k]; }
+        if (ys[k] < lowY) { lowY = ys[k]; }
+        if (ys[k] > highY) { highY = ys[k]; }
+        k += 1;
+    }
+    // The reference subtracts the extreme pair too. Fail on the same scenes.
+    const spanX = highX - lowX;
+    const spanY = highY - lowY;
+    let size = radius;
+    if (size == 0) { size = 1; }
+    const budget = 4 * count + 16;
+    let wide: int = (spanX - spanX % size) / size + 2;
+    let tall: int = (spanY - spanY % size) / size + 2;
+    while (wide > budget || tall > budget || wide * tall > budget) {
+        size *= 2;
+        wide = (spanX - spanX % size) / size + 2;
+        tall = (spanY - spanY % size) / size + 2;
+    }
+    // Floor division keeps cells aligned across zero. Truncation moves toward
+    // zero, so it cannot leave the safe integer range.
+    const column = Arrays.filled(count, 0);
+    const row = Arrays.filled(count, 0);
+    let left = 0;
+    let bottom = 0;
+    k = 0;
+    while (k < count) {
+        let cx: int = (xs[k] - xs[k] % size) / size;
+        if (xs[k] % size < 0) { cx -= 1; }
+        let cy: int = (ys[k] - ys[k] % size) / size;
+        if (ys[k] % size < 0) { cy -= 1; }
+        column[k] = cx;
+        row[k] = cy;
+        if (k == 0 || cx < left) { left = cx; }
+        if (k == 0 || cy < bottom) { bottom = cy; }
+        k += 1;
+    }
+    // head holds the latest body in each cell and next links earlier ones.
+    const head = Arrays.filled(wide * tall, -1);
+    const next = Arrays.filled(count, -1);
+    const found = Arrays.ints();
+    let j = 0;
+    while (j < count) {
+        const cx = column[j] - left;
+        const cy = row[j] - bottom;
+        let nx = cx - 1;
+        if (nx < 0) { nx = 0; }
+        while (nx <= cx + 1 && nx < wide) {
+            let ny = cy - 1;
+            if (ny < 0) { ny = 0; }
+            while (ny <= cy + 1 && ny < tall) {
+                let i = head[nx * tall + ny];
+                while (i >= 0) {
+                    const dx = xs[j] - xs[i];
+                    const dy = ys[j] - ys[i];
+                    if (abs(dx) <= radius && abs(dy) <= radius && dx * dx + dy * dy <= radius * radius) {
+                        Arrays.appendInt(found, i);
+                        Arrays.appendInt(found, j);
+                    }
+                    i = next[i];
+                }
+                ny += 1;
+            }
+            nx += 1;
+        }
+        const slot = cx * tall + cy;
+        next[j] = head[slot];
+        head[slot] = j;
+        j += 1;
+    }
+    // found is grouped by ascending j. Sort stably by i.
+    const start = Arrays.filled(count + 1, 0);
+    k = 0;
+    while (k < len(found)) {
+        start[found[k] + 1] += 1;
+        k += 2;
+    }
+    k = 0;
+    while (k < count) {
+        start[k + 1] += start[k];
+        k += 1;
+    }
+    const ordered = Arrays.filled(len(found), 0);
+    k = 0;
+    while (k < len(found)) {
+        const first = found[k];
+        const at = 2 * start[first];
+        ordered[at] = first;
+        ordered[at + 1] = found[k + 1];
+        start[first] += 1;
+        k += 2;
+    }
+    return Arrays.chunks(Arrays.toInts(ordered), 2);
+}

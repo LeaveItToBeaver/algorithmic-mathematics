@@ -23,12 +23,28 @@ function expression(p, minimum): Expr {
     return left;
 }
 
+// Algorithms, guards and contracts may call these. Scratch storage comes from
+// std.Arrays, matched by resolved name so another module cannot stand in.
+function pureCall(target): boolean {
+    return contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt",
+        "std$Arrays$ints", "std$Arrays$filled", "std$Arrays$appendInt", "std$Arrays$toInts",
+        "std$Arrays$chunks"), target);
+}
+// Only a const binding that received a fresh buffer in this body can change.
+function scratch(p, e): boolean {
+    return e.kind == "var" && contains(p.scratch, find(p.locals, e.value));
+}
+
 function call(p, id): Expr {
     const start = previous(p);
     const def = find(p.defs, id);
     if (p.checking && def == false) { diagnostic(p.path, p.source, start, "unknown function " + id); }
     if (def != false && def.kind == "test") { diagnostic(p.path, p.source, start, "test blocks are not callable"); }
-    if (p.pure && !contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt"), id)) {
+    const imported = find(p.uses, id);
+    let target = id;
+    if (imported != false) { target = imported.target; }
+    else if (def != false && def.kind != "builtin") { target = p.prefix + id; }
+    if (p.pure && !pureCall(target)) {
         diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
     }
     const args = list();
@@ -55,7 +71,9 @@ function call(p, id): Expr {
     if (id == "push" || id == "pop") {
         if (len(args) > 0 && typedList(args[0].ty)) { diagnostic(p.path, p.source, start, "cannot mutate a typed array"); }
     }
-    const imported = find(p.uses, id);
+    if (p.pure && target == "std$Arrays$appendInt" && len(args) > 0 && !scratch(p, args[0])) {
+        diagnostic(p.path, p.source, start, "an algorithm can only append to a scratch buffer it allocated");
+    }
     if (imported != false) { return Expr(start, "call", ty, imported.target, args); }
     if (def != false && def.kind == "builtin") {
         if (id == "slice" && (args[0].ty == "String" || typedList(args[0].ty))) { ty = args[0].ty; }

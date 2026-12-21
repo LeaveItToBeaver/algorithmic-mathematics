@@ -6,9 +6,10 @@ Start with [search.am](../examples/search.am), then compare [Search.am](../std/S
 
 ## Define the domain
 
-- The initial inputs are `int`, `uint`, `boolean` and `Array<int>`. Results are `int`, `uint` or `boolean`. These restrictions give the checker a direct scalar comparison and stable inputs.
+- Inputs are `int`, `uint`, `boolean`, `Array<int>` and `IntBuffer`. Results are `int`, `uint`, `boolean` or typed arrays of them at any depth, such as `Array<Array<int>>`. Checked dispatch compares scalars by value and arrays element by element. Equal contents in a fresh allocation agree, negative zero equals zero, and the same entries in another order disagree. These restrictions give the checker an exact comparison and stable inputs.
 - Use multiple `requires(...)` and `ensures(...)` clauses after the signature. Each applies to the reference and candidate. A guard refines the domain. A false guard skips a candidate. A throwing guard is an error.
-- Inside algorithms, guards and contracts, calls are restricted to `len`, `isSorted`, `lowerBound`, `half`, `min`, `max`, `abs`, `floor` and `sqrt`. Local assignment and loops work. No calls to user helpers, recursion, field mutations, file access or printing. This first restriction keeps comparisons repeatable. The compiler does not establish termination.
+- Inside algorithms, guards and contracts, calls are restricted to `len`, `isSorted`, `lowerBound`, `half`, `min`, `max`, `abs`, `floor` and `sqrt`, plus `ints`, `filled`, `appendInt`, `toInts` and `chunks` from `std.Arrays`. The compiler matches these by resolved name, so a local module called Arrays cannot stand in. Local assignment and loops work. No calls to user helpers, recursion, field mutations, file access or printing. This restriction keeps comparisons repeatable. The compiler does not establish termination.
+- An algorithm reads its `IntBuffer` inputs and never writes or resizes them, so every implementation sees the same values during one call. For scratch storage, bind a `const` directly to `Arrays.ints()` or `Arrays.filled(count, value)` in the same body. That binding accepts indexed writes, compound updates and `Arrays.appendInt`. Parameters, aliases such as `const b = a` and `let` bindings stay read-only, since they could refer to an input. Return a snapshot with `Arrays.toInts`, or rows with `Arrays.chunks`. These are compile-time rules. They do not bound memory use.
 - `half(n)` computes floor division by two for nonnegative integers. `isSorted(xs)` checks ascending order, allowing duplicates. The first call may scan the collection. Later calls reuse the fact on the same immutable snapshot. `sorted(xs)` creates an ordered copy and records that fact. Converting a mutable array again takes a new snapshot.
 - `lowerBound(xs, key)` returns the first index whose value is at least the requested integer, or `len(xs)` if none qualifies. The result is a `uint`. An empty array returns zero. Calling it on an unsorted array fails, even with trusted variants. On the Rust backend it uses `partition_point`.
 
@@ -31,13 +32,14 @@ AMLANG_TRACE=1 node am.cjs run examples/search.am
 node am.cjs test examples/search.am
 node am.cjs compete examples/search.am hasValue
 node am.cjs compete examples/broken-search.am hasValue
+node am.cjs compete std/Spatial.am nearbyPairs
 ```
 
-The final command intentionally exits with status 1. Its `skipLast` variant returns false on `hasValue([0], 0)`. You can keep a failing tuple as a regression test. The shrinker tries removing chunks of arrays and simplifying scalar arguments while preserving a failure. It has a budget of 256 attempts, so a smaller failure may still exist.
+The final command intentionally exits with status 1. Its `skipLast` variant returns false on `hasValue([0], 0)`. You can keep a failing tuple as a regression test. The shrinker keeps a failure while it removes chunks of arrays, moves scalars toward zero, shifts arrays toward zero and simplifies their elements. Arrays of equal length are parallel columns, so it first tries removing the same element from each of them. It repeats while anything changes, within 512 attempts, so a smaller failure may still exist.
 
 ### Interpreting a comparison
 
-The default generator uses 18 sizes, four input patterns and eight probes, including empty inputs, duplicates, misses and boundary hits. Some tuples repeat. Check a particular workload by supplying a JSON file as the final argument. Each row is a complete argument list.
+The default generator uses 18 sizes, four input patterns and eight probes, including empty inputs, duplicates, misses and boundary hits. Some tuples repeat. When a parameter is an `IntBuffer`, the generator builds scenes instead: 14 sizes from 0 to 65 bodies, five layouts and eight small scalars, 560 rows in all. Each array parameter is one coordinate axis of the same bodies, so all of them have equal lengths. The layouts are a uniform spread with negative values, clusters with duplicates, points on and beside multiples of 4, a dense line and mixed signs. Check a particular workload by supplying a JSON file as the final argument. Each row is a complete argument list. Write an `IntBuffer` argument as a JSON array of integers. Every call receives a fresh buffer.
 
 ```json
 [
@@ -46,9 +48,9 @@ The default generator uses 18 sizes, four input patterns and eight probes, inclu
 ]
 ```
 
-Validation happens before timing. Inputs that fail a declared precondition are counted as excluded. A reference failure inside its domain fails the run. Each variant is tested independently wherever its guard accepts. A mismatch, exception or lack of coverage makes the run fail. The sample harness runs in a separate process with a 30-second timeout. This is a time limit, not a security boundary.
+Validation happens before timing. Inputs that fail a declared precondition are counted as excluded. A reference failure inside its domain fails the run. Each variant is tested independently wherever its guard accepts. A mismatch, exception or lack of coverage makes the run fail. For array results the counterexample also lists `missing` and `unexpected` entries, counting repeats. Two empty lists mean the same entries in another order. The sample harness runs in a separate process with a 30-second timeout. This is a time limit, not a security boundary.
 
-`referenceNs` and `guardedNs` are median nanoseconds per call on identical eligible rows. The harness warms up twice and measures five batches. The guarded timing includes the guard and candidate. Input conversion and initial discovery of sortedness happen before timing. Full application execution also pays dispatch, data conversion and potentially reference costs. Compare [whole processes](../benchmarks/README.md) separately.
+`referenceNs` and `guardedNs` are median nanoseconds per call on identical eligible rows. The harness warms up twice and measures five batches. Each batch repeats the rows for about 10 ms of reference work, up to 2,048 calls and at least one pass. The guarded timing includes the guard and candidate. Input conversion and initial discovery of sortedness happen before timing. Full application execution also pays dispatch, data conversion and potentially reference costs. Compare [whole processes](../benchmarks/README.md) separately.
 
 ## Check every combination in a finite domain
 
@@ -57,6 +59,17 @@ node am.cjs verify examples/search.am hasValue examples/search.domains.json
 ```
 
 The [domain file](../examples/search.domains.json) contains one list of choices per parameter. The tool enumerates their Cartesian product, limited to 100,000 rows. The example specifies ten arrays and twelve targets. All 120 calls are checked against the domain. The binary variant qualifies for 48. This only establishes agreement for the qualifying tuples in that file on the Node implementation.
+
+## Nearby pairs
+
+[Spatial.am](../std/Spatial.am) applies the same checks to buffer inputs and lists of pairs. The all-pairs reference and the `grid` variant are described in [the library reference](../std/README.md#nearby-pairs).
+
+```sh
+node am.cjs compete std/Spatial.am nearbyPairs
+node am.cjs verify std/Spatial.am nearbyPairs examples/nearby.domains.json
+```
+
+The [domain file](../examples/nearby.domains.json) lists all 156 arrays of zero to three coordinates from −2 to 2 for each axis, and radii 0 to 3. Axes of different lengths fail the precondition, leaving 97,344 combinations with 32,240 excluded. The grid qualifies for 65,000. [The compiler tests](../tests/compiler.test.cjs) plant a cell-boundary bug in a copy of the module, where each body skips the column to its right. `compete` finds a failing generated scene with three bodies and shrinks it to `[[4,0],[0,0],4]`, two bodies exactly one radius apart across a cell boundary. The report lists the pair `[0,1]` as missing. A 256-body lattice and the finite domain also shrink to two bodies. These results cover the listed inputs on Node. Checked dispatch compares every call on both targets.
 
 ## Choosing the execution policy
 

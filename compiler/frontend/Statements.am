@@ -17,7 +17,9 @@ function branch(p): Block {
 // Lower writes through the existing checked operations. In a compound
 // assignment the index is evaluated once, before reading the old value.
 function bufferWrite(p, start, target): Block {
-    if (p.pure) { error(p, "algorithm cannot mutate a buffer"); }
+    if (p.pure && !(target.kind == "host" && target.value == "intAt" && scratch(p, target.args[0]))) {
+        error(p, "an algorithm can only write to a scratch buffer it allocated");
+    }
     const op = take(p);
     const value = expression(p, 1);
     expect(p, ";");
@@ -78,6 +80,12 @@ function statement(p): Block {
         const code = checked(p, value, ty, id);
         expect(p, ";");
         bind(p, id, ty, writable);
+        // A fresh buffer bound by const is private to this algorithm body.
+        // Aliases and let bindings stay read-only, since they can refer to input.
+        if (p.pure && !writable && value.kind == "call"
+            && (value.value == "std$Arrays$ints" || value.value == "std$Arrays$filled")) {
+            push(p.scratch, lookup(p, id));
+        }
         let keyword = "const";
         if (writable) { keyword = "let"; }
         return single(start, keyword, ty, id, list(code), false);
