@@ -37,10 +37,19 @@ function fixture(files, action) {
 
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
     for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"),
-            examples("rank.am"), examples("arena/simulate.am")]) {
+            examples("rank.am"), examples("arena/simulate.am"), examples("arena/lantern.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }
+}));
+test("Lantern Run can rewind a hit, reset and play a winning sequence", () => temporary(dir => {
+    const win = "dddwwddddssssddddwwwwdddss";
+    const game = ["run",examples("arena/lantern.am")];
+    const log = ok(run(dir,game,"!\n....dddd\nu\nr\n"+win.toUpperCase()+"\n"));
+    assert.match(log,/Try W, A, S, D/);
+    assert.match(log,/A patrol caught you[\s\S]*33 turns/);
+    assert.ok(log.endsWith("Gate reached! Replay "+win+"\n"));
+    assert.match(ok(run(dir,game,"ddq\n")),/Replay dd\n$/);
 }));
 test("aliases, use and qualified record types resolve to the same constructor", () => fixture({
     Lib:"module Lib export Result, make, value record Result(n:int); function make(n:int):Result{return Result(n);} function value(r:Result):int{return r.n;}",
