@@ -66,6 +66,43 @@ static Value binary(string_view op, const Value& a, const Value& b, bool checked
     if (checked && trunc(x)==x && trunc(y)==y) return integer(result);
     return result;
 }
+// Almost every operator sees two numbers. Decide on the operator's first
+// character and reuse the left operand's place. Anything else takes the
+// general path above, which also reports every failure.
+static bool numbers(const char* op, bool checked) {
+    const size_t n=stack.size();
+    if (n<2) return false;
+    auto a=get_if<double>(&stack[n-2]), b=get_if<double>(&stack[n-1]);
+    if (!a || !b) return false;
+    const double x=*a, y=*b;
+    Value result;
+    switch (*op) {
+    case '<': result=op[1] ? x<=y : x<y; break;
+    case '>': result=op[1] ? x>=y : x>y; break;
+    case '=': result=x==y; break;
+    case '!': result=x!=y; break;
+    case '+': case '-': case '*': {
+        const double r=*op=='+' ? x+y : *op=='-' ? x-y : x*y;
+        result=checked && whole(x) && whole(y) ? integer(r) : r;
+        break;
+    }
+    case '/': {
+        const double r=x/y;
+        result=checked && whole(x) && whole(y) ? integer(r) : r;
+        break;
+    }
+    case '%': {
+        // The remainder keeps the sign of the dividend, including for zero.
+        if (!(abs(x)<=9007199254740991. && abs(y)<=9007199254740991. && y!=0 && whole(x) && whole(y))) return false;
+        result=copysign(static_cast<double>(static_cast<int64_t>(x)%static_cast<int64_t>(y)),x);
+        break;
+    }
+    default: return false;
+    }
+    stack.pop_back();
+    stack.back()=move(result);
+    return true;
+}
 // Implementations of an algorithm agree when scalars are equal or typed
 // arrays have equal elements at every depth. Unpacked words keep -0 == 0.
 static bool same(const Value& a, const Value& b) {
@@ -104,36 +141,56 @@ static void checkEdge(const void* owner,const Value& value) {
         }
     }
 }
+// One UTF-16 unit. Share the strings for the first 256.
+static String character(char16_t unit) {
+    static String common[256];
+    if (unit>=256) return str(Text(1,unit));
+    if (!common[unit]) common[unit]=str(Text(1,unit));
+    return common[unit];
+}
 static Field& field(const Object& o,const char* key) {
     for (auto& item:o->fields) if (item.key==key) return item;
     fail(string("unknown field ")+key);
 }
 
+static Value& local(unsigned slot) {
+    const size_t i=frames.back()+slot;
+    if (i>=locals.size()) fail("unbound local");
+    return locals[i];
+}
 static Handle& intBuffer(unsigned slot) {
-    auto& frame=frames.back();
-    if (slot>=frame.size()) fail("unbound local");
-    auto handle=get_if<Handle>(&frame[slot]);
+    auto handle=get_if<Handle>(&local(slot));
     if (!handle || (*handle)->type!="IntBuffer") fail("expected IntBuffer");
     return *handle;
 }
 extern "C" {
 void rt_enter() {
     if (frames.size()>=8192) fail("recursion limit exceeded");
-    frames.emplace_back();
+    frames.push_back(locals.size());
 }
-void rt_leave() { frames.pop_back(); }
+void rt_leave() {
+    locals.resize(frames.back());
+    frames.pop_back();
+}
 void rt_load(unsigned i) {
-    if (i>=frames.back().size()) fail("unbound local");
-    give(frames.back()[i]);
+    const Value& v=local(i);
+    if (auto d=get_if<double>(&v)) stack.emplace_back(*d);
+    else stack.push_back(v);
 }
-void rt_store(unsigned i) {
-    auto& frame=frames.back();
-    if (i>=frame.size()) frame.resize(size_t(i)+1);
-    frame[i]=take();
+void rt_store(unsigned slot) {
+    const size_t i=frames.back()+slot;
+    if (i>=locals.size()) locals.resize(i+1);
+    Value& target=locals[i];
+    Value& v=top();
+    auto from=get_if<double>(&v), to=get_if<double>(&target);
+    if (from && to) *to=*from;
+    else target=move(v);
+    stack.pop_back();
 }
 // Private emitter ABI. Negative zero cannot round-trip through an integer.
 int64_t rt_unbox_i64() { return pack(num(take())); }
-void rt_box_i64(int64_t value) { give(integer(static_cast<double>(value))); }
+// The emitter passes a literal below 2^32 or a safe integer it has checked.
+void rt_box_i64(int64_t value) { stack.emplace_back(static_cast<double>(value)); }
 // System V returns the base in rax and the count in rdx. The caller must
 // keep the owner in its frame and exclude resizing and calls during use.
 struct WordView { int64_t* data; size_t size; };
@@ -177,14 +234,33 @@ void rt_literal(const char* raw) {
     if (it==cache.end()) it=cache.emplace(raw,literal(raw)).first;
     give(it->second);
 }
-void rt_binary(const char* op) { auto b=take(), a=take(); give(binary(op,a,b,false)); }
+void rt_binary(const char* op) {
+    if (numbers(op,false)) return;
+    auto b=take(), a=take(); give(binary(op,a,b,false));
+}
 void rt_same() { auto b=take(), a=take(); give(same(a,b)); }
-void rt_checked(const char* op) { auto b=take(), a=take(); give(binary(op,a,b,true)); }
+void rt_checked(const char* op) {
+    if (numbers(op,true)) return;
+    auto b=take(), a=take(); give(binary(op,a,b,true));
+}
 void rt_unary(const char* op) {
     if (*op=='!') give(!boolean(take()));
     else give(-num(take()));
 }
-void rt_check(const char* type) { give(check(take(),type)); }
+void rt_check(const char* type) {
+    // Conversions that keep the value need no copy of it.
+    const Value& v=top();
+    if (!type[1]) {
+        if (*type=='Z') { integer(num(v)); return; }
+        if (*type=='N') {
+            if (num(v)<0) fail("expected uint");
+            integer(num(v));
+            return;
+        }
+    }
+    if (auto xs=get_if<List>(&v); xs && (*xs)->type==type) return;
+    give(check(take(),type));
+}
 void rt_record(const char* name) { give(make_shared<Record>(Record{name,{}})); }
 void rt_define(const char* desc) {
     auto v=take();
@@ -193,8 +269,9 @@ void rt_define(const char* desc) {
     recordOf(stack.back())->fields.push_back({spec.substr(0,i),spec.substr(i+1),move(v)});
 }
 void rt_field(const char* key) {
-    auto o=recordOf(take());
-    give(field(o,key).value);
+    Value& owner=top();
+    Value value=field(recordOf(owner),key).value;
+    owner=move(value);
 }
 void rt_set(const char* key) {
     auto v=take();
@@ -222,9 +299,10 @@ void rt_read() {
     give(str(string(istreambuf_iterator<char>(f),{})));
 }
 void rt_len() {
-    auto value=take();
-    if (auto h=get_if<Handle>(&value); h && (*h)->type=="IntBuffer") give(double((*h)->words.size()));
-    else give(double(length(value)));
+    Value& value=top();
+    auto h=get_if<Handle>(&value);
+    const double n=h && (*h)->type=="IntBuffer" ? (*h)->words.size() : length(value);
+    value=n;
 }
 void rt_list(unsigned n) {
     if (n>stack.size()) fail("insufficient arguments");
@@ -250,10 +328,12 @@ void rt_pop() {
 }
 void rt_at() {
     double i=integer(num(take()));
-    auto xs=take();
+    Value& xs=top();
     if (i<0 || i>=length(xs)) fail("index out of bounds: "+format(i));
-    if (holds_alternative<List>(xs)) give(arrayOf(xs)->at(size_t(i)));
-    else give(str(stringOf(xs).substr(size_t(i),1)));
+    Value item;
+    if (auto list=get_if<List>(&xs)) item=(*list)->at(size_t(i));
+    else item=character(stringOf(xs)[size_t(i)]);
+    xs=move(item);
 }
 void rt_slice() {
     double end=num(take()), start=num(take());
@@ -278,7 +358,8 @@ void rt_contains() {
     auto x=take(), xs=take();
     if (holds_alternative<List>(xs)) {
         auto list=arrayOf(xs);
-        for (size_t i=0;i<list->size();++i) if (equal(x,list->at(i))) { give(true); return; }
+        for (const auto& item:list->items) if (equal(x,item)) { give(true); return; }
+        for (auto word:list->words) if (equal(x,unpack(word))) { give(true); return; }
         give(false);
     } else give(stringOf(xs).find(stringOf(x))!=Text::npos);
 }

@@ -78,8 +78,13 @@ inline bool boolean(const Value& v) {
     if (auto p = get_if<bool>(&v)) return *p;
     fail("expected boolean");
 }
+// Whether d is integral. The conversion avoids a library call for safe values.
+inline bool whole(double d) {
+    if (abs(d) <= 9007199254740991.) return static_cast<double>(static_cast<int64_t>(d)) == d;
+    return trunc(d) == d;
+}
 inline double integer(double d) {
-    if (trunc(d) != d || abs(d) > 9007199254740991.) fail("integer outside the safe range or invalid integer operation");
+    if (!(abs(d) <= 9007199254740991.) || !whole(d)) fail("integer outside the safe range or invalid integer operation");
     return d;
 }
 inline int64_t pack(double d) {
@@ -201,7 +206,9 @@ inline string format(const Value& v,bool json=false) {
 }
 
 inline vector<Value> stack;
-inline vector<vector<Value>> frames;
+// Every frame's locals share one array. frames holds where each one starts.
+inline vector<Value> locals;
+inline vector<size_t> frames;
 inline vector<string> args;
 inline Value take() {
     if (stack.empty()) fail("empty operand stack");
@@ -210,6 +217,11 @@ inline Value take() {
     return v;
 }
 inline void give(Value v) { stack.push_back(move(v)); }
+// The top operand, for operations that replace it in place.
+inline Value& top() {
+    if (stack.empty()) fail("empty operand stack");
+    return stack.back();
+}
 inline size_t length(const Value& v) {
     if (holds_alternative<List>(v)) return arrayOf(v)->size();
     return stringOf(v).size();
