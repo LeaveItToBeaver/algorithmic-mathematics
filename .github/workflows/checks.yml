@@ -39,15 +39,27 @@ jobs:
           rustup toolchain install 1.90.0 --profile minimal --target wasm32-unknown-unknown
           rustup default 1.90.0
       - name: Verify compiler, test both runtimes and measure performance
-        run: tests/ci.sh "$RUNNER_TEMP/amlang-reports"
-      - name: Show standalone arithmetic timings
+        run: tests/ci.sh "$RUNNER_TEMP/amlang-reports" "$RUNNER_TEMP/amlang-dist"
+      - name: Show arithmetic and game loop timings
         run: |
           {
             echo '### Checked integer loop on Node ${{ matrix.node }}, including process startup'
             echo '~~~json'
             cat "$RUNNER_TEMP/amlang-reports/arithmetic.json"
             echo '~~~'
+            echo '### Fixed-step motion, microseconds per tick after warmup'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/amlang-reports/motion.json"
+            echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the tested Linux preview
+        if: matrix.node == 24 && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: amlang-linux-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/amlang-dist
+          if-no-files-found: error
+          retention-days: 30
       - name: Keep measurements for this commit
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

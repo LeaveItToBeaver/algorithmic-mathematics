@@ -32,3 +32,6 @@ for suite in arithmetic motion run ranking; do
     fi
     cat "$reports/$suite.json"
 done
+if [ -n "${2:-}" ]; then
+    tools/package-sdk.sh "$sdk" "$2"
+fi
