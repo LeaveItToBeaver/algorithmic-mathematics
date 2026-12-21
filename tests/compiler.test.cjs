@@ -200,6 +200,18 @@ test("indexed loops, aliasing and snapshot conversions agree on Node", () => {
     const file = path.resolve(__dirname, "buffer-loops.am");
     assert.match(ok(node(cli,"test",file)), /PASS aliasesAndCheckpoints/);
 });
+test("Node resolves stable IntBuffer storage once and leaves rebinding on the ordinary path", () => {
+    const source = body => "import std.Arrays function main(){let b=Arrays.filled(3,0);let i=0;" +
+        "while(i<len(b)){" + body + "i+=1;}print(b[2]);}";
+    fixture(source("b[i]+=2;"), file => {
+        assert.match(compile(file), /const \$view_b=\$store\(v_b\)/);
+        assert.equal(ok(node(cli,"run",file)), "2");
+    });
+    fixture(source("b=Arrays.filled(3,i);b[i]+=2;"), file => {
+        assert.doesNotMatch(compile(file), /const \$view_b=/);
+        assert.equal(ok(node(cli,"run",file)), "4");
+    });
+});
 test("integer loop reference and fallback agree on Node", () => {
     const file = path.resolve(__dirname, "integer-loops.am");
     assert.match(ok(node(cli,"test",file)), /PASS replayRetainsNegativeZero/);

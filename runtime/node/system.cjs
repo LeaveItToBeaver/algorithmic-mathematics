@@ -137,10 +137,6 @@ Object.assign($sys, {
     newInts: () => $handle("IntBuffer", []),
     appendInt(b, v) { $store(b).push(v); },
     intAt: (b, i) => $index($store(b), i),
-    setInt(b, i, v) {
-        const items = $store(b);
-        if (i >= items.length) am_fail("index out of bounds: " + i);
-        items[i] = v;
-    },
+    setInt(b, i, v) { $writeIndex($store(b), i, v); },
     ints: b => $snapshot($store(b), "List:Z")
 });

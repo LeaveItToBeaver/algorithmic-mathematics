@@ -48,6 +48,14 @@ function $index(xs, i) {
         am_fail("index out of bounds: " + i);
     return xs[i];
 }
+function $writeIndex(xs, i, value) {
+    if (!Number.isInteger(i) || i < 0 || i >= xs.length) am_fail("index out of bounds: " + i);
+    xs[i] = value;
+}
+function $uint(value, where) {
+    if (!Number.isSafeInteger(value) || value < 0) am_fail(where + " expected uint");
+    return value;
+}
 // A type tag alone does not establish the origin of a record or collection
 // passed into a compiled library by JavaScript.
 const $records = new WeakSet();
@@ -62,7 +70,7 @@ function $check(x, ty, where) {
         case "Any": return x;
         case "Number": if (typeof x === "number") return x; break;
         case "R": if (Number.isFinite(x)) return x; break;
-        case "N": if (Number.isSafeInteger(x) && x >= 0) return x; break;
+        case "N": return $uint(x, where);
         case "Z": if (Number.isSafeInteger(x)) return x; break;
         case "String": if (typeof x === "string") return x; break;
         case "Bool": if (typeof x === "boolean") return x; break;

@@ -118,7 +118,7 @@ function xBoxWrites(c, plan, restore) {
     }
 }
 function xIntegerLoop(c, condition, body, end) {
-    const plan = IntegerLoop(list(), list(), list(), list(), 0, 0);
+    const plan = newIntegerLoop();
     if (!integerLoop(plan, condition, body)) { return; }
     const slow = xLabel(c);
     const header = xLabel(c);

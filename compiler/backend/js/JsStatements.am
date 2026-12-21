@@ -1,14 +1,34 @@
 // Emit statements and preserve contracts around each body.
-function jsLine(item): string {
+// Only bind backing arrays inside loops which cannot expose a handle,
+// resize it or change its identity. Preserve all bounds and value checks.
+function jsWhile(condition, body): string {
+    const plan = newIntegerLoop();
+    let bindings = "";
+    if (integerLoop(plan, condition, body)) {
+        let i = 0;
+        while (i < len(plan.views)) {
+            const view = plan.views[i];
+            if (view.ty == "IntBuffer") {
+                bindings = bindings + "const $view_" + view.value + "=$store(v_" + view.value + ");";
+            }
+            i = i + 1;
+        }
+    }
+    const direct = bindings != "";
+    const loop = "while (" + jsValue(condition, direct) + ") " + jsLines(body, direct);
+    if (direct) { return "{" + bindings + loop + "}"; }
+    return loop;
+}
+function jsLine(item, direct): string {
     const a = item.args;
     const k = item.kind;
     const id = "v_" + item.value;
     if (k == "if") {
-        let line = "if (" + js(a[0]) + ") " + jsBlock(a[1]);
-        if (len(a[2]) > 0) { line = line + "else " + jsBlock(a[2]); }
+        let line = "if (" + jsValue(a[0], direct) + ") " + jsLines(a[1], direct);
+        if (len(a[2]) > 0) { line = line + "else " + jsLines(a[2], direct); }
         return line;
     }
-    if (k == "while") { return "while (" + js(a[0]) + ") " + jsBlock(a[1]); }
+    if (k == "while") { return jsWhile(a[0], a[1]); }
     if (k == "for" && typedList(a[0].ty)) {
         // Snapshot length is stable. Evaluate the collection once, including in nested loops.
         return "for (let $xs=" + js(a[0]) + ",$i=0;$i<$xs.length;$i++){const " + id
@@ -16,17 +36,18 @@ function jsLine(item): string {
     }
     if (k == "for") { return "for (const " + id + " of $seq(" + js(a[0]) + ")) " + jsBlock(a[1]); }
     if (k == "set") { return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ");\n"; }
-    const rhs = js(a[0]) + ";\n";
+    const rhs = jsValue(a[0], direct) + ";\n";
     if (k == "return") { return "return " + rhs; }
     if (k == "eval") { return rhs; }
     if (k == "assign") { return id + " = " + rhs; }
     return k + " " + id + " = " + rhs;
 }
-function jsBlock(nodes): string {
+function jsBlock(nodes): string { return jsLines(nodes, false); }
+function jsLines(nodes, direct): string {
     const lines = list("{\n");
     let i = 0;
     while (i < len(nodes)) {
-        push(lines, jsLine(nodes[i]));
+        push(lines, jsLine(nodes[i], direct));
         i = i + 1;
     }
     return join(lines, "") + "}\n";

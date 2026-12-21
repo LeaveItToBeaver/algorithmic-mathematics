@@ -49,7 +49,7 @@ temporary(dir=>{
     const node = process.execPath;
     const js = path.join(dir,"simulation.cjs");
     run(node, path.resolve(__dirname,"../am.cjs"), "build", source, js);
-    const targets = {node:[node,js]};
+    const targets = {node:[node,js], handwrittenJS:[node,path.join(__dirname,"motion-reference.cjs")]};
     function build(name, root) {
         const file = path.join(dir,name);
         run(path.resolve(root,"am"), "build", source, file);
@@ -69,12 +69,13 @@ temporary(dir=>{
             const name = names[(round+j)%names.length];
             const sample = data[name];
             sample.frames.push(...measure(targets[name],"frames",bodies,ticks,state).slice(warmup));
-            sample.scalar.push(...measure(targets[name],"scalar",bodies,ticks,state));
+            if (name !== "handwrittenJS") sample.scalar.push(...measure(targets[name],"scalar",bodies,ticks,state));
         }
     }
     const results = {};
     for (const [name,d] of Object.entries(data)) {
-        results[name] = {tickUs:stats(d.frames), scalarBatchUs:d.scalar};
+        results[name] = {tickUs:stats(d.frames)};
+        if (d.scalar.length) results[name].scalarBatchUs = d.scalar;
     }
     console.log(JSON.stringify({bodies,ticks,warmup,frames,rounds,checksum:state.at(-1),
         cpu:os.cpus()[0].model, node:process.version, results},null,2));

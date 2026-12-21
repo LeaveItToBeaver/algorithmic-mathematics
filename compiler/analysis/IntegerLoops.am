@@ -1,6 +1,7 @@
 // No user calls, resizing or control transfers while a view is live.
 // Only unconditional buffer stores can be rolled back in a fixed order.
 record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, let stores: int, let nodes: int);
+function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), 0, 0); }
 
 function loopName(plan, id) {
     if (!contains(plan.names, id)) { push(plan.names, id); }
