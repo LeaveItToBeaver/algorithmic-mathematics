@@ -11,6 +11,7 @@ function systemBindings(defs) {
     builtin(defs, "sys.run", list("String", "List:String"), "Z");
     builtin(defs, "sys.args", list(), "List:String");
     builtin(defs, "sys.stdin", list(), "String");
+    builtin(defs, "sys.readLine", list("N"), "List:String");
     builtin(defs, "sys.write", list("String", "Bool"), "Unit");
     builtin(defs, "sys.exit", list("N"), "Unit");
     builtin(defs, "sys.env", list("String", "String"), "String");

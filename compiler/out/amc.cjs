@@ -264,6 +264,42 @@ function $tests(tests) {
 // in sync. Scalar validation, parsing and CLI policy live in AMLang.
 const $strings = items => $snapshot(items, "List:String");
 const $decode = bytes => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+// Share unread input between bounded reads and the whole-stream API.
+let $pending = Buffer.alloc(0);
+function $readLine(limit) {
+    let bytes = Buffer.allocUnsafe(Math.min(4096,limit+1));
+    let size = 0;
+    let terminated = false;
+    for (;;) {
+        if (!$pending.length) {
+            const block = Buffer.allocUnsafe(4096);
+            let n;
+            try { n = $fs.readSync(0, block, 0, block.length, null); }
+            catch { return $strings(["io"]); }
+            if (!n) break;
+            $pending = block.subarray(0,n);
+        }
+        const lf = $pending.indexOf(10);
+        const part = lf < 0 ? $pending : $pending.subarray(0,lf);
+        $pending = $pending.subarray(lf < 0 ? part.length : lf+1);
+        if (size+part.length <= limit+1) {
+            if (size+part.length > bytes.length) {
+                const larger = Buffer.allocUnsafe(Math.min(limit+1,bytes.length*2));
+                bytes.copy(larger,0,0,size);
+                bytes = larger;
+            }
+            part.copy(bytes,size);
+        }
+        size += part.length;
+        if (lf >= 0) { terminated = true; break; }
+    }
+    if (!terminated && size === 0) return $strings(["eof"]);
+    if (size > limit + 1) return $strings(["limit"]);
+    if (terminated && size && bytes[size-1] === 13) size--;
+    if (size > limit) return $strings(["limit"]);
+    try { return $strings(["ok",$decode(bytes.subarray(0,size))]); }
+    catch { return $strings(["utf8"]); }
+}
 function $writeAll(fd, contents) {
     const data = Buffer.from(contents);
     let at = 0;
@@ -295,8 +331,14 @@ const $sys = {
         return proc.status;
     },
     args: () => $strings(process.argv.slice(2)),
+    readLine: $readLine,
     stdin() {
-        try { return $decode($fs.readFileSync(0)); }
+        const prefix = $pending;
+        $pending = Buffer.alloc(0);
+        try {
+            const rest = $fs.readFileSync(0);
+            return $decode(prefix.length ? Buffer.concat([prefix,rest]) : rest);
+        }
         catch { am_fail("cannot read UTF-8 from stdin"); }
     },
     write: (s, err) => $writeAll(err ? 2 : 1, s),
@@ -697,6 +739,7 @@ am_builtin(v_defs,"sys.capture",am_list("String","List:String"),"List:String");
 am_builtin(v_defs,"sys.run",am_list("String","List:String"),"Z");
 am_builtin(v_defs,"sys.args",am_list(),"List:String");
 am_builtin(v_defs,"sys.stdin",am_list(),"String");
+am_builtin(v_defs,"sys.readLine",am_list("N"),"List:String");
 am_builtin(v_defs,"sys.write",am_list("String","Bool"),"Unit");
 am_builtin(v_defs,"sys.exit",am_list("N"),"Unit");
 am_builtin(v_defs,"sys.env",am_list("String","String"),"String");

@@ -126,6 +126,37 @@ test("pipes, exact output, flags, options, environment and process status", () =
     assert.equal(r.stdout, "ainput\n");
     assert.equal(r.stderr, "café");
 }));
+test("bounded input handles split UTF-8, CRLF, blank, final and overlong lines", () => fixture({
+    app: `import std.Cli
+        function main(){
+            const split = Cli.readLine(4099);
+            assert(split.ok && !split.eof && len(split.value)==4097 && slice(split.value,4095,4097)=="😀");
+            const blank = Cli.readLine(1);
+            assert(blank.ok && !blank.eof && blank.value=="");
+            assert(Cli.readLine(4).value=="😀");
+            const long = Cli.readLine(3);
+            assert(!long.ok && !long.eof && long.error=="line exceeds 3 bytes");
+            const invalid = Cli.readLine(8);
+            assert(!invalid.ok && invalid.error=="invalid UTF-8 line");
+            assert(Cli.readLine(5).value=="final");
+            const end=Cli.readLine(1);
+            assert(end.ok && end.eof && Cli.readLine(1).eof);
+        }`
+}, dir => {
+    const bytes = Buffer.concat([Buffer.from("a".repeat(4095)+"😀\r\n\n😀\r\n"+"x".repeat(18000)+"\n"),
+        Buffer.from([0xe2,0x82,10]), Buffer.from("final")]);
+    ok(run(dir, ["run","app.am"], bytes));
+}));
+test("whole stdin continues after buffered line reads", () => fixture({
+    app: 'import std.Cli function main(){assert(Cli.readLine(4095).value!="");Cli.write(Cli.stdin());}'
+}, dir => {
+    const rest = "abc😀\r\n".repeat(800);
+    assert.equal(ok(run(dir, ["run","app.am"], "a".repeat(4095)+"\r\n"+rest)), rest);
+    assert.equal(ok(run(dir, ["run","app.am"], "a\nhello")), "hello");
+}));
+test("bounded input rejects unreasonable limits", () => fixture({
+    app: "import std.Cli function main(){Cli.readLine(1048577);}"
+}, dir => reject(run(dir, ["run","app.am"]), /failed requires/)));
 test("recoverable UTF-8 reads, sorted entries and exclusive creation", () => fixture({
     app: 'import std.Fs import std.Text function main(){assert(!Fs.tryRead("missing").ok);' +
         'assert(!Fs.tryRead("data/bad").ok && !Fs.tryRead("data").ok);' +
