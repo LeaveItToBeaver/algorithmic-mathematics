@@ -31,10 +31,13 @@ function compile(input, using = compiler, mode = "") {
 function intermediate(input, strict = false) {
     return JSON.parse(invoke(process.execPath, [compiler, input, strict ? "ir-strict" : "ir", std]));
 }
+function loops(input) {
+    return invoke(process.execPath, [compiler, input, "loops", std]);
+}
 function temporary(work) {
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), "amlang-"));
     try { return work(temp); }
     finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }
 
-module.exports = { compiler, source, out, temporary, invoke, link, compile, intermediate };
+module.exports = { compiler, source, out, temporary, invoke, link, compile, intermediate, loops };

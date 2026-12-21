@@ -50,7 +50,7 @@ int main(int argc,char** argv) try {
     string command=argc>1 ? argv[1] : "--help";
     if (command=="--help" || command=="help") {
         cout<<"AMLang / Linux x86-64\nam build source.am output\nam run source.am [args...]\n"
-              "am check source.am [--strict]\nam test source.am\nam ir source.am\n"
+              "am check source.am [--strict]\nam test source.am\nam ir source.am\nam loops source.am\n"
               "am rebuild compiler/compiler.am new-amc\n";
         return 0;
     }
@@ -60,12 +60,12 @@ int main(int argc,char** argv) try {
     }
     bool strict=command=="check" && argc==4 && string(argv[3])=="--strict";
     if (argc<3 || !(strict || command=="run" || ((command=="build" || command=="rebuild") && argc==4) ||
-        ((command=="test" || command=="check" || command=="ir") && argc==3)))
+        ((command=="test" || command=="check" || command=="ir" || command=="loops") && argc==3)))
         throw runtime_error("invalid arguments, see am --help");
-    string mode=command=="test" ? "x64-test" : command=="ir" ? "ir" : "x64";
+    string mode=command=="test" ? "x64-test" : command=="ir" || command=="loops" ? command : "x64";
     if (command=="check") mode=strict ? "x64-strict" : "x64-check";
     vector<string> compile={(home/"amc").string(),argv[2],mode,(home/"std/index").string()};
-    if (command=="ir") return launch(compile);
+    if (command=="ir" || command=="loops") return launch(compile);
     string obj;
     if (int status=launch(compile,&obj)) return status;
     auto image=linkProgram(home,obj);

@@ -1,0 +1,114 @@
+// A week in a small town of 10,000 residents, written the plain way: buffer
+// writes sit inside if statements and conditions use &&. The pay, shopping
+// and midnight loops each run as native integer loops on Linux x86-64. Check
+// with "am loops examples/town/Town.am". benchmarks/town.cjs compares every
+// daily total and all final state with an independent JavaScript model.
+// Run "am run examples/town/Town.am check" to print every final balance,
+// hunger counter and stock level. One tick is one simulated hour. Amounts
+// are whole units of invented currency. The results have no predictive
+// meaning for real towns.
+import std.Arrays
+import std.Time
+
+// Residents are paid once per day at different hours. Wages range from
+// 12 to 19. Three meals cost 15, so some households run down their savings.
+function pay(cash: IntBuffer, payday: IntBuffer, wages: IntBuffer, hour: int): void {
+    let i = 0;
+    while (i < len(cash)) {
+        if (payday[i] == hour) { cash[i] += wages[i]; }
+        i += 1;
+    }
+}
+
+// Eight hours after a meal a resident tries to buy another. An unsuccessful
+// shopper retries next hour. Rotate the first customer to vary who is served
+// first.
+function shop(cash: IntBuffer, hunger: IntBuffer, district: IntBuffer,
+              stock: IntBuffer, first: int): int {
+    const count = len(cash);
+    let i = 0;
+    let sold = 0;
+    while (i < count) {
+        const id = (first + i) % count;
+        const store = district[id];
+        hunger[id] += 1;
+        if (hunger[id] >= 8 && cash[id] >= 5 && stock[store] > 0) {
+            stock[store] -= 1;
+            cash[id] -= 5;
+            hunger[id] = 0;
+            sold += 1;
+        }
+        i += 1;
+    }
+    return sold;
+}
+
+function longWaits(hunger: IntBuffer): int {
+    let i = 0;
+    let total = 0;
+    while (i < len(hunger)) {
+        if (hunger[i] >= 12) { total += 1; }
+        i += 1;
+    }
+    return total;
+}
+
+function week(cut: boolean, verify: boolean): void {
+    const count = 10000;
+    const cash = Arrays.ints();
+    const hunger = Arrays.ints();
+    const district = Arrays.ints();
+    const payday = Arrays.ints();
+    const wages = Arrays.ints();
+    let i = 0;
+    while (i < count) {
+        Arrays.appendInt(cash, 8 + (i * 31) % 13);
+        Arrays.appendInt(hunger, (i * 11 + half(i)) % 8);
+        Arrays.appendInt(district, i % 100);
+        Arrays.appendInt(payday, (i * 13) % 24);
+        Arrays.appendInt(wages, 12 + (i * 73 % 997) % 8);
+        i += 1;
+    }
+    const dinners = Arrays.ints();
+    const waiting = Arrays.ints();
+    const stock = Arrays.filled(100, 0);
+    const start = Time.monotonicMicros();
+    let day = 1;
+    while (day <= 7) {
+        // Yesterday's unsold food expires. Each shop gets a new delivery.
+        let delivery = 300;
+        if (cut && day == 4) { delivery = 150; }
+        let j = 0;
+        while (j < len(stock)) {
+            stock[j] = delivery;
+            j += 1;
+        }
+        let sold = 0;
+        let hour = 0;
+        while (hour < 24) {
+            pay(cash, payday, wages, hour);
+            sold += shop(cash, hunger, district, stock, ((day - 1) * 24 + hour) * 137 % count);
+            hour += 1;
+        }
+        Arrays.appendInt(dinners, sold);
+        Arrays.appendInt(waiting, longWaits(hunger));
+        day += 1;
+    }
+    const elapsed = Time.monotonicMicros() - start;
+    if (cut) { print("Half deliveries on day 4"); }
+    else { print("Normal deliveries"); }
+    print("Meals sold per day " + encode(Arrays.toInts(dinners)));
+    print("Residents at 12+ hours without a meal at midnight " + encode(Arrays.toInts(waiting)));
+    print("Week in microseconds " + text(elapsed));
+    if (verify) {
+        print(encode(Arrays.toInts(cash)));
+        print(encode(Arrays.toInts(hunger)));
+        print(encode(Arrays.toInts(stock)));
+    }
+}
+
+function main(): void {
+    const verify = arg(0) == "check";
+    week(false, verify);
+    week(true, verify);
+}

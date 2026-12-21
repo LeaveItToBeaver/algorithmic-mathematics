@@ -10,6 +10,7 @@ part frontend.Statements;
 part frontend.Declarations;
 part analysis.Scans;
 part analysis.IntegerLoops;
+part analysis.LoopReport;
 part frontend.Interfaces;
 part frontend.Modules;
 part analysis.Strict;
@@ -27,6 +28,7 @@ function compile(path: string, source: string, mode: string): string {
     unit(path, source, "", list(), program);
     if (mode == "ir-strict" || mode == "x64-strict") { checkStrict(program); }
     if (mode == "ir" || mode == "ir-strict") { return encode(program); }
+    if (mode == "loops") { return loopReport(program); }
     if (contains(list("x64", "x64-test", "x64-check", "x64-strict"), mode)) { return xProgram(program, mode); }
     const pieces = list();
     const tests = list();

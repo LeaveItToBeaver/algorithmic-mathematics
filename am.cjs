@@ -4,13 +4,14 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { compiler, source, out, temporary, invoke, compile, intermediate } = require("./tools/host.cjs");
+const { compiler, source, out, temporary, invoke, compile, intermediate, loops } = require("./tools/host.cjs");
 const tools = path.join(__dirname, "tools");
 const testDir = path.join(__dirname, "tests");
 const usage = [
     "node am.cjs run <source.am> [arguments...]",
     "node am.cjs check <source.am> [--strict]",
     "node am.cjs ir <source.am>",
+    "node am.cjs loops <source.am>    Show which loops the Linux x86-64 backend runs natively",
     "node am.cjs library <source.am> <output.cjs>",
     "node am.cjs python <source.am> <new-package-directory>",
     "node am.cjs wasm <source.am> <output.wasm>",
@@ -88,9 +89,9 @@ function main([command, file, ...args]) {
     if (trust) args.pop();
     const strict = command === "check" && args[0] === "--strict";
     if (strict) args.shift();
-    if (!file || !["check","build","run","test","tune","library","native","wasm","python","ir","compete","verify"].includes(command) ||
+    if (!file || !["check","build","run","test","tune","library","native","wasm","python","ir","loops","compete","verify"].includes(command) ||
         (["library", "native", "wasm", "python"].includes(command) && args.length !== 1) ||
-        (["ir","test"].includes(command) && args.length) ||
+        (["ir","loops","test"].includes(command) && args.length) ||
         (command === "tune" && (!trust || args.length < 2 || args.length > 3 || !args[1].endsWith(".cjs"))) ||
         (command === "verify" && args.length !== 2) ||
         (command === "compete" && (args.length < 1 || args.length > 2)) ||
@@ -99,6 +100,7 @@ function main([command, file, ...args]) {
     }
     if (!fs.existsSync(compiler)) bootstrap("bootstrap");
     if (command === "ir") return console.log(JSON.stringify(intermediate(file), null, 2));
+    if (command === "loops") return process.stdout.write(loops(file));
     if (command === "python") return require("./tools/python.cjs").build(intermediate(file), args[0], temporary, invoke);
     if (command === "wasm") {
         if (!args[0].endsWith(".wasm")) throw new Error("Expected a .wasm filename");

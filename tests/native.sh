@@ -76,6 +76,36 @@ echo 'function main(){let x=1;while(x>0){x=42+(x%0);}}' > invalid.am
 reject 'safe range' run invalid.am
 echo 'function main(){let x:uint=1;while(x>0){x-=2;}}' > invalid.am
 reject 'expected uint' run invalid.am
+# Conditions with && || ! and buffer writes inside if statements stay native.
+# The town's pay, shopping, midnight and restocking loops are the regression workload.
+native ./third "$root/examples/town/Town.am" x64 "$sdk/std/index" > town.obj
+for fn in pay shop longWaits; do
+    awk -v fn=":fn_$fn" '/^:fn_/ { active=($0==fn) }
+        active && /^@rt_view_i64$/ { count++ } END { exit count==0 }' town.obj
+done
+am loops "$root/examples/town/Town.am" > town.loops
+[ "$(grep -c ': native integer loop$' town.loops)" = 4 ]
+[ "$(am run "$root/examples/town/Town.am" | sed -n 2p)" = 'Meals sold per day [29488,29800,29519,29292,29077,28792,28779]' ]
+# Each rejected shape names its first reason, and the report is not an error.
+cat > explain.am <<'EOF'
+import std.Arrays
+function a(n:int):int{let i=0;while(i<n){print(i);i+=1;}return i;}
+function b(n:int):int{let s=0;let i=0;while(i<n){if(i>1){let t=i;s+=t;}i+=1;}return s;}
+function c(n:int):int{let s=0;let i=0;while(i<n){s=s+i/2;i+=1;}return s;}
+function d(n:int):int{const x=Arrays.filled(9,0);let i=0;while(i<n){x[0]=1;x[1]=1;x[2]=1;x[3]=1;x[4]=1;x[5]=1;x[6]=1;x[7]=1;x[8]=1;i+=1;}return i;}
+function e(n:int):int{let go=true;let i=0;while(go){i+=1;if(i>=n){go=false;}}return i;}
+function f(n:int):int{let s=0;let i=0;while(i<n&&!(s>9||i==7)){s+=i;i+=1;}return s;}
+function main(){print(a(1)+b(3)+c(1)+d(1)+e(2)+f(9));}
+EOF
+am loops explain.am > explain.out
+grep -Fx 'explain.am:2:31: checked loop: calls print' explain.out >/dev/null
+grep -Fx 'explain.am:3:39: checked loop: declares t inside an if statement' explain.out >/dev/null
+grep -Fx 'explain.am:4:39: checked loop: divides with /, which produces a number rather than an integer' explain.out >/dev/null
+grep -Fx 'explain.am:5:58: checked loop: writes to buffers in more than 8 places' explain.out >/dev/null
+grep -Fx 'explain.am:6:43: checked loop: tests the boolean go instead of an integer comparison' explain.out >/dev/null
+grep -Fx 'explain.am:7:39: native integer loop' explain.out >/dev/null
+[ "$(am run explain.am)" = '0
+16' ]
 echo 'Integer loop selection and checked replay passed'
 
 

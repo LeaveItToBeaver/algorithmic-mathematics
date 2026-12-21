@@ -18,10 +18,11 @@ Move @ with WASD, light all three stars and reach the right gate within 40 turns
 ./am check examples/arena/simulate.am --strict
 ./am build examples/arena/simulate.am simulation
 ./simulation
+./am loops examples/town/Town.am
 ./am run examples/hello.am Jason
 ```
 
-The default simulation advances 4,096 bodies for 144 ticks and prints checksum 3224072085804. Pass body and tick counts as arguments to change the workload. The compiled executable can run by itself on a compatible host. Builds require a new output path.
+`am loops` shows which loops run as native integer loops and the first reason each other loop stays on the checked path. The default simulation advances 4,096 bodies for 144 ticks and prints checksum 3224072085804. Pass body and tick counts as arguments to change the workload. The compiled executable can run by itself on a compatible host. Builds require a new output path.
 
 ## Verify the SDK
 

@@ -1657,13 +1657,79 @@ return "firstIndex";
 }
 }
 
-function am_IntegerLoop(v_names,v_locals,v_writes,v_views,v_stores,v_nodes) {
-return $record({$type:"IntegerLoop",$writable:{am_stores:"Z",am_nodes:"Z"},am_names:v_names,am_locals:v_locals,am_writes:v_writes,am_views:v_views,am_stores:v_stores,am_nodes:v_nodes});
+function am_IntegerLoop(v_names,v_locals,v_writes,v_views,v_stores,v_nodes,v_reason) {
+return $record({$type:"IntegerLoop",$writable:{am_stores:"Z",am_nodes:"Z",am_reason:"String"},am_names:v_names,am_locals:v_locals,am_writes:v_writes,am_views:v_views,am_stores:v_stores,am_nodes:v_nodes,am_reason:v_reason});
 }
 
 function am_newIntegerLoop(){
 {
-return am_IntegerLoop(am_list(),am_list(),am_list(),am_list(),0,0);
+return am_IntegerLoop(am_list(),am_list(),am_list(),am_list(),0,0,"");
+}
+}
+
+function am_loopReject(v_plan,v_reason){
+{
+if (($get(v_plan,"reason")==="")) {
+$set(v_plan,"reason",v_reason);
+}
+return false;
+}
+}
+
+function am_loopType(v_ty){
+{
+if ((v_ty==="Z")) {
+return "int";
+}
+if ((v_ty==="N")) {
+return "uint";
+}
+if ((v_ty==="Bool")) {
+return "boolean";
+}
+if ((v_ty==="String")) {
+return "string";
+}
+if ((v_ty==="Number")) {
+return "number";
+}
+if (am_typedList(v_ty)) {
+return (("Array<"+am_loopType(am_element(v_ty)))+">");
+}
+return $check(v_ty,"String","return");
+}
+}
+
+function am_loopCallee(v_e){
+{
+let v_id = $get(v_e,"value");
+if ((am_slice(v_id,0,4)==="std$")) {
+v_id = am_slice(v_id,4,am_len(v_id));
+}
+let v_shown = "";
+let v_i = 0;
+while ((v_i<am_len(v_id))) {
+if (($at(v_id,v_i)==="$")) {
+v_shown = (v_shown+".");
+}
+else {
+v_shown = $check($dynamic("+",v_shown,$at(v_id,v_i)),"String","shown");
+}
+v_i = $int((v_i+1));
+}
+return v_shown;
+}
+}
+
+function am_loopDivides(v_e){
+{
+if (($get(v_e,"kind")==="binary")) {
+return ((($get(v_e,"value")==="/")||am_loopDivides($at($get(v_e,"args"),0)))||am_loopDivides($at($get(v_e,"args"),1)));
+}
+if ((($get(v_e,"kind")==="unary")||($get(v_e,"kind")==="check"))) {
+return am_loopDivides($at($get(v_e,"args"),0));
+}
+return false;
 }
 }
 
@@ -1683,18 +1749,27 @@ return ((($get(v_e,"kind")==="literal")&&($get(v_e,"ty")==="Z"))&&((am_len($get(
 
 function am_loopView(v_plan,v_owner){
 {
-if ((($get(v_owner,"kind")!=="var")||(!am_contains(am_list("IntBuffer","List:Z","List:N"),$get(v_owner,"ty"))))) {
-return false;
+if (($get(v_owner,"kind")!=="var")) {
+return am_loopReject(v_plan,"indexes an expression instead of a named buffer or list");
+}
+if ((!am_contains(am_list("IntBuffer","List:Z","List:N"),$get(v_owner,"ty")))) {
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+","indexes ",$get(v_owner,"value")),", an "),am_loopType($get(v_owner,"ty")))," rather than an IntBuffer or integer array"));
 }
 let v_i = 0;
 while ((v_i<am_len($get(v_plan,"views")))) {
 if (($get($at($get(v_plan,"views"),v_i),"value")===$get(v_owner,"value"))) {
-return ($get($at($get(v_plan,"views"),v_i),"ty")===$get(v_owner,"ty"));
+if (($get($at($get(v_plan,"views"),v_i),"ty")===$get(v_owner,"ty"))) {
+return true;
+}
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+","uses ",$get(v_owner,"value"))," with two different types"));
 }
 v_i = $int((v_i+1));
 }
 am_push($check($get(v_plan,"views"),"List","push.arg1"),v_owner);
-return (am_len($get(v_plan,"views"))<=8);
+if ((am_len($get(v_plan,"views"))<=8)) {
+return true;
+}
+return am_loopReject(v_plan,"uses more than 8 buffers or lists");
 }
 }
 
@@ -1702,13 +1777,19 @@ function am_loopOperand(v_plan,v_e){
 {
 $set(v_plan,"nodes",$dynamic("+",$get(v_plan,"nodes"),1));
 if (($check($get(v_plan,"nodes"),"Number",">")>64)) {
-return false;
+return am_loopReject(v_plan,"has more than 64 operations in its expressions");
 }
 if ((($get(v_e,"kind")==="check")&&(am_integer($get(v_e,"ty"))||($get(v_e,"ty")==="Number")))) {
 return am_loopOperand(v_plan,$at($get(v_e,"args"),0));
 }
+if ((($get(v_e,"kind")==="call")&&($get(v_e,"value")!=="len"))) {
+return am_loopReject(v_plan,("calls "+am_loopCallee(v_e)));
+}
 if ((!am_integer($get(v_e,"ty")))) {
-return false;
+if (am_loopDivides(v_e)) {
+return am_loopReject(v_plan,"divides with /, which produces a number rather than an integer");
+}
+return am_loopReject(v_plan,(("uses a "+am_loopType($get(v_e,"ty")))+" value"));
 }
 if (am_matchesNode(v_e,"call","len")) {
 return am_loopView(v_plan,$at($get(v_e,"args"),0));
@@ -1721,12 +1802,24 @@ am_loopName(v_plan,$get(v_e,"value"));
 return true;
 }
 if (($get(v_e,"kind")==="literal")) {
-return am_wordLiteral(v_e);
+if (am_wordLiteral(v_e)) {
+return true;
+}
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+","uses the literal ",$get(v_e,"value")),", which is larger than 4294967295"));
 }
 if ((($get(v_e,"kind")==="unary")&&($get(v_e,"value")==="-"))) {
 return am_loopOperand(v_plan,$at($get(v_e,"args"),0));
 }
-return (((($get(v_e,"kind")==="binary")&&am_contains(am_list("+","-","*","%"),$get(v_e,"value")))&&am_loopOperand(v_plan,$at($get(v_e,"args"),0)))&&am_loopOperand(v_plan,$at($get(v_e,"args"),1)));
+if ((($get(v_e,"kind")==="binary")&&am_contains(am_list("+","-","*","%"),$get(v_e,"value")))) {
+return (am_loopOperand(v_plan,$at($get(v_e,"args"),0))&&am_loopOperand(v_plan,$at($get(v_e,"args"),1)));
+}
+if (($get(v_e,"kind")==="host")) {
+return am_loopReject(v_plan,("calls "+am_loopCallee(v_e)));
+}
+if ((($get(v_e,"kind")==="binary")||($get(v_e,"kind")==="unary"))) {
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+","uses the ",$get(v_e,"value"))," operator on integers"));
+}
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+","uses a ",$get(v_e,"kind"))," expression"));
 }
 }
 
@@ -1741,16 +1834,75 @@ am_push($check($get(v_plan,"locals"),"List","push.arg1"),"$index");
 return am_loopStore(v_plan,$at($get(v_e,"args"),1));
 }
 if (((!am_matchesNode(v_e,"host","setInt"))||($get($at($get(v_e,"args"),0),"ty")!=="IntBuffer"))) {
-return false;
+if ((($get(v_e,"kind")==="call")||($get(v_e,"kind")==="host"))) {
+return am_loopReject(v_plan,("calls "+am_loopCallee(v_e)));
+}
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+","evaluates a ",$get(v_e,"kind"))," expression for its effects"));
 }
 $set(v_plan,"stores",$dynamic("+",$get(v_plan,"stores"),1));
-return (((($check($get(v_plan,"stores"),"Number","<=")<=8)&&am_loopView(v_plan,$at($get(v_e,"args"),0)))&&am_loopOperand(v_plan,$at($get(v_e,"args"),1)))&&am_loopOperand(v_plan,$at($get(v_e,"args"),2)));
+if (($check($get(v_plan,"stores"),"Number",">")>8)) {
+return am_loopReject(v_plan,"writes to buffers in more than 8 places");
+}
+return ((am_loopView(v_plan,$at($get(v_e,"args"),0))&&am_loopOperand(v_plan,$at($get(v_e,"args"),1)))&&am_loopOperand(v_plan,$at($get(v_e,"args"),2)));
 }
 }
 
 function am_loopCondition(v_plan,v_condition){
 {
-return (((($get(v_condition,"kind")==="binary")&&am_contains(am_list("<","<=",">",">=","==","!="),$get(v_condition,"value")))&&am_loopOperand(v_plan,$at($get(v_condition,"args"),0)))&&am_loopOperand(v_plan,$at($get(v_condition,"args"),1)));
+if ((($get(v_condition,"kind")==="binary")&&(($get(v_condition,"value")==="&&")||($get(v_condition,"value")==="||")))) {
+return (am_loopCondition(v_plan,$at($get(v_condition,"args"),0))&&am_loopCondition(v_plan,$at($get(v_condition,"args"),1)));
+}
+if ((($get(v_condition,"kind")==="unary")&&($get(v_condition,"value")==="!"))) {
+return am_loopCondition(v_plan,$at($get(v_condition,"args"),0));
+}
+if ((($get(v_condition,"kind")==="binary")&&am_contains(am_list("<","<=",">",">=","==","!="),$get(v_condition,"value")))) {
+return (am_loopOperand(v_plan,$at($get(v_condition,"args"),0))&&am_loopOperand(v_plan,$at($get(v_condition,"args"),1)));
+}
+if (($get(v_condition,"kind")==="var")) {
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+","tests the boolean ",$get(v_condition,"value"))," instead of an integer comparison"));
+}
+if ((($get(v_condition,"kind")==="call")||($get(v_condition,"kind")==="host"))) {
+return am_loopReject(v_plan,("calls "+am_loopCallee(v_condition)));
+}
+return am_loopReject(v_plan,"has a condition that is not built from integer comparisons");
+}
+}
+
+function am_loopStatementName(v_kind){
+{
+if ((v_kind==="while")) {
+return "a nested while loop";
+}
+if ((v_kind==="for")) {
+return "a nested for loop";
+}
+if ((v_kind==="return")) {
+return "a return statement";
+}
+if ((v_kind==="set")) {
+return "a record field write";
+}
+return $check($dynamic("+",$dynamic("+","a ",v_kind)," statement"),"String","return");
+}
+}
+
+function am_loopAssign(v_plan,v_line){
+{
+if ((!am_integer($get(v_line,"ty")))) {
+return am_loopReject(v_plan,$dynamic("+",(("stores a "+am_loopType($get(v_line,"ty")))+" in "),$get(v_line,"value")));
+}
+if ((!am_loopOperand(v_plan,$at($get(v_line,"args"),0)))) {
+return false;
+}
+const v_id = $get(v_line,"value");
+am_loopName(v_plan,v_id);
+if (($get(v_line,"kind")!=="assign")) {
+am_push($check($get(v_plan,"locals"),"List","push.arg1"),v_id);
+}
+if (((!am_contains($get(v_plan,"locals"),v_id))&&(!am_contains($get(v_plan,"writes"),v_id)))) {
+am_push($check($get(v_plan,"writes"),"List","push.arg1"),v_id);
+}
+return true;
 }
 }
 
@@ -1765,25 +1917,29 @@ return false;
 }
 }
 else {
-if ((($get(v_line,"kind")==="eval")&&$check(v_declarations,"Bool","&&"))) {
+if (($get(v_line,"kind")==="eval")) {
 if ((!am_loopStore(v_plan,$at($get(v_line,"args"),0)))) {
 return false;
 }
 }
 else {
-if ((($get(v_line,"kind")!=="assign")&&(!($check(v_declarations,"Bool","&&")&&(($get(v_line,"kind")==="let")||($get(v_line,"kind")==="const")))))) {
+if ((($get(v_line,"kind")==="let")||($get(v_line,"kind")==="const"))) {
+if ((!$check(v_declarations,"Bool","!"))) {
+return am_loopReject(v_plan,$dynamic("+",$dynamic("+","declares ",$get(v_line,"value"))," inside an if statement"));
+}
+if ((!am_loopAssign(v_plan,v_line))) {
 return false;
 }
-if (((!am_integer($get(v_line,"ty")))||(!am_loopOperand(v_plan,$at($get(v_line,"args"),0))))) {
+}
+else {
+if (($get(v_line,"kind")==="assign")) {
+if ((!am_loopAssign(v_plan,v_line))) {
 return false;
 }
-const v_id = $get(v_line,"value");
-am_loopName(v_plan,v_id);
-if (($get(v_line,"kind")!=="assign")) {
-am_push($check($get(v_plan,"locals"),"List","push.arg1"),v_id);
 }
-if (((!am_contains($get(v_plan,"locals"),v_id))&&(!am_contains($get(v_plan,"writes"),v_id)))) {
-am_push($check($get(v_plan,"writes"),"List","push.arg1"),v_id);
+else {
+return am_loopReject(v_plan,("contains "+am_loopStatementName($get(v_line,"kind"))));
+}
 }
 }
 }
@@ -1795,7 +1951,133 @@ return true;
 
 function am_integerLoop(v_plan,v_condition,v_body){
 {
-return (((am_loopCondition(v_plan,v_condition)&&am_loopStatements(v_plan,v_body,true))&&(am_len($get(v_plan,"writes"))>0))&&(am_len($get(v_plan,"names"))<=16));
+if (((!am_loopCondition(v_plan,v_condition))||(!am_loopStatements(v_plan,v_body,true)))) {
+return false;
+}
+if ((am_len($get(v_plan,"writes"))===0)) {
+return am_loopReject(v_plan,"does not update an integer variable declared outside the loop");
+}
+if ((am_len($get(v_plan,"names"))>16)) {
+return am_loopReject(v_plan,"uses more than 16 integer variables");
+}
+return true;
+}
+}
+
+function am_forLoopShape(v_item,v_data,v_index){
+{
+const v_here = $get(v_item,"offset");
+const v_xs = am_Expr($uint(v_here,"Expr.offset"),"var",$check($get($at($get(v_item,"args"),0),"ty"),"String","Expr.ty"),$check(v_data,"String","Expr.value"),am_list());
+const v_cursor = am_Expr($uint(v_here,"Expr.offset"),"var","Z",$check(v_index,"String","Expr.value"),am_list());
+const v_size = am_Expr($uint(v_here,"Expr.offset"),"call","N","len",am_list(v_xs));
+const v_condition = am_Expr($uint(v_here,"Expr.offset"),"binary","Bool","<",am_list(v_cursor,v_size));
+const v_readItem = am_Expr($uint(v_here,"Expr.offset"),"at",$check($get(v_item,"ty"),"String","Expr.ty"),"",am_list(v_xs,v_cursor));
+const v_body = am_list(am_Expr($uint(v_here,"Expr.offset"),"const",$check($get(v_item,"ty"),"String","Expr.ty"),$check($get(v_item,"value"),"String","Expr.value"),am_list(v_readItem)));
+let v_i = 0;
+while ((v_i<am_len($at($get(v_item,"args"),1)))) {
+am_push(v_body,$at($at($get(v_item,"args"),1),v_i));
+v_i = $int((v_i+1));
+}
+const v_one = am_Expr($uint(v_here,"Expr.offset"),"literal","Z","1",am_list());
+const v_next = am_Expr($uint(v_here,"Expr.offset"),"binary","Z","+",am_list(v_cursor,v_one));
+am_push(v_body,am_Expr($uint(v_here,"Expr.offset"),"assign","Z",$check(v_index,"String","Expr.value"),am_list(v_next)));
+return am_list(v_condition,v_body);
+}
+}
+
+function am_forLoopEligible(v_item){
+{
+return (am_typedList($get($at($get(v_item,"args"),0),"ty"))&&am_integer($get(v_item,"ty")));
+}
+}
+
+function am_loopPlace(v_source,v_offset){
+{
+let v_line = 1;
+let v_start = 0;
+let v_i = 0;
+while (((v_i<$check(v_offset,"Number","<"))&&(v_i<am_len(v_source)))) {
+if (($at(v_source,v_i)==="\n")) {
+v_line = $int((v_line+1));
+v_start = $int((v_i+1));
+}
+v_i = $int((v_i+1));
+}
+return ((am_text(v_line)+":")+am_text($dynamic("+",$dynamic("-",$check(v_offset,"Number","-"),v_start),1)));
+}
+}
+
+function am_loopVerdict(v_lines,v_path,v_source,v_item,v_plan,v_fast){
+{
+let v_verdict = "native integer loop";
+if ((!$check(v_fast,"Bool","!"))) {
+v_verdict = $check($dynamic("+","checked loop: ",$get(v_plan,"reason")),"String","verdict");
+}
+am_push($check(v_lines,"List","push.arg1"),$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_path,":"),am_loopPlace(v_source,$get(v_item,"offset"))),": "),v_verdict));
+}
+}
+
+function am_reportLoops(v_lines,v_path,v_source,v_body){
+{
+let v_i = 0;
+while ((v_i<am_len(v_body))) {
+const v_item = $at(v_body,v_i);
+if (($get(v_item,"kind")==="while")) {
+const v_plan = am_newIntegerLoop();
+am_loopVerdict(v_lines,v_path,v_source,v_item,v_plan,am_integerLoop(v_plan,$at($get(v_item,"args"),0),$at($get(v_item,"args"),1)));
+am_reportLoops(v_lines,v_path,v_source,$at($get(v_item,"args"),1));
+}
+else {
+if (($get(v_item,"kind")==="for")) {
+const v_plan = am_newIntegerLoop();
+let v_fast = false;
+if (am_forLoopEligible(v_item)) {
+const v_shape = am_forLoopShape(v_item,"$data","$index");
+v_fast = am_integerLoop(v_plan,$at(v_shape,0),$at(v_shape,1));
+}
+else {
+am_loopReject(v_plan,(("iterates over "+am_loopType($get($at($get(v_item,"args"),0),"ty")))+" rather than an integer array"));
+}
+am_loopVerdict(v_lines,v_path,v_source,v_item,v_plan,v_fast);
+am_reportLoops(v_lines,v_path,v_source,$at($get(v_item,"args"),1));
+}
+else {
+if (($get(v_item,"kind")==="if")) {
+am_reportLoops(v_lines,v_path,v_source,$at($get(v_item,"args"),1));
+am_reportLoops(v_lines,v_path,v_source,$at($get(v_item,"args"),2));
+}
+}
+}
+v_i = $int((v_i+1));
+}
+}
+}
+
+function am_loopReport(v_program){
+{
+const v_lines = am_list();
+const v_paths = am_list();
+const v_sources = am_list();
+let v_i = 0;
+while ((v_i<am_len($get(v_program,"functions")))) {
+const v_f = $at($get(v_program,"functions"),v_i);
+if ((am_slice($get(v_f,"name"),0,4)!=="std$")) {
+let v_k = 0;
+while (((v_k<am_len(v_paths))&&($at(v_paths,v_k)!==$get(v_f,"path")))) {
+v_k = $int((v_k+1));
+}
+if ((v_k===am_len(v_paths))) {
+am_push(v_paths,$get(v_f,"path"));
+am_push(v_sources,am_read($check($get(v_f,"path"),"String","read.arg1")));
+}
+am_reportLoops(v_lines,$get(v_f,"path"),$at(v_sources,v_k),$get(v_f,"body"));
+}
+v_i = $int((v_i+1));
+}
+if ((am_len(v_lines)===0)) {
+return "No loops found.";
+}
+return am_join(v_lines,"\n");
 }
 }
 
@@ -2653,22 +2935,8 @@ am_fail($check($dynamic("+","x64 expression ",v_k),"String","fail.arg1"));
 
 function am_xIntegerFor(v_c,v_item,v_data,v_index,v_end){
 {
-const v_here = $get(v_item,"offset");
-const v_xs = am_Expr($uint(v_here,"Expr.offset"),"var",$check($get($at($get(v_item,"args"),0),"ty"),"String","Expr.ty"),$check(v_data,"String","Expr.value"),am_list());
-const v_cursor = am_Expr($uint(v_here,"Expr.offset"),"var","Z",$check(v_index,"String","Expr.value"),am_list());
-const v_size = am_Expr($uint(v_here,"Expr.offset"),"call","N","len",am_list(v_xs));
-const v_condition = am_Expr($uint(v_here,"Expr.offset"),"binary","Bool","<",am_list(v_cursor,v_size));
-const v_readItem = am_Expr($uint(v_here,"Expr.offset"),"at",$check($get(v_item,"ty"),"String","Expr.ty"),"",am_list(v_xs,v_cursor));
-const v_body = am_list(am_Expr($uint(v_here,"Expr.offset"),"const",$check($get(v_item,"ty"),"String","Expr.ty"),$check($get(v_item,"value"),"String","Expr.value"),am_list(v_readItem)));
-let v_i = 0;
-while ((v_i<am_len($at($get(v_item,"args"),1)))) {
-am_push(v_body,$at($at($get(v_item,"args"),1),v_i));
-v_i = $int((v_i+1));
-}
-const v_one = am_Expr($uint(v_here,"Expr.offset"),"literal","Z","1",am_list());
-const v_next = am_Expr($uint(v_here,"Expr.offset"),"binary","Z","+",am_list(v_cursor,v_one));
-am_push(v_body,am_Expr($uint(v_here,"Expr.offset"),"assign","Z",$check(v_index,"String","Expr.value"),am_list(v_next)));
-am_xIntegerLoop(v_c,v_condition,v_body,v_end);
+const v_shape = am_forLoopShape(v_item,v_data,v_index);
+am_xIntegerLoop(v_c,$at(v_shape,0),$at(v_shape,1),v_end);
 }
 }
 
@@ -2759,45 +3027,42 @@ am_xLoopSlot(v_c,v_plan,"488b85",$at($get(v_plan,"writes"),v_i));
 am_xWord(v_c,"488985",$int((am_xSavedStart(v_plan)+v_i)));
 v_i = $int((v_i+1));
 }
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4531db");
 }
 }
 
-function am_xWriteWord(v_c,v_plan,v_e,v_exits){
+function am_xWriteWord(v_c,v_plan,v_e,v_slow){
 {
-const v_slow = $at(v_exits,$int((am_len(v_exits)-1)));
 if (($get(v_e,"kind")==="letIn")) {
 am_xLoopValue(v_c,v_plan,$at($get(v_e,"args"),0),v_slow);
 am_xLoopSlot(v_c,v_plan,"488985","$index");
-am_xWriteWord(v_c,v_plan,$at($get(v_e,"args"),1),v_exits);
+am_xWriteWord(v_c,v_plan,$at($get(v_e,"args"),1),v_slow);
 return undefined;
 }
-const v_slot = $int((am_xLogStart(v_plan)+$int(($int((am_len(v_exits)-1))*2))));
 am_xCheckedIndex(v_c,v_plan,$get(v_e,"args"),v_slow);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"488d0cc151");
 am_xLoopValue(v_c,v_plan,$at($get(v_e,"args"),2),v_slow);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"59488b11");
-am_xWord(v_c,"48898d",v_slot);
-am_xWord(v_c,"488995",$int((v_slot+1)));
-am_push($check($get(v_c,"lines"),"List","push.arg1"),"488901");
-am_push($check(v_exits,"List","push.arg1"),am_xLabel(v_c));
+am_xWord(v_c,"4a898c1d",am_xLogStart(v_plan));
+am_xWord(v_c,"4a89941d",$int((am_xLogStart(v_plan)+1)));
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4983c310488901");
 }
 }
 
-function am_xRollback(v_c,v_plan,v_exits){
+function am_xRollback(v_c,v_plan,v_retry){
 {
-if ((am_len(v_exits)!==$dynamic("+",$get(v_plan,"stores"),1))) {
-am_fail("inconsistent integer store plan");
-}
-let v_i = $get(v_plan,"stores");
-while (($check(v_i,"Number",">")>0)) {
-am_xMark(v_c,$at(v_exits,$check(v_i,"Number","index")));
-v_i = $dynamic("-",$check(v_i,"Number","-"),1);
-const v_slot = $dynamic("+",am_xLogStart(v_plan),$dynamic("*",2,$check(v_i,"Number","*")));
-am_xWord(v_c,"488b8d",v_slot);
-am_xWord(v_c,"488b95",$dynamic("+",v_slot,1));
+const v_again = am_xLabel(v_c);
+const v_done = am_xLabel(v_c);
+am_xMark(v_c,v_retry);
+am_xMark(v_c,v_again);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4d85db");
+am_xJump(v_c,"0f84",v_done);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4983eb10");
+am_xWord(v_c,"4a8b8c1d",am_xLogStart(v_plan));
+am_xWord(v_c,"4a8b941d",$int((am_xLogStart(v_plan)+1)));
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"488911");
-}
-am_xMark(v_c,$at(v_exits,0));
+am_xJump(v_c,"e9",v_again);
+am_xMark(v_c,v_done);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"4889ec");
 am_xBoxWrites(v_c,v_plan,true);
 }
@@ -2930,33 +3195,82 @@ return "0f84";
 }
 }
 
-function am_xLoopGuard(v_c,v_plan,v_condition,v_slow,v_other){
+function am_xLoopHolds(v_op){
 {
-am_xLoopPair(v_c,v_plan,$get(v_condition,"args"),v_slow);
-am_push($check($get(v_c,"lines"),"List","push.arg1"),"4839c8");
-am_xJump(v_c,am_xLoopExit($get(v_condition,"value")),v_other);
+if ((v_op==="<")) {
+return "0f8c";
+}
+if ((v_op==="<=")) {
+return "0f8e";
+}
+if ((v_op===">")) {
+return "0f8f";
+}
+if ((v_op===">=")) {
+return "0f8d";
+}
+if ((v_op==="==")) {
+return "0f84";
+}
+return "0f85";
 }
 }
 
-function am_xLoopBlock(v_c,v_plan,v_body,v_exits){
+function am_xLoopBranch(v_c,v_plan,v_e,v_slow,v_target,v_when){
+{
+if (($get(v_e,"kind")==="unary")) {
+am_xLoopBranch(v_c,v_plan,$at($get(v_e,"args"),0),v_slow,v_target,(!$check(v_when,"Bool","!")));
+return undefined;
+}
+if ((($get(v_e,"value")==="&&")||($get(v_e,"value")==="||"))) {
+const v_decisive = ($get(v_e,"value")==="||");
+if ((v_when===v_decisive)) {
+am_xLoopBranch(v_c,v_plan,$at($get(v_e,"args"),0),v_slow,v_target,v_when);
+am_xLoopBranch(v_c,v_plan,$at($get(v_e,"args"),1),v_slow,v_target,v_when);
+}
+else {
+const v_skip = am_xLabel(v_c);
+am_xLoopBranch(v_c,v_plan,$at($get(v_e,"args"),0),v_slow,v_skip,v_decisive);
+am_xLoopBranch(v_c,v_plan,$at($get(v_e,"args"),1),v_slow,v_target,v_when);
+am_xMark(v_c,v_skip);
+}
+return undefined;
+}
+am_xLoopPair(v_c,v_plan,$get(v_e,"args"),v_slow);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4839c8");
+if ($check(v_when,"Bool","if")) {
+am_xJump(v_c,am_xLoopHolds($get(v_e,"value")),v_target);
+}
+else {
+am_xJump(v_c,am_xLoopExit($get(v_e,"value")),v_target);
+}
+}
+}
+
+function am_xLoopGuard(v_c,v_plan,v_condition,v_slow,v_other){
+{
+am_xLoopBranch(v_c,v_plan,v_condition,v_slow,v_other,false);
+}
+}
+
+function am_xLoopBlock(v_c,v_plan,v_body,v_slow){
 {
 let v_i = 0;
 while ((v_i<am_len(v_body))) {
 const v_line = $at(v_body,v_i);
-const v_slow = $at(v_exits,$int((am_len(v_exits)-1)));
 if (($get(v_line,"kind")==="if")) {
 const v_other = am_xLabel(v_c);
 const v_done = am_xLabel(v_c);
 am_xLoopGuard(v_c,v_plan,$at($get(v_line,"args"),0),v_slow,v_other);
-am_xLoopBlock(v_c,v_plan,$at($get(v_line,"args"),1),v_exits);
+am_xLoopBlock(v_c,v_plan,$at($get(v_line,"args"),1),v_slow);
 am_xJump(v_c,"e9",v_done);
 am_xMark(v_c,v_other);
-am_xLoopBlock(v_c,v_plan,$at($get(v_line,"args"),2),v_exits);
+am_xLoopBlock(v_c,v_plan,$at($get(v_line,"args"),2),v_slow);
 am_xMark(v_c,v_done);
 }
 else {
 if (($get(v_line,"kind")==="eval")) {
-am_xWriteWord(v_c,v_plan,$at($get(v_line,"args"),0),v_exits);
+am_xWriteWord(v_c,v_plan,$at($get(v_line,"args"),0),v_slow);
 }
 else {
 am_xLoopValue(v_c,v_plan,$at($get(v_line,"args"),0),v_slow);
@@ -3023,21 +3337,20 @@ let v_retry = v_slow;
 if (($get(v_plan,"stores")>0)) {
 v_retry = am_xLabel(v_c);
 }
-const v_exits = am_list(v_retry);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"49b8ffffffffffff1f0049b9feffffffffff3f00");
 am_xMark(v_c,v_header);
 if (($get(v_plan,"stores")>0)) {
 am_xCheckpoint(v_c,v_plan);
 }
 am_xLoopGuard(v_c,v_plan,v_condition,v_retry,v_commit);
-am_xLoopBlock(v_c,v_plan,v_body,v_exits);
+am_xLoopBlock(v_c,v_plan,v_body,v_retry);
 am_xJump(v_c,"e9",v_header);
 am_xMark(v_c,v_commit);
 am_xBoxWrites(v_c,v_plan,false);
 am_xLoopRestore(v_c,v_bytes);
 am_xJump(v_c,"e9",v_end);
 if (($get(v_plan,"stores")>0)) {
-am_xRollback(v_c,v_plan,v_exits);
+am_xRollback(v_c,v_plan,v_retry);
 }
 am_xMark(v_c,v_slow);
 am_xLoopRestore(v_c,v_bytes);
@@ -3292,6 +3605,9 @@ am_checkStrict(v_program);
 }
 if (((v_mode==="ir")||(v_mode==="ir-strict"))) {
 return am_encode(v_program);
+}
+if ((v_mode==="loops")) {
+return am_loopReport(v_program);
 }
 if (am_contains(am_list("x64","x64-test","x64-check","x64-strict"),v_mode)) {
 return am_xProgram(v_program,v_mode);

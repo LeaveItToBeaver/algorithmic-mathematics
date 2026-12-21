@@ -24,8 +24,8 @@ AMLANG_SDK="$sdk" node --test tests/stdlib.test.cjs
     "${CXX:-g++}" --version
     uname -sm
 } > "$reports/toolchain.txt"
-for suite in arithmetic motion run ranking; do
-    if [ "$suite" = arithmetic ] || [ "$suite" = motion ]; then
+for suite in arithmetic motion town run ranking; do
+    if [ "$suite" = arithmetic ] || [ "$suite" = motion ] || [ "$suite" = town ]; then
         node "benchmarks/$suite.cjs" "$sdk" > "$reports/$suite.json"
     else
         node "benchmarks/$suite.cjs" > "$reports/$suite.json"
