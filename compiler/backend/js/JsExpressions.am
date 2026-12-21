@@ -15,10 +15,7 @@ function jsValue(e, direct): string {
     const v = e.value;
     const k = e.kind;
     if (k == "empty") { return "undefined"; }
-    if (k == "var") {
-        if (direct && e.ty == "IntBuffer") { return "$view_" + v; }
-        return "v_" + v;
-    }
+    if (k == "var") { return "v_" + v; }
     if (k == "literal") {
         // Decimal integers up to MAX_SAFE_INTEGER are exact JS literals.
         if (e.ty == "Z" && (len(v) > 16 || (len(v) == 16 && v > "9007199254740991"))) {
@@ -38,11 +35,16 @@ function jsValue(e, direct): string {
         if (e.ty == "N") { return "$uint(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
         return "$check(" + jsValue(a[0], direct) + "," + quote(a[1]) + "," + quote(v) + ")";
     }
-    if (k == "host" && direct && v == "intAt") { return "$word(" + jsArgs(a, direct) + ")"; }
-    if (k == "host" && direct && v == "setInt") { return "$setWord(" + jsArgs(a, direct) + ")"; }
+    // In a direct loop every buffer read, write or length names a view. Other
+    // uses, such as appending, still pass the buffer itself.
+    if (k == "host" && direct && v == "intAt") { return "$word($view_" + a[0].value + "," + jsValue(a[1], direct) + ")"; }
+    if (k == "host" && direct && v == "setInt") {
+        return "$setWord($view_" + a[0].value + "," + jsValue(a[1], direct) + "," + jsValue(a[2], direct) + ")";
+    }
     if (k == "host") { return "$sys." + v + "(" + jsArgs(a, direct) + ")"; }
     if (k == "call") {
-        if (v == "len" && (typedList(a[0].ty) || a[0].ty == "String" || (direct && a[0].ty == "IntBuffer"))) {
+        if (v == "len" && direct && a[0].ty == "IntBuffer") { return "$view_" + a[0].value + ".length"; }
+        if (v == "len" && (typedList(a[0].ty) || a[0].ty == "String")) {
             return "(" + jsValue(a[0], direct) + ").length";
         }
         return "am_" + v + "(" + jsArgs(a, direct) + ")";

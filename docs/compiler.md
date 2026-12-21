@@ -193,7 +193,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
 | Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |
 | Import resolution and the two passes across source files | [Modules.am](../compiler/frontend/Modules.am) |
-| Integer loops and indexed storage | [IntegerLoops.am](../compiler/analysis/IntegerLoops.am), [X64Integers.am](../compiler/backend/x64/X64Integers.am), [X64Buffers.am](../compiler/backend/x64/X64Buffers.am) |
+| Integer loops and indexed storage | [IntegerLoops.am](../compiler/analysis/IntegerLoops.am), [X64Integers.am](../compiler/backend/x64/X64Integers.am), [X64Buffers.am](../compiler/backend/x64/X64Buffers.am), [X64Regions.am](../compiler/backend/x64/X64Regions.am) |
 | `am loops` report | [LoopReport.am](../compiler/analysis/LoopReport.am) |
 | Recognition of optimizable search loops | [Scans.am](../compiler/analysis/Scans.am) |
 | JavaScript generation | [JsExpressions.am](../compiler/backend/js/JsExpressions.am), [JsStatements.am](../compiler/backend/js/JsStatements.am), [JsFunctions.am](../compiler/backend/js/JsFunctions.am) |

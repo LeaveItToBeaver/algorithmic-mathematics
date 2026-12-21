@@ -46,6 +46,7 @@ function xFunction(c, f) {
     push(c.lines, "55"); // push rbp
     xOp(c, "enter");
     while (len(c.slots) > 0) { pop(c.slots); }
+    while (len(c.resumes) > 0) { pop(c.resumes); }
     let i = len(f.params);
     while (i > 0) {
         i = i - 1;
@@ -68,7 +69,7 @@ function xFunction(c, f) {
     push(c.lines, "5dc3"); // pop rbp, ret
 }
 function xProgram(program, mode): string {
-    const c = XCode(list("AM64-1"), list(), program.functions, 0);
+    const c = XCode(list("AM64-1"), list(), program.functions, list(), 0);
     let i = 0;
     if (mode == "x64-test") {
         push(c.lines, "55");

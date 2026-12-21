@@ -1,10 +1,70 @@
 // Every expression leaves one value. Statements consume it unless returning.
+// A statement inside a native region starts at its resume label, if the
+// region emitted one, and a nested loop's label marks its header.
+function xFindResume(c, node): string {
+    let i = 0;
+    while (i < len(c.resumes)) {
+        if (c.resumes[i] == node) { return c.resumes[i + 1]; }
+        i = i + 2;
+    }
+    return "";
+}
+function xResume(c, node): string {
+    let label = xFindResume(c, node);
+    if (label == "") {
+        label = xLabel(c);
+        push(c.resumes, node);
+        push(c.resumes, label);
+    }
+    return label;
+}
+function xResumeHere(c, node) {
+    const label = xFindResume(c, node);
+    if (label != "") { xMark(c, label); }
+}
 function xBlock(c, nodes, exitLabel) {
     let i = 0;
     while (i < len(nodes)) {
+        if (nodes[i].kind != "while") { xResumeHere(c, nodes[i]); }
         xStatement(c, nodes[i], exitLabel);
         i = i + 1;
     }
+}
+// Reuse the hidden slots of a for loop over an integer list. Even an
+// expression such as slice(values, lo, hi) has been evaluated exactly once.
+function xFor(c, item, exitLabel) {
+    const start = xLabel(c);
+    const end = xLabel(c);
+    const data = start + ".data";
+    const index = start + ".index";
+    xExpr(c, item.args[0]);
+    xSlot(c, "store", data);
+    xInt(c, "box_i64", 0);
+    xSlot(c, "store", index);
+    let shape = list();
+    if (forLoopEligible(item)) {
+        shape = forLoopShape(item, data, index);
+        xIntegerLoop(c, shape[0], shape[1], start, end);
+    }
+    xMark(c, start);
+    xSlot(c, "load", index);
+    xSlot(c, "load", data);
+    xOp(c, "len");
+    xString(c, "binary", "<");
+    xBranch(c, end, false);
+    if (len(shape) > 0) { xResumeHere(c, shape[1][0]); }
+    xSlot(c, "load", data);
+    xSlot(c, "load", index);
+    xOp(c, "at");
+    xSlot(c, "store", item.value);
+    xBlock(c, item.args[1], exitLabel);
+    if (len(shape) > 0) { xResumeHere(c, shape[1][len(shape[1]) - 1]); }
+    xSlot(c, "load", index);
+    xInt(c, "box_i64", 1);
+    xString(c, "checked", "+");
+    xSlot(c, "store", index);
+    xJump(c, "e9", start);
+    xMark(c, end);
 }
 function xStatement(c, item, exitLabel) {
     const k = item.kind;
@@ -21,9 +81,10 @@ function xStatement(c, item, exitLabel) {
         xBlock(c, a[2], exitLabel);
         xMark(c, done);
     } else if (k == "while") {
-        const start = xLabel(c);
+        let start = xFindResume(c, item);
+        if (start == "") { start = xLabel(c); }
         const end = xLabel(c);
-        xIntegerLoop(c, a[0], a[1], end);
+        xIntegerLoop(c, a[0], a[1], start, end);
         xMark(c, start);
         xExpr(c, a[0]);
         xBranch(c, end, false);
@@ -31,34 +92,7 @@ function xStatement(c, item, exitLabel) {
         xJump(c, "e9", start);
         xMark(c, end);
     } else if (k == "for") {
-        const start = xLabel(c);
-        const end = xLabel(c);
-        const data = start + ".data";
-        const index = start + ".index";
-        xExpr(c, a[0]);
-        xSlot(c, "store", data);
-        xInt(c, "box_i64", 0);
-        xSlot(c, "store", index);
-        if (typedList(a[0].ty) && integer(item.ty)) {
-            xIntegerFor(c, item, data, index, end);
-        }
-        xMark(c, start);
-        xSlot(c, "load", index);
-        xSlot(c, "load", data);
-        xOp(c, "len");
-        xString(c, "binary", "<");
-        xBranch(c, end, false);
-        xSlot(c, "load", data);
-        xSlot(c, "load", index);
-        xOp(c, "at");
-        xSlot(c, "store", id);
-        xBlock(c, a[1], exitLabel);
-        xSlot(c, "load", index);
-        xInt(c, "box_i64", 1);
-        xString(c, "checked", "+");
-        xSlot(c, "store", index);
-        xJump(c, "e9", start);
-        xMark(c, end);
+        xFor(c, item, exitLabel);
     } else if (k == "set") {
         xSlot(c, "load", id);
         xExpr(c, a[1]);

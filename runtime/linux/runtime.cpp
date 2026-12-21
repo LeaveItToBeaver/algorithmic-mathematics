@@ -80,6 +80,13 @@ static Field& field(const Object& o,const char* key) {
     fail(string("unknown field ")+key);
 }
 
+static Handle& intBuffer(unsigned slot) {
+    auto& frame=frames.back();
+    if (slot>=frame.size()) fail("unbound local");
+    auto handle=get_if<Handle>(&frame[slot]);
+    if (!handle || (*handle)->type!="IntBuffer") fail("expected IntBuffer");
+    return *handle;
+}
 extern "C" {
 void rt_enter() {
     if (frames.size()>=8192) fail("recursion limit exceeded");
@@ -113,6 +120,13 @@ WordView rt_view_i64(unsigned buffer) {
     if (!xs->packed()) fail("expected an integer snapshot");
     return {xs->words.data(),xs->words.size()};
 }
+// A native region appends only to buffers it does not view. It calls this
+// before entering, once per appended and viewed buffer, to rule out aliases.
+int rt_alias_i64(unsigned appended, unsigned viewed) {
+    return intBuffer(appended)==intBuffer(viewed);
+}
+// The word is a safe integer other than negative zero.
+void rt_append_i64(unsigned buffer, int64_t word) { intBuffer(buffer)->words.push_back(word); }
 void rt_drop() { take(); }
 void rt_dup() { Value v=take(); give(v); give(v); }
 void rt_unit() { give(monostate{}); }

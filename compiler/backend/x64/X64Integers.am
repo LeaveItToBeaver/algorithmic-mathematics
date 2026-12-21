@@ -1,8 +1,6 @@
-// Linux AMD64 register convention inside a private integer loop
+// Integer expressions and conditions inside a native region (X64Regions.am).
 // rax = result, rcx = right operand, rdx/rsi = scratch, r8/r9 = range bounds.
-// r11 = undo log fill level in bytes for loops that write buffers.
-// No calls between the loop header and its exit. Read-only loops can restart
-// from scratch. Updating loops can resume from the last iteration boundary.
+// Every check jumps to slow, the stub of the statement being evaluated.
 function xLoopSlot(c, plan, op, id) {
     let i = 0;
     while (i < len(plan.names) && plan.names[i] != id) { i = i + 1; }
@@ -37,6 +35,12 @@ function xLoopValue(c, plan, e, slow) {
     else if (e.kind == "literal") {
         push(c.lines, "b8"); // mov eax,imm32
         push(c.lines, "#" + op);
+    } else if (e.kind == "check" && matchesNode(e.args[0], "binary", "/")) {
+        xLoopQuotient(c, plan, e.args[0].args, slow);
+        if (e.ty == "N") {
+            push(c.lines, "4885c0"); // test rax,rax
+            xJump(c, "0f88", slow);
+        }
     } else if (e.kind == "check") {
         xLoopValue(c, plan, e.args[0], slow);
         if (e.ty == "N") {
@@ -65,6 +69,16 @@ function xLoopValue(c, plan, e, slow) {
             xCheckMagnitude(c, slow);
         }
     }
+}
+// An exact quotient of safe integers is a safe integer. Leave division by
+// zero, a remainder and negative zero (0 / -n) to the checked code.
+function xLoopQuotient(c, plan, args, slow) {
+    xLoopPair(c, plan, args, slow);
+    push(c.lines, "4885c9"); // test rcx,rcx
+    xJump(c, "0f84", slow);
+    push(c.lines, "4889ce489948f7f94885d2"); // mov rsi,rcx (sign source) / cqo / idiv rcx / test rdx,rdx
+    xJump(c, "0f85", slow);
+    xCheckZeroSign(c, slow);
 }
 function xLoopExit(op): string {
     if (op == "<") { return "0f8d"; }
@@ -111,82 +125,4 @@ function xLoopBranch(c, plan, e, slow, target, when) {
 }
 function xLoopGuard(c, plan, condition, slow, other) {
     xLoopBranch(c, plan, condition, slow, other, false);
-}
-function xLoopBlock(c, plan, body, slow) {
-    let i = 0;
-    while (i < len(body)) {
-        const line = body[i];
-        if (line.kind == "if") {
-            const other = xLabel(c);
-            const done = xLabel(c);
-            xLoopGuard(c, plan, line.args[0], slow, other);
-            xLoopBlock(c, plan, line.args[1], slow);
-            xJump(c, "e9", done);
-            xMark(c, other);
-            xLoopBlock(c, plan, line.args[2], slow);
-            xMark(c, done);
-        } else if (line.kind == "eval") {
-            xWriteWord(c, plan, line.args[0], slow);
-        } else {
-            xLoopValue(c, plan, line.args[0], slow);
-            xLoopSlot(c, plan, "488985", line.value);
-        }
-        i = i + 1;
-    }
-}
-function xLoopRestore(c, bytes) {
-    // An exceptional subexpression may have saved outer operands on rsp.
-    push(c.lines, "4889ec4881c4"); // mov rsp,rbp / add rsp,bytes
-    push(c.lines, "#" + text(bytes));
-}
-function xBoxWrites(c, plan, restore) {
-    let i = 0;
-    while (i < len(plan.writes)) {
-        const id = plan.writes[i];
-        if (restore) { xWord(c, "488bbd", xSavedStart(plan) + i); }
-        else { xLoopSlot(c, plan, "488bbd", id); }
-        xOp(c, "box_i64");
-        xSlot(c, "store", id);
-        i = i + 1;
-    }
-}
-function xIntegerLoop(c, condition, body, end) {
-    const plan = newIntegerLoop();
-    if (!integerLoop(plan, condition, body)) { return; }
-    const slow = xLabel(c);
-    const header = xLabel(c);
-    const commit = xLabel(c);
-    // xFunction saves the caller's rbp. Keep the stack 16-byte aligned.
-    const bytes = half(xLoopWords(plan) + 1) * 16;
-    push(c.lines, "4881ec");
-    push(c.lines, "#" + text(bytes));
-    push(c.lines, "4889e5"); // mov rbp,rsp
-    let i = 0;
-    while (i < len(plan.names)) {
-        const id = plan.names[i];
-        if (!contains(plan.locals, id)) {
-            xSlot(c, "load", id);
-            xOp(c, "unbox_i64");
-            push(c.lines, "4883f801"); // cmp rax,1 overflows only for the INT64_MIN sentinel
-            xJump(c, "0f80", slow);
-            xLoopSlot(c, plan, "488985", id);
-        }
-        i = i + 1;
-    }
-    xViews(c, plan);
-    let retry = slow;
-    if (plan.stores > 0) { retry = xLabel(c); }
-    push(c.lines, "49b8ffffffffffff1f0049b9feffffffffff3f00"); // MAX_SAFE_INTEGER and twice that
-    xMark(c, header);
-    if (plan.stores > 0) { xCheckpoint(c, plan); }
-    xLoopGuard(c, plan, condition, retry, commit);
-    xLoopBlock(c, plan, body, retry);
-    xJump(c, "e9", header);
-    xMark(c, commit);
-    xBoxWrites(c, plan, false);
-    xLoopRestore(c, bytes);
-    xJump(c, "e9", end);
-    if (plan.stores > 0) { xRollback(c, plan, retry); }
-    xMark(c, slow);
-    xLoopRestore(c, bytes);
 }

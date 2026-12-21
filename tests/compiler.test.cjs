@@ -253,6 +253,47 @@ test("integer loop reference and fallback agree on Node", () => {
     const file = path.resolve(__dirname, "integer-loops.am");
     assert.match(ok(node(cli,"test",file)), /PASS replayRetainsNegativeZero/);
 });
+test("native regions agree with their checked twins on Node", () => {
+    const file = path.resolve(__dirname, "native-regions.am");
+    const output = ok(node(cli,"test",file));
+    assert.match(output, /6\/6 passed/);
+    assert.match(output, /PASS appendingToAnAliasOfAViewUsesTheCheckedPath/);
+});
+test("a direct Node loop reads views and appends through the buffer itself", () => {
+    fixture("import std.Arrays function main(){const xs=Arrays.range(0,6);const b=Arrays.filled(6,0);" +
+        "const out=Arrays.ints();let i=0;while(i<len(b)){b[i]=xs[i]*2;let j=0;while(j<i){if(b[j]%4==0){" +
+        "Arrays.appendInt(out,b[j]);}j+=1;}i+=1;}print(encode(Arrays.toInts(out)));}", file => {
+        const js = compile(file);
+        assert.match(js, /const \$view_b=\$store\(v_b\)/);
+        assert.match(js, /am_std\$Arrays\$appendInt\(v_out,\$word\(\$view_b,/);
+        assert.doesNotMatch(js, /\$view_out/);
+        assert.equal(ok(node(cli,"run",file)), "[0,0,0,4,0,4,0,4,8]");
+    });
+});
+test("am loops accepts nested loops, appends and exact quotients, and names what it rejects", () => {
+    fixture([
+        "import std.Arrays",
+        "function a(n:int):int{let s=0;let i=0;while(i<n){let j=0;while(j<i){if(j%2==0){let t=j;s+=t;}j+=1;}i+=1;}return s;}",
+        "function b(xs:IntBuffer,out:IntBuffer):int{let i=0;while(i<len(xs)){Arrays.appendInt(out,xs[i]);i+=1;}return i;}",
+        "function c(xs:IntBuffer):int{let i=0;while(i<len(xs)){Arrays.appendInt(xs,i);i+=1;}return i;}",
+        "function d(n:int):int{let s=0;let i=1;while(i<n){let q:int=(i*6)/3;s+=q;i+=1;}return s;}",
+        "function e(n:int):int{let s=0;let i=1;while(i<n){s=s+i/3;i+=1;}return s;}",
+        "function f(n:int):int{let i=0;while(i<n){i+=1;if(i>3){return i;}}return i;}",
+        "function main(){print(a(4)+b(Arrays.filled(2,1),Arrays.ints())+c(Arrays.ints())+d(3)+e(1)+f(9));}"
+    ].join("\n"), file => {
+        const lines = ok(node(cli,"loops",file)).trim().split("\n").map(line => line.slice(file.length + 1));
+        assert.deepEqual(lines, [
+            "2:39: native integer loop",
+            "2:58: native integer loop",
+            "3:52: native integer loop",
+            "4:38: checked loop: appends to xs while reading it",
+            "5:39: native integer loop",
+            "6:39: checked loop: divides with /, which produces a number rather than an integer",
+            "7:31: checked loop: contains a return statement"
+        ]);
+        assert.equal(ok(node(cli,"run",file)), "14");
+    });
+});
 test("strict checking and statically false precondition", () => {
     fixture("function pay(a:uint,b:uint):uint requires(b>0) requires(a>=b) {return a-b;} " +
         "function main(){const x=100; print(pay(x,150));}", file => {

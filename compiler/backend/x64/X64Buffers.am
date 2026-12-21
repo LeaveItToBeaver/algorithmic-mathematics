@@ -1,16 +1,7 @@
-// Stack slots are in 8-byte words. Scalars come first, then base/count
-// pairs, then (only for updating loops) saved scalars and one (address,
-// previous word) undo entry per store site. r11 holds the log's fill level
-// in bytes. The specialized body makes no calls, so r11 survives until a
-// rollback or the next iteration's checkpoint.
-// The runtime frame holds every owner for the full duration of the loop.
-// Reuse the normal for-loop's hidden slots. Even an expression such as
-// slice(values, lo, hi) has already been evaluated exactly once here.
-function xIntegerFor(c, item, data, index, end) {
-    const shape = forLoopShape(item, data, index);
-    xIntegerLoop(c, shape[0], shape[1], end);
-}
-
+// Stack slots are in 8-byte words: integer variables, then a (base, count)
+// pair per viewed buffer or list, then the resume address of a bail.
+// The runtime frame holds every owner for the full duration of the region,
+// and the region never resizes a buffer it views.
 function xWord(c, op, slot) {
     push(c.lines, op);
     push(c.lines, "#" + text(slot * 8));
@@ -21,7 +12,9 @@ function xViewSlot(plan, owner): int {
     if (i == len(plan.views)) { fail("missing integer view " + owner.value); }
     return len(plan.names) + 2 * i;
 }
-function xViews(c, plan) {
+function xResumeSlot(plan): int { return len(plan.names) + 2 * len(plan.views); }
+function xLoopWords(plan): int { return xResumeSlot(plan) + 1; }
+function xViews(c, plan, slow) {
     let i = 0;
     while (i < len(plan.views)) {
         const owner = plan.views[i];
@@ -31,6 +24,25 @@ function xViews(c, plan) {
         else { xInt(c, "view_i64", 0); }
         xWord(c, "488985", slot);     // base = rax
         xWord(c, "488995", slot + 1); // count = rdx
+        i = i + 1;
+    }
+    // An append can move a buffer's words. The analysis rejects appending to
+    // a buffer the region views by name. Leave aliases to the checked code.
+    i = 0;
+    while (i < len(plan.appends)) {
+        let k = 0;
+        while (k < len(plan.views)) {
+            if (plan.views[k].ty == "IntBuffer") {
+                push(c.lines, "bf"); // mov edi,appended
+                push(c.lines, "#" + text(xSlotIndex(c, plan.appends[i])));
+                push(c.lines, "be"); // mov esi,viewed
+                push(c.lines, "#" + text(xSlotIndex(c, plan.views[k].value)));
+                xOp(c, "alias_i64");
+                push(c.lines, "85c0"); // test eax,eax
+                xJump(c, "0f85", slow);
+            }
+            k = k + 1;
+        }
         i = i + 1;
     }
 }
@@ -46,55 +58,27 @@ function xReadWord(c, plan, args, slow) {
     push(c.lines, "488b04c14883f801"); // rax = [rcx+rax*8] / cmp rax,1
     xJump(c, "0f80", slow); // INT64_MIN encodes negative zero
 }
-function xSavedStart(plan): int { return len(plan.names) + len(plan.views) * 2; }
-function xLogStart(plan): int { return xSavedStart(plan) + len(plan.writes); }
-function xLoopWords(plan): int {
-    if (plan.stores == 0) { return xSavedStart(plan); }
-    return xLogStart(plan) + 2 * plan.stores;
-}
-// Save the scalars an iteration may change and empty its undo log.
-function xCheckpoint(c, plan) {
-    let i = 0;
-    while (i < len(plan.writes)) {
-        xLoopSlot(c, plan, "488b85", plan.writes[i]);
-        xWord(c, "488985", xSavedStart(plan) + i);
-        i = i + 1;
-    }
-    push(c.lines, "4531db"); // xor r11d,r11d
-}
-// Each store, conditional or not, appends (address, previous word) to the
-// undo log before writing. Writes are visible immediately to subsequent
-// reads, even through another name for this buffer.
-function xWriteWord(c, plan, e, slow) {
+// A store or an append is the last instruction of its statement, so a failed
+// check leaves memory as the statement found it. Writes are visible at once
+// to later reads, even through another name for the same buffer.
+function xLoopEffect(c, plan, e, slow) {
     if (e.kind == "letIn") {
         xLoopValue(c, plan, e.args[0], slow);
         xLoopSlot(c, plan, "488985", "$index");
-        xWriteWord(c, plan, e.args[1], slow);
+        xLoopEffect(c, plan, e.args[1], slow);
+        return;
+    }
+    if (e.kind == "call") {
+        // Arrays.appendInt(b, value) on a buffer the region does not view.
+        xLoopValue(c, plan, e.args[1], slow);
+        push(c.lines, "4889c6bf"); // mov rsi,rax / mov edi,frame slot
+        push(c.lines, "#" + text(xSlotIndex(c, e.args[0].value)));
+        xOp(c, "append_i64");
+        xConstants(c); // the call does not preserve r8 and r9
         return;
     }
     xCheckedIndex(c, plan, e.args, slow);
     push(c.lines, "488d0cc151"); // lea rcx,[rcx+rax*8] / push rcx
     xLoopValue(c, plan, e.args[2], slow);
-    push(c.lines, "59488b11"); // pop rcx / mov rdx,[rcx]
-    xWord(c, "4a898c1d", xLogStart(plan)); // mov [rbp+r11+log],rcx
-    xWord(c, "4a89941d", xLogStart(plan) + 1); // mov [rbp+r11+log+8],rdx
-    push(c.lines, "4983c310488901"); // add r11,16 / mov [rcx],rax
-}
-function xRollback(c, plan, retry) {
-    // Undo only this iteration's completed stores, newest first. The same
-    // address can occur more than once. The boxed path resumes at its header.
-    const again = xLabel(c);
-    const done = xLabel(c);
-    xMark(c, retry);
-    xMark(c, again);
-    push(c.lines, "4d85db"); // test r11,r11
-    xJump(c, "0f84", done);
-    push(c.lines, "4983eb10"); // sub r11,16
-    xWord(c, "4a8b8c1d", xLogStart(plan)); // mov rcx,[rbp+r11+log]
-    xWord(c, "4a8b941d", xLogStart(plan) + 1); // mov rdx,[rbp+r11+log+8]
-    push(c.lines, "488911"); // mov [rcx],rdx
-    xJump(c, "e9", again);
-    xMark(c, done);
-    push(c.lines, "4889ec"); // rsp = rbp, discard unpaired pushes before calls
-    xBoxWrites(c, plan, true);
+    push(c.lines, "59488901"); // pop rcx / mov [rcx],rax
 }

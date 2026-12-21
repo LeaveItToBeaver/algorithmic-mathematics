@@ -1,9 +1,11 @@
-// No user calls, resizing or control transfers while a view is live.
-// Buffer stores, including stores inside if statements, are logged in the
-// order they run so a bailout can undo the current iteration newest first.
-// Conditions may combine integer comparisons with &&, || and !.
-record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, let stores: int, let nodes: int, let reason: string);
-function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), 0, 0, ""); }
+// A native region is a loop, including the loops nested inside it, built
+// from integer statements, buffer stores and appends. No user calls,
+// rebinding of a viewed collection or control transfers. Each statement
+// commits its effect last, so a failed check resumes the ordinary code at
+// the statement that failed. Conditions may combine integer comparisons
+// with &&, || and !. appends names the buffers that grow in the region.
+record IntegerLoop(names: Array, locals: Array, writes: Array, views: Array, appends: Array, let nodes: int, let reason: string);
+function newIntegerLoop(): IntegerLoop { return IntegerLoop(list(), list(), list(), list(), list(), 0, ""); }
 
 // Keep the first reason a loop stays on the checked path. Always false.
 function loopReject(plan, reason): boolean {
@@ -64,7 +66,12 @@ function loopView(plan, owner): boolean {
 }
 function loopOperand(plan, e): boolean {
     plan.nodes = plan.nodes + 1;
-    if (plan.nodes > 64) { return loopReject(plan, "has more than 64 operations in its expressions"); }
+    if (plan.nodes > 1024) { return loopReject(plan, "has more than 1024 operations in its expressions"); }
+    // An integer binding of a quotient, as in let q: int = (a - a % b) / b.
+    // The native code divides only when the result is an exact integer.
+    if (e.kind == "check" && integer(e.ty) && matchesNode(e.args[0], "binary", "/")) {
+        return loopOperand(plan, e.args[0].args[0]) && loopOperand(plan, e.args[0].args[1]);
+    }
     if (e.kind == "check" && (integer(e.ty) || e.ty == "Number")) {
         return loopOperand(plan, e.args[0]);
     }
@@ -95,6 +102,13 @@ function loopOperand(plan, e): boolean {
     return loopReject(plan, "uses a " + e.kind + " expression");
 }
 function loopStore(plan, e): boolean {
+    // Appending to a buffer the region does not read cannot move a view.
+    // The runtime still refuses an append to an aliased view.
+    if (matchesNode(e, "call", "std$Arrays$appendInt") && e.args[0].kind == "var") {
+        if (!loopOperand(plan, e.args[1])) { return false; }
+        if (!contains(plan.appends, e.args[0].value)) { push(plan.appends, e.args[0].value); }
+        return true;
+    }
     if (matchesNode(e, "letIn", "$index")) {
         if (!loopOperand(plan, e.args[0])) { return false; }
         loopName(plan, "$index");
@@ -105,10 +119,6 @@ function loopStore(plan, e): boolean {
         if (e.kind == "call" || e.kind == "host") { return loopReject(plan, "calls " + loopCallee(e)); }
         return loopReject(plan, "evaluates a " + e.kind + " expression for its effects");
     }
-    // Each store site runs at most once per iteration, so the undo log
-    // needs one entry per site.
-    plan.stores = plan.stores + 1;
-    if (plan.stores > 8) { return loopReject(plan, "writes to buffers in more than 8 places"); }
     return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[2]);
 }
 function loopCondition(plan, condition): boolean {
@@ -141,20 +151,18 @@ function loopAssign(plan, line): boolean {
     if (!contains(plan.locals, id) && !contains(plan.writes, id)) { push(plan.writes, id); }
     return true;
 }
-function loopStatements(plan, body, declarations): boolean {
+function loopStatements(plan, body): boolean {
     let i = 0;
     while (i < len(body)) {
         const line = body[i];
         if (line.kind == "if") {
-            if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1], false)
-                || !loopStatements(plan, line.args[2], false)) { return false; }
+            if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1])
+                || !loopStatements(plan, line.args[2])) { return false; }
+        } else if (line.kind == "while") {
+            if (!loopCondition(plan, line.args[0]) || !loopStatements(plan, line.args[1])) { return false; }
         } else if (line.kind == "eval") {
             if (!loopStore(plan, line.args[0])) { return false; }
-        } else if (line.kind == "let" || line.kind == "const") {
-            // An inner declaration would need a branch-local scratch slot.
-            if (!declarations) { return loopReject(plan, "declares " + line.value + " inside an if statement"); }
-            if (!loopAssign(plan, line)) { return false; }
-        } else if (line.kind == "assign") {
+        } else if (line.kind == "let" || line.kind == "const" || line.kind == "assign") {
             if (!loopAssign(plan, line)) { return false; }
         } else {
             return loopReject(plan, "contains " + loopStatementName(line.kind));
@@ -164,9 +172,16 @@ function loopStatements(plan, body, declarations): boolean {
     return true;
 }
 function integerLoop(plan, condition, body): boolean {
-    if (!loopCondition(plan, condition) || !loopStatements(plan, body, true)) { return false; }
+    if (!loopCondition(plan, condition) || !loopStatements(plan, body)) { return false; }
     if (len(plan.writes) == 0) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
-    if (len(plan.names) > 16) { return loopReject(plan, "uses more than 16 integer variables"); }
+    if (len(plan.names) > 64) { return loopReject(plan, "uses more than 64 integer variables"); }
+    let i = 0;
+    while (i < len(plan.views)) {
+        if (contains(plan.appends, plan.views[i].value)) {
+            return loopReject(plan, "appends to " + plan.views[i].value + " while reading it");
+        }
+        i = i + 1;
+    }
     return true;
 }
 

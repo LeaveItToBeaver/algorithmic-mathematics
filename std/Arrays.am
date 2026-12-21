@@ -6,9 +6,15 @@ function strings(): StringBuffer { return sys.newStrings(); }
 function appendString(b: StringBuffer, value: string): void { sys.appendString(b, value); }
 function toStrings(b: StringBuffer): Array<string> { return sys.strings(b); }
 function ints(): IntBuffer { return sys.newInts(); }
+// Count with a separate integer. A loop that appends to the buffer whose
+// length it tests runs on the checked path on Linux x86-64.
 function filled(count: uint, value: int): IntBuffer {
     const items = ints();
-    while (len(items) < count) { appendInt(items, value); }
+    let n = 0;
+    while (n < count) {
+        appendInt(items, value);
+        n += 1;
+    }
     return items;
 }
 function appendInt(b: IntBuffer, value: int): void { sys.appendInt(b, value); }

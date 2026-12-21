@@ -1,7 +1,9 @@
 // Linux AMD64, System V. A line is hex bytes, a symbol definition (:),
 // a signed PC-relative relocation (@), a u32 (#) or a UTF-8 literal (&).
 // Values live on a checked runtime stack. Calls and control flow are native.
-record XCode(lines: Array, slots: Array, functions: Array, let serial: int);
+// resumes pairs each statement of a native region with its label in the
+// checked code, for the current function.
+record XCode(lines: Array, slots: Array, functions: Array, resumes: Array, let serial: int);
 
 function xLabel(c): string { c.serial = c.serial + 1; return "." + text(c.serial); }
 function xMark(c, label) { push(c.lines, ":" + label); }
@@ -20,12 +22,13 @@ function xInt(c, op, value) {
     push(c.lines, "#" + text(value));
     xOp(c, op);
 }
-function xSlot(c, op, id) {
+function xSlotIndex(c, id): int {
     let i = 0;
     while (i < len(c.slots) && c.slots[i] != id) { i = i + 1; }
     if (i == len(c.slots)) { push(c.slots, id); }
-    xInt(c, op, i);
+    return i;
 }
+function xSlot(c, op, id) { xInt(c, op, xSlotIndex(c, id)); }
 function xBranch(c, label, positive) {
     xOp(c, "condition");
     push(c.lines, "85c0"); // test eax,eax
