@@ -45,4 +45,5 @@ function collectionBindings(defs) {
     builtin(defs, "sys.intAt", list("IntBuffer", "N"), "Z");
     builtin(defs, "sys.setInt", list("IntBuffer", "N", "Z"), "Unit");
     builtin(defs, "sys.ints", list("IntBuffer"), "List:Z");
+    builtin(defs, "sys.chunks", list("List:Z", "N"), "List:List:Z");
 }

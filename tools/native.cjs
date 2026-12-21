@@ -227,6 +227,10 @@ function lower(program, trust = false, abi = null) {
             return "#[derive(Clone)] struct " + name + "{" + params + "}";
         }
         const output = f.ty === "Any" && f.name === program.entry ? "()" : type(f.ty);
+        // Candidate and reference are compared with ==, defined here for scalars only.
+        if (f.kind === "algorithm" && !["Z", "N", "Bool"].includes(f.ty)) {
+            unsupported("algorithm results must be int, uint or boolean");
+        }
         const contracts = (tests, label) => tests.map((t, i) =>
             "assert!(" + expression(t) + ", \"" + f.name + " failed " + label + " #" + (i+1) + "\");\n").join("");
         const run = body => "(|| -> " + output + " " + block(body) + ")()";

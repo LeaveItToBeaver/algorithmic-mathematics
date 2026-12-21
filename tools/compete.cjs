@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const { performance } = require("node:perf_hooks");
 
 function generated(types) {
+    if (types.includes("IntBuffer")) return scenes(types);
     const sizes = [0,1,2,3,7,8,9,15,16,17,31,32,33,64,127,256,1024,4096];
     const out = [];
     for (const n of sizes) {
@@ -29,6 +30,41 @@ function generated(types) {
     return out;
 }
 
+// Bodies for algorithms over parallel buffers. Each sequence parameter is one
+// coordinate axis of the same bodies, so all of them have the same length.
+// The layouts are a uniform spread with negative values, clusters with
+// duplicates, points on and beside multiples of 4, a dense line and mixed
+// signs. Scalars such as a radius take small values.
+function scenes(types) {
+    const sizes = [0,1,2,3,4,5,8,9,16,17,32,33,64,65];
+    const scalars = [0,1,2,3,4,5,8,16];
+    const layouts = [
+        (i, n, axis) => (i * (29 + 24 * axis) + 3 + 7 * axis) % (2 * n + 7) - n - 3,
+        (i, n, axis) => (i % 3) * (40 - 23 * axis) + Math.floor(i / 3) % 3,
+        (i, n, axis) => ((i * 5 + 3 * axis) % 6) * 4 + [-1, 0, 0, 1][(i + axis) % 4],
+        (i, n, axis) => axis % 2 ? i % 2 : i + Math.floor(i / 2),
+        (i, n, axis) => (i * 13 + 7 * axis + 7) % 19 - 9
+    ];
+    const out = [];
+    for (const n of sizes) {
+        for (const layout of layouts) {
+            for (let k = 0; k < scalars.length; k++) {
+                let axis = 0;
+                let index = 0;
+                out.push(types.map(ty => {
+                    if (ty === "IntBuffer" || ty === "List:Z") {
+                        const a = axis++;
+                        return Array.from({ length: n }, (_, i) => layout(i, n, a));
+                    }
+                    const v = scalars[(k + index++) % scalars.length];
+                    return ty === "Bool" ? v % 2 === 0 : v;
+                }));
+            }
+        }
+    }
+    return out;
+}
+
 // Enumerate exactly the product specified by the caller, never an implicit sample.
 function exhaustive(domains, arity) {
     if (!Array.isArray(domains) || domains.length !== arity ||
@@ -40,6 +76,27 @@ function exhaustive(domains, arity) {
     }
     return rows;
 }
+// Results agree when scalars are equal or arrays have equal elements at every
+// depth, as in the checked dispatcher.
+function same(a, b) {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return a.every((x, i) => same(x, b[i]));
+}
+// Entries of the first list that the second lacks, counting repeats.
+function without(xs, ys) {
+    const counts = new Map();
+    for (const y of ys) {
+        const key = JSON.stringify(y);
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return xs.filter(x => {
+        const key = JSON.stringify(x);
+        const left = counts.get(key) ?? 0;
+        counts.set(key, left - 1);
+        return left <= 0;
+    });
+}
 function failure(f, alt, args) {
     let expected;
     try {
@@ -49,47 +106,110 @@ function failure(f, alt, args) {
     try {
         if (!alt.guard(...args)) return null;
         const actual = alt.run(...args);
-        return actual === expected ? null : {expected, actual};
+        if (same(actual, expected)) return null;
+        // For lists such as pairs, also name what each side lacks. Two empty
+        // differences mean the same entries in another order.
+        if (!Array.isArray(expected) || !Array.isArray(actual)) return {expected, actual};
+        return {expected, actual, missing: without(expected, actual), unexpected: without(actual, expected)};
     } catch (e) { return {expected, error: e.message}; }
 }
+// Candidates closer to zero, nearest to zero first.
+function simpler(x) {
+    if (!Number.isSafeInteger(x)) return [];
+    return [...new Set([0, 1, -1, Math.trunc(x / 2), x - Math.sign(x)])]
+        .filter(n => Math.abs(n) < Math.abs(x)).sort((a, b) => Math.abs(a) - Math.abs(b));
+}
+// Shrink the JSON row while the candidate still disagrees, within a fixed
+// number of attempts. Sequences of equal length are parallel columns, so a cut
+// at index k removes body k from each of them. Then cut single sequences,
+// move scalars toward zero, shift whole sequences toward zero and simplify
+// their elements. Repeat while anything changes.
 function shrink(f, alt, initial, prepare) {
     let row = initial;
-    let budget = 256;
-    function tryValue(i, candidate) {
+    let budget = 512;
+    function attempt(i, value) {
         const next = row.slice();
-        next[i] = candidate;
-        if (budget-- <= 0) return false;
+        next[i] = value;
+        return accept(next);
+    }
+    function accept(next) {
+        if (budget <= 0) return false;
+        budget--;
         let args;
         try { args = prepare(f.types, next); } catch { return false; }
         if (!failure(f, alt, args)) return false;
-        row = args;
+        row = next;
         return true;
     }
-    for (let i = 0; i < row.length && budget > 0; i++) {
-        if (Array.isArray(row[i])) {
-            for (let width = row[i].length; width && budget > 0; width = Math.floor(width / 2)) {
-                let start = 0;
-                while (start + width <= row[i].length && budget > 0) {
-                    if (!tryValue(i, [...row[i].slice(0,start), ...row[i].slice(start + width)])) start += width;
+    function cut(columns) {
+        let progress = false;
+        for (let width = row[columns[0]].length; width && budget > 0; width = Math.floor(width / 2)) {
+            let start = 0;
+            while (start + width <= row[columns[0]].length && budget > 0) {
+                const next = row.slice();
+                for (const i of columns) next[i] = [...row[i].slice(0, start), ...row[i].slice(start + width)];
+                if (accept(next)) progress = true;
+                else start += width;
+            }
+        }
+        return progress;
+    }
+    let progress = true;
+    while (progress && budget > 0) {
+        progress = false;
+        const columns = new Map();
+        row.forEach((x, i) => {
+            if (Array.isArray(x) && x.length) columns.set(x.length, [...(columns.get(x.length) ?? []), i]);
+        });
+        for (const group of columns.values()) if (group.length > 1 && cut(group)) progress = true;
+        for (let i = 0; i < row.length; i++) if (Array.isArray(row[i]) && cut([i])) progress = true;
+        for (let i = 0; i < row.length; i++) {
+            if (typeof row[i] === "number") {
+                for (const n of simpler(row[i])) if (attempt(i, n)) { progress = true; break; }
+            }
+            if (!Array.isArray(row[i]) || !row[i].length || !row[i].every(Number.isSafeInteger)) continue;
+            const low = row[i].reduce((a, b) => Math.min(a, b));
+            const high = row[i].reduce((a, b) => Math.max(a, b));
+            const shift = low > 0 ? low : high < 0 ? high : 0;
+            if (shift && attempt(i, row[i].map(x => x - shift))) progress = true;
+            for (let j = 0; j < row[i].length; j++) {
+                for (const n of simpler(row[i][j])) {
+                    const values = row[i].slice();
+                    values[j] = n;
+                    if (attempt(i, values)) { progress = true; break; }
                 }
             }
-        } else if (typeof row[i] === "number") {
-            for (const n of [0,1,-1]) if (Math.abs(n) < Math.abs(row[i]) && tryValue(i,n)) break;
         }
     }
-    return {args: row, ...failure(f, alt, row)};
+    return {args: row, ...failure(f, alt, prepare(f.types, row))};
+}
+// Fold scalar and list results into a number so timed work stays observable.
+function digest(value) {
+    if (!Array.isArray(value)) return Number(value);
+    let hash = value.length;
+    for (const x of value) hash = (Math.imul(hash, 31) + digest(x)) | 0;
+    return hash;
 }
 
+// Repeat the rows in each batch for about 10 ms of reference work, at most
+// 2048 calls and at least one pass. Large inputs such as scenes with hundreds
+// of bodies would otherwise spend minutes on timing alone.
+function repeats(rows, run) {
+    const start = performance.now();
+    for (const args of rows) digest(run(...args));
+    const pass = Math.max(performance.now() - start, 0.001);
+    return Math.max(1, Math.min(Math.ceil(2048 / rows.length), Math.ceil(10 / pass)));
+}
 // Compare the same eligible rows. Include the guard, exclude input preparation.
-// Use multiple samples and consume results so work stays observable.
-function measure(rows, run) {
+// Use multiple samples and consume results so work stays observable. Both
+// sides use the same repeats, so their sinks must agree.
+function measure(rows, run, loops) {
     const times = [];
     let sink = 0;
-    const loops = Math.max(1, Math.ceil(2048 / rows.length));
     for (let sample = 0; sample < 7; sample++) {
         const start = performance.now();
         for (let round = 0; round < loops; round++) {
-            for (const args of rows) sink ^= Number(run(...args));
+            for (const args of rows) sink ^= digest(run(...args));
         }
         if (sample >= 2) times.push((performance.now() - start) * 1e6 / (rows.length * loops));
     }
@@ -113,20 +233,20 @@ function compete({families, prepare}, name, inputs, verify) {
             report.excluded++;
             continue;
         }
-        try { valid.push({args, expected:f.reference(...args)}); }
+        try { valid.push({row, args, expected:f.reference(...args)}); }
         catch (e) { throw new Error("reference failed on " + JSON.stringify(row) + ": " + e.message); }
     }
     if (!valid.length) throw new Error("no inputs satisfy the preconditions");
     for (const alt of f.variants) {
         const eligible = [];
         const result = {name:alt.name, eligible:0};
-        for (const {args, expected} of valid) {
+        for (const {row, args, expected} of valid) {
             try {
                 if (!alt.guard(...args)) continue;
                 eligible.push(args);
-                if (alt.run(...args) === expected) continue;
+                if (same(alt.run(...args), expected)) continue;
             } catch { /* shrink guard errors and candidate errors as well */ }
-            result.counterexample = shrink(f, alt, args, prepare);
+            result.counterexample = shrink(f, alt, row, prepare);
             break;
         }
         result.eligible = eligible.length;
@@ -136,8 +256,9 @@ function compete({families, prepare}, name, inputs, verify) {
         } else {
             result.status = "matched";
             if (!verify) {
-                const ref = measure(eligible, f.reference);
-                const candidate = measure(eligible, (...args) => alt.guard(...args) ? alt.run(...args) : f.reference(...args));
+                const loops = repeats(eligible, f.reference);
+                const ref = measure(eligible, f.reference, loops);
+                const candidate = measure(eligible, (...args) => alt.guard(...args) ? alt.run(...args) : f.reference(...args), loops);
                 if (ref.sink !== candidate.sink) throw new Error("inconsistent timing run");
                 result.referenceNs = ref.medianNs;
                 result.guardedNs = candidate.medianNs;
@@ -156,4 +277,4 @@ if (require.main === module) {
         if (!report.ok) process.exitCode = 1;
     } catch (e) { console.error(e.message); process.exitCode = 1; }
 }
-module.exports = { compete, exhaustive };
+module.exports = { compete, exhaustive, generated };

@@ -17,6 +17,7 @@ sdk="$tmp/sdk"
 tests/native.sh "$sdk"
 AMLANG_SDK="$sdk" node --test tests/stdlib.test.cjs
 ./am verify std/Ranking.am position examples/ranking.domains.json
+./am verify std/Spatial.am nearbyPairs examples/nearby.domains.json
 
 {
     node -v

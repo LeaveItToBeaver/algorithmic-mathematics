@@ -50,6 +50,13 @@ function requiredBlock(p, id, ty): Array {
     return body.nodes;
 }
 
+// Implementations of an algorithm must agree exactly. Scalars compare by
+// value and typed arrays element by element, at any depth.
+function comparable(ty): boolean {
+    if (typedList(ty)) { return comparable(element(ty)); }
+    return contains(list("Z", "N", "Bool"), ty);
+}
+
 function functionDef(p): Fn {
     const start = position(p);
     if (eat(p, "test")) {
@@ -72,15 +79,17 @@ function functionDef(p): Fn {
     let kind = "function";
     if (adaptive) {
         kind = "algorithm";
-        if (!contains(list("Z", "N", "Bool"), ty)) {
-            error(p, "algorithm must return int, uint or boolean");
+        if (!comparable(ty)) {
+            error(p, "algorithm must return int, uint, boolean or a typed array of them");
         }
     }
     let i = 0;
     while (i < len(params)) {
         const param = params[i];
-        if (adaptive && !contains(list("Z", "N", "Bool", "List:Z"), param.ty)) {
-            error(p, "use int, uint, boolean or Array<int> for an algorithm parameter");
+        // An algorithm cannot write to or resize a buffer parameter, so every
+        // implementation reads the same values during one call.
+        if (adaptive && !contains(list("Z", "N", "Bool", "List:Z", "IntBuffer"), param.ty)) {
+            error(p, "use int, uint, boolean, Array<int> or IntBuffer for an algorithm parameter");
         }
         bind(p, param.name, param.ty, false);
         i = i + 1;
@@ -113,6 +122,7 @@ function functionDef(p): Fn {
     }
     p.pure = false;
     p.locals = list();
+    p.scratch = list();
     let scan = "";
     if (p.checking) { scan = recognizeScan(params, ty, body); }
     return Fn(p.path, start, p.prefix + id, kind, params, ty, before, after, body, alternatives, scan);

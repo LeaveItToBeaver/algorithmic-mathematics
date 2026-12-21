@@ -12,9 +12,19 @@ import std.Ranking
 import std.Random
 import std.Regex
 import std.Stats
+import std.Spatial
 use Numbers.IntResult, Numbers.tryInt
 
 function main(): void {}
+
+function buffer(values: Array<int>): IntBuffer {
+    const b = Arrays.ints();
+    for (const value of values) { Arrays.appendInt(b, value); }
+    return b;
+}
+function near(xs: Array<int>, ys: Array<int>, radius: uint): string {
+    return encode(Spatial.nearbyPairs(buffer(xs), buffer(ys), radius));
+}
 
 test textPolicy {
     assert(T.lowerAscii("AZ😀[az]Ä") == "az😀[az]Ä" && T.upperAscii("a😀z") == "A😀Z");
@@ -177,4 +187,33 @@ test finiteDecimals {
     assert(Numbers.tryNumber("1.7976931348623157e308").ok && Numbers.numberOr("1e309", 7) == 7);
     const bad: Array<string> = ["", "+", "0x10", "e4", "1.", "1e", "-.1", "12 ", "Infinity", "NaN", "-1e999"];
     for (const s of bad) { assert(!Numbers.tryNumber(s).ok); }
+}
+
+test nestedSnapshots {
+    const rows = Arrays.chunks([1, 2, 3, 4, 5, 6], 3);
+    assert(len(rows) == 2 && rows[1][0] == 4 && encode(rows) == "[[1,2,3],[4,5,6]]");
+    assert(len(Arrays.chunks([], 2)) == 0 && encode(Arrays.chunks([-0, 7], 1)) == "[[0],[7]]");
+    const nested: Array<Array<int>> = [[1], [], [2, 3]];
+    let total = 0;
+    for (const row of nested) {
+        for (const value of row) { total += value; }
+    }
+    assert(total == 6 && len(nested[1]) == 0 && encode(slice(nested, 1, 3)) == "[[],[2,3]]");
+}
+// Checked dispatch compares the grid with the all-pairs reference on every call.
+test nearbyPairs {
+    assert(near([], [], 3) == "[]" && near([5], [5], 3) == "[]");
+    // Duplicates, a zero radius and the order by first, then second index.
+    assert(near([2, 2, 2], [7, 7, 7], 0) == "[[0,1],[0,2],[1,2]]");
+    assert(near([5, 1, 3, 5, 1], [0, 0, 0, 0, 0], 2) == "[[0,2],[0,3],[1,2],[1,4],[2,3],[2,4]]");
+    // Exactly one cell apart, with the earlier body on either side.
+    assert(near([4, 0], [0, 0], 4) == "[[0,1]]" && near([0, 4], [0, 0], 4) == "[[0,1]]");
+    assert(near([0, 0], [4, 0], 4) == "[[0,1]]" && near([0, 0], [0, 4], 4) == "[[0,1]]");
+    // The distance is Euclidean and inclusive.
+    assert(near([0, 3, 4], [0, 4, 4], 5) == "[[0,1],[1,2]]" && near([0, 3, 0], [0, 3, -4], 4) == "[[0,2]]");
+    // Cells stay aligned on both sides of zero.
+    assert(near([-4, -5, 4, 3], [0, 0, 0, 0], 1) == "[[0,1],[2,3]]");
+    assert(near([-1, 0, -5, -3], [-1, 0, 3, 1], 2) == "[[0,1]]");
+    // A wide sparse scene uses larger cells without losing the close pair.
+    assert(near([1000000, -1000000, 999999, -999998], [7, 7, 6, 9], 2) == "[[0,2]]");
 }

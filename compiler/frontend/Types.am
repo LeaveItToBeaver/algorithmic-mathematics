@@ -46,20 +46,24 @@ function annotation(p, marker): string {
     let ty = name(p);
     if (eat(p, ".")) { ty = ty + "." + name(p); }
     ty = canonical(ty);
-    if (ty == "List" && eat(p, "<")) {
-        const item = canonical(name(p));
-        if (!contains(list("Z", "N", "R", "Bool", "String"), item)) {
-            error(p, "expected a scalar array element type");
-        }
-        expect(p, ">");
-        return "List:" + item;
-    }
+    if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
     if (!primitive(ty)) {
         const def = find(p.defs, ty);
         if (def != false && def.kind == "struct") { return def.ty; }
         if (p.checking) { error(p, "unknown type " + ty); }
     }
     return ty;
+}
+// Typed array elements are scalars or further typed arrays, as in
+// Array<Array<int>>. Consume the closing '>' of the enclosing array.
+function arrayItem(p): string {
+    let item = canonical(name(p));
+    if (item == "List" && eat(p, "<")) { item = "List:" + arrayItem(p); }
+    else if (!contains(list("Z", "N", "R", "Bool", "String"), item)) {
+        error(p, "expected a scalar or typed array element type");
+    }
+    expect(p, ">");
+    return item;
 }
 function runtimeType(p, ty): string {
     if (primitive(ty) || contains(ty, "$")) { return ty; }

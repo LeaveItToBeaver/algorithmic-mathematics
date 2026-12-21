@@ -45,12 +45,12 @@ function compile(path: string, source: string, mode: string): string {
         push(pieces, "$tests([" + join(tests, ",") + "]);");
     } else if (mode == "tune") {
         if (program.entry != "main") { fail("tuning requires function main()"); }
-        push(pieces, "module.exports = {families:$families,prepare:$prepare,start:am_main};");
+        push(pieces, "module.exports = {families:$families,prepare:$probe,start:am_main};");
     } else if (mode == "library") {
         if (len(program.exports) == 0) { fail("library needs an export declaration"); }
         push(pieces, jsLibrary(program));
     } else if (mode == "probe") {
-        push(pieces, "module.exports = {families:$families,prepare:$prepare};");
+        push(pieces, "module.exports = {families:$families,prepare:$probe};");
     } else {
         if (program.entry == "") { fail(path + ": expected a main() function without parameters"); }
         if (mode == "trust") { push(pieces, "$trust = true;"); }

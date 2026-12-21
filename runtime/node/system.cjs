@@ -138,5 +138,12 @@ Object.assign($sys, {
     appendInt(b, v) { $store(b).push(v); },
     intAt: (b, i) => $index($store(b), i),
     setInt(b, i, v) { $writeIndex($store(b), i, v); },
-    ints: b => $snapshot($store(b), "List:Z")
+    ints: b => $snapshot($store(b), "List:Z"),
+    // std.Arrays checks the width. Each row is its own immutable snapshot.
+    chunks(xs, width) {
+        if (!(width > 0)) am_fail("expected an integer snapshot and a positive width");
+        const rows = [];
+        for (let i = 0; i < xs.length; i += width) rows.push($snapshot(xs.slice(i, i + width), "List:Z"));
+        return $snapshot(rows, "List:List:Z");
+    }
 });

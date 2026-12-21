@@ -89,4 +89,20 @@ void rt_sys_ints() {
     xs->words=collection("IntBuffer")->words;
     give(xs);
 }
+// std.Arrays checks the width. Rows copy packed words, keeping negative zero.
+void rt_sys_chunks() {
+    size_t width=intIndex();
+    auto xs=arrayOf(take());
+    if (!xs->packed() || width==0) fail("expected an integer snapshot and a positive width");
+    auto rows=make_shared<Array>();
+    rows->type="List:List:Z";
+    const auto& words=xs->words;
+    for (size_t i=0;i<words.size();i+=width) {
+        auto row=make_shared<Array>();
+        row->type="List:Z";
+        row->words.assign(words.begin()+i,words.begin()+min(words.size(),i+width));
+        rows->items.push_back(move(row));
+    }
+    give(rows);
+}
 }

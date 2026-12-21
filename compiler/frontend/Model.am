@@ -9,8 +9,10 @@ record Signature(name: string, params: Array, ty: string, kind: string);
 record Block(nodes: Array, returns: boolean);
 record Module(name: string, exports: Array, let ready: boolean);
 record Link(name: string, target: string);
+// scratch holds the bindings an algorithm body allocated itself, by identity.
 record Parser(
     path: string, source: string, tokens: Array, let pos: uint,
     defs: Array, let locals: Array, let checking: boolean, let math: boolean,
-    let output: string, let prefix: string, uses: Array, let pure: boolean
+    let output: string, let prefix: string, uses: Array, let pure: boolean,
+    let scratch: Array
 );

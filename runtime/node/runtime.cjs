@@ -172,6 +172,16 @@ function $prepare(types, args) {
     if (args.length !== types.length) am_fail("expected " + types.length + " arguments");
     return types.map((ty, i) => $check(args[i], ty, "argument " + (i + 1)));
 }
+// compete, verify and tune read JSON rows. Give each IntBuffer parameter a
+// fresh checked buffer, so a candidate never shares storage with the harness.
+function $probe(types, row) {
+    return $prepare(types, row.map((value, i) => {
+        if (types[i] !== "IntBuffer" || !Array.isArray(value)) return value;
+        const buffer = $sys.newInts();
+        value.forEach((x, j) => $sys.appendInt(buffer, $check(x, "Z", "argument " + (i + 1) + "[" + j + "]")));
+        return buffer;
+    }));
+}
 // Expose public records as ordinary frozen JS data. Only this instance of
 // the compiled library can unwrap its own record for a subsequent call.
 const $publicRecords = new WeakMap();
@@ -229,6 +239,18 @@ function $firstIndex(xs, key) {
     if (state.dense) return (state.first[key - state.base] ?? 0) - 1;
     return state.first.get(key) ?? -1;
 }
+// Implementations agree when scalars are equal or typed arrays have equal
+// elements at every depth. Identity alone would reject an equal fresh array.
+function $same(a, b) {
+    if (a === b) return true;
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!$same(a[i], b[i])) return false;
+    return true;
+}
+// Show buffer contents in a disagreement instead of an opaque handle.
+function $shown(args) {
+    return JSON.stringify(args, (_, value) => $collections.has(value) && value.$type === "IntBuffer" ? $store(value) : value);
+}
 // The family object stays live so tuning can still change the candidate order.
 function $dispatchPair(f, a, b) {
     f.validate(a, b);
@@ -236,8 +258,8 @@ function $dispatchPair(f, a, b) {
         if (!variant.guard(a, b)) continue;
         if ($trace) console.error(f.name + " -> " + variant.name);
         const answer = variant.run(a, b);
-        if (!$trust && !f.trust && answer !== f.reference(a, b))
-            am_fail(f.name + "." + variant.name + " disagrees with reference on " + JSON.stringify([a, b]));
+        if (!$trust && !f.trust && !$same(answer, f.reference(a, b)))
+            am_fail(f.name + "." + variant.name + " disagrees with reference on " + $shown([a, b]));
         return answer;
     }
     if ($trace) console.error(f.name + " -> reference");
@@ -250,8 +272,8 @@ function $dispatch(name, args) {
         if (!variant.guard(...args)) continue;
         if ($trace) console.error(name + " -> " + variant.name);
         const answer = variant.run(...args);
-        if (!$trust && !f.trust && answer !== f.reference(...args))
-            am_fail(name + "." + variant.name + " disagrees with reference on " + JSON.stringify(args));
+        if (!$trust && !f.trust && !$same(answer, f.reference(...args)))
+            am_fail(name + "." + variant.name + " disagrees with reference on " + $shown(args));
         return answer;
     }
     if ($trace) console.error(name + " -> reference");

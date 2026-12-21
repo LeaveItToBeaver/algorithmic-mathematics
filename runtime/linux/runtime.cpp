@@ -65,6 +65,16 @@ static Value binary(string_view op, const Value& a, const Value& b, bool checked
     if (checked && trunc(x)==x && trunc(y)==y) return integer(result);
     return result;
 }
+// Implementations of an algorithm agree when scalars are equal or typed
+// arrays have equal elements at every depth. Unpacked words keep -0 == 0.
+static bool same(const Value& a, const Value& b) {
+    auto x=get_if<List>(&a), y=get_if<List>(&b);
+    if (!x || !y) return equal(a,b);
+    if (*x==*y) return true;
+    if ((*x)->size()!=(*y)->size()) return false;
+    for (size_t i=0;i<(*x)->size();++i) if (!same((*x)->at(i),(*y)->at(i))) return false;
+    return true;
+}
 static Field& field(const Object& o,const char* key) {
     for (auto& item:o->fields) if (item.key==key) return item;
     fail(string("unknown field ")+key);
@@ -122,6 +132,7 @@ void rt_literal(const char* raw) {
     give(it->second);
 }
 void rt_binary(const char* op) { auto b=take(), a=take(); give(binary(op,a,b,false)); }
+void rt_same() { auto b=take(), a=take(); give(same(a,b)); }
 void rt_checked(const char* op) { auto b=take(), a=take(); give(binary(op,a,b,true)); }
 void rt_unary(const char* op) {
     if (*op=='!') give(!boolean(take()));

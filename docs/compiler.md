@@ -75,7 +75,7 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 | `uint` | Nonnegative safe integer |
 | `number` | Finite JavaScript binary64 number |
 | `boolean`, `string` | Boolean and text values |
-| `Array<T>` | Immutable scalar snapshot. Elements can be `int`, `uint`, `number`, `boolean` or `string` |
+| `Array<T>` | Immutable snapshot. Elements can be `int`, `uint`, `number`, `boolean`, `string` or another typed array, as in `Array<Array<int>>` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
 | `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
 | `void` | No return value |
@@ -87,7 +87,7 @@ Integer literals and integer addition, subtraction, multiplication and remainder
 
 Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type, including compound assignments such as `cursor.index += 1`. Slices of strings and typed arrays retain their types. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The standalone Linux runtime uses reference counting and packed integer storage. The separate Rust emitter supports a smaller subset. AMLang currently lacks an ownership or lifetime checker, concurrency guarantees and a sandbox. Run only code you trust.
 
-Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Multiple clauses are checked in declaration order. Calls in contracts are restricted to selected pure builtins. A successful runtime check covers the actual call only.
+Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Multiple clauses are checked in declaration order. Contracts can only make [the calls allowed in algorithms](adaptive.md#define-the-domain). A successful runtime check covers the actual call only.
 
 ### Updating a typed buffer
 
@@ -198,6 +198,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Static runtime, linker and SDK | [Linux guide](native.md) |
 | Native Rust generation and foreign interfaces | [native.cjs](../tools/native.cjs), [python.cjs](../tools/python.cjs) |
 | Node invocation, runtime and compiler builds | [host.cjs](../tools/host.cjs), [runtime.cjs](../runtime/node/runtime.cjs), [bootstrap.cjs](../tools/bootstrap.cjs) |
+| Generated inputs, finite domains, timing and shrinking for `compete` and `verify` | [compete.cjs](../tools/compete.cjs) |
 
 ## How bootstrapping works
 

@@ -81,8 +81,9 @@ function lex(path: string, src: string): Array {
             push(tokens, Token(pair, start));
             emit = false;
             i = i + 2;
-        } else if (pair == ">=" && len(tokens) >= 3 && tokens[len(tokens) - 3].raw == "Array"
-            && tokens[len(tokens) - 2].raw == "<") {
+        } else if (pair == ">=" && ((len(tokens) >= 3 && tokens[len(tokens) - 3].raw == "Array"
+            && tokens[len(tokens) - 2].raw == "<") || (len(tokens) > 0 && tokens[len(tokens) - 1].raw == ">"))) {
+            // Close a type annotation such as Array<int>= or Array<Array<int>>=.
             push(tokens, Token(">", start));
             emit = false;
         } else if (contains(pairs, pair)) {

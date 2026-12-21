@@ -27,7 +27,7 @@ function xAlgorithm(c, f) {
             xBranch(c, next, false);
             xOp(c, "dup");
             xBody(c, alt.body);
-            xString(c, "binary", "==");
+            xOp(c, "same");
             xString(c, "require", f.name + "." + alt.name + " disagrees with reference");
             xJump(c, "e9", done);
             xMark(c, next);

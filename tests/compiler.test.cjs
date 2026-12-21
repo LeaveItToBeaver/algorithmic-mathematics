@@ -606,3 +606,135 @@ test("lowerBound rejects unsorted input even without a guard", () => fixture(
 sample("typed loops evaluate each collection once and keep nested cursors separate",
     'function values():Array<int>{print(9);return [1,2];} function main(){' +
     'for(const a of values()){for(const b of values()){print(a*b);}}}',"9\n9\n1\n2\n9\n2\n4");
+
+// Spatial pairs: buffer inputs, list-of-pair results and shrinking.
+const spatial = path.resolve(__dirname, "../std/Spatial.am");
+const nearbyDomains = example("nearby.domains.json");
+// A 16 by 16 lattice of bodies, jittered so pairs cross many cell boundaries.
+const lattice = Array.from({length:256}, (_, i) => i);
+const latticeScene = [lattice.map(i => i % 16 * 4 + i * 7 % 3 - 1),
+    lattice.map(i => Math.floor(i / 16) * 4 + i * 5 % 3 - 1), 4];
+function slow(...args) {
+    const r = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 60000 });
+    if (r.error) throw r.error;
+    return r;
+}
+// Plant a cell-boundary bug: each body skips the column to its right, so a
+// pair that straddles a vertical cell boundary goes missing.
+function plantBoundaryBug(dir) {
+    const text = fs.readFileSync(spatial, "utf8");
+    const line = "        while (nx <= cx + 1 && nx < wide) {\n";
+    assert.equal(text.split(line).length, 2, "the planted line must occur exactly once");
+    const file = path.join(dir, "Spatial.am");
+    fs.writeFileSync(file, text.replace(line, "        while (nx <= cx && nx < wide) {\n"));
+    return file;
+}
+// The shrunk scene has two bodies within the radius whose pair the grid drops.
+function missedPair(result) {
+    assert.equal(result.status, 1, result.stderr);
+    const variant = JSON.parse(result.stdout).variants[0];
+    assert.equal(variant.status, "disagreed");
+    const {args, expected, actual, missing, unexpected} = variant.counterexample;
+    assert.deepEqual([args[0].length, args[1].length], [2, 2]);
+    assert.deepEqual({expected, actual, missing, unexpected},
+        {expected:[[0,1]], actual:[], missing:[[0,1]], unexpected:[]});
+    return args;
+}
+test("the nearbyPairs grid matches all pairs on generated scenes, a lattice and a finite domain", () => temporary(dir => {
+    const run = JSON.parse(ok(slow(cli,"compete",spatial,"nearbyPairs")));
+    assert.deepEqual([run.cases, run.excluded, run.variants[0].eligible, run.variants[0].status],
+        [560, 0, 480, "matched"]);
+    assert.ok(run.variants[0].guardedNs >= 0);
+    const cases = path.join(dir, "lattice.json");
+    fs.writeFileSync(cases, JSON.stringify([latticeScene]));
+    assert.equal(JSON.parse(ok(slow(cli,"compete",spatial,"nearbyPairs",cases))).variants[0].status, "matched");
+    const verified = JSON.parse(ok(slow(cli,"verify",spatial,"nearbyPairs",nearbyDomains)));
+    assert.deepEqual([verified.cases, verified.excluded, verified.variants[0].eligible, verified.variants[0].status],
+        [97344, 32240, 65000, "matched"]);
+    assert.equal(verified.variants[0].guardedNs, undefined);
+}));
+test("compete and verify shrink a planted cell-boundary bug to two bodies", () => temporary(dir => {
+    const file = plantBoundaryBug(dir);
+    // The first failing generated scene has three bodies.
+    assert.deepEqual(missedPair(slow(cli,"compete",file,"nearbyPairs")), [[4,0],[0,0],4]);
+    const cases = path.join(dir, "lattice.json");
+    fs.writeFileSync(cases, JSON.stringify([latticeScene]));
+    missedPair(slow(cli,"compete",file,"nearbyPairs",cases));
+    missedPair(slow(cli,"verify",file,"nearbyPairs",nearbyDomains));
+}));
+test("generated scenes align parallel buffers and include empty, single and duplicate bodies", () => {
+    const {generated} = require("../tools/compete.cjs");
+    const rows = generated(["IntBuffer","IntBuffer","N"]);
+    assert.equal(rows.length, 560);
+    assert.ok(rows.every(([xs, ys, r]) => xs.length === ys.length && Number.isSafeInteger(r) && r >= 0));
+    for (const n of [0, 1, 65]) assert.ok(rows.some(([xs]) => xs.length === n));
+    assert.ok(rows.some(([xs, ys]) => new Set(xs.map((x, i) => x + "," + ys[i])).size < xs.length));
+    assert.ok(rows.some(([xs, ys]) => xs.some(x => x < 0) && ys.some(y => y < 0)));
+    assert.equal(generated(["List:Z","Z"]).length, 576);
+});
+test("list results disagree on order even when no entry is missing", () => fixture(
+    "algorithm order(n:uint):Array<Array<int>>{return [[0,1],[2,3]];} variant swapped when(n>3){return [[2,3],[0,1]];}",
+    file => {
+        const result = node(cli,"compete",file,"order");
+        assert.equal(result.status,1);
+        assert.deepEqual(JSON.parse(result.stdout).variants[0].counterexample,
+            {args:[4], expected:[[0,1],[2,3]], actual:[[2,3],[0,1]], missing:[], unexpected:[]});
+    }));
+test("buffer cases must be arrays of safe integers", () => fixture(
+    "algorithm total(xs:IntBuffer):int{let t=0;let i=0;while(i<len(xs)){t+=xs[i];i+=1;}return t;}" +
+    " variant backward when(true){let t=0;let i=len(xs);while(i>0){i-=1;t+=xs[i];}return t;}",
+    (file, dir) => {
+        const cases = path.join(dir, "cases.json");
+        fs.writeFileSync(cases, JSON.stringify([[[1, 2.5]]]));
+        rejects(node(cli,"compete",file,"total",cases), /argument 1\[1\] expected int/);
+        fs.writeFileSync(cases, JSON.stringify([[7]]));
+        rejects(node(cli,"compete",file,"total",cases), /argument 1 expected IntBuffer/);
+        fs.writeFileSync(cases, JSON.stringify([[[], [9007199254740991], [-3, 3]]]));
+        assert.equal(JSON.parse(ok(node(cli,"verify",file,"total",cases))).variants[0].eligible, 3);
+    }));
+sample("nested typed arrays close with >= and keep their element types",
+    "function main(){const rows:Array<Array<int>>=[[1,-2],[],[3]];let total=0;" +
+    "for(const row of rows){for(const x of row){total+=x;}}print(len(rows));print(rows[0][1]);print(total);}",
+    "3\n-2\n2");
+for (const [label, code, pattern] of [
+    ["an algorithm writing its buffer input", "algorithm f(xs:IntBuffer):int{xs[0]=1;return 0;}",
+        /only write to a scratch buffer/],
+    ["an algorithm appending to its buffer input",
+        "import std.Arrays algorithm f(xs:IntBuffer):int{Arrays.appendInt(xs,1);return 0;}", /only append to a scratch buffer/],
+    ["an alias of a scratch buffer",
+        "import std.Arrays algorithm f(n:int):int{const a=Arrays.ints();const b=a;Arrays.appendInt(b,n);return 0;}",
+        /only append to a scratch buffer/],
+    ["a rebindable scratch buffer",
+        "import std.Arrays algorithm f(n:int):int{let a=Arrays.ints();Arrays.appendInt(a,n);return 0;}",
+        /only append to a scratch buffer/],
+    ["other standard calls in an algorithm",
+        "import std.Arrays algorithm f(n:int):int{const a=Arrays.range(0,n);return 0;}", /cannot call Arrays.range/],
+    ["a string list result", 'algorithm f(n:int):Array<string>{return ["a"];}', /int, uint, boolean or a typed array/],
+    ["a string buffer input", "algorithm f(s:StringBuffer):int{return 0;}", /algorithm parameter/],
+    ["a record array element", "record Foo(n:int); function g(){const a:Array<Array<Foo>>=[];}",
+        /scalar or typed array element/],
+    ["an untyped inner array", "function g(){const a:Array<Array>=[];}", /scalar or typed array element/],
+    ["a mixed nested literal", 'function g(){const a:Array<Array<int>>=[[1,"x"]];}', /expected int, got string/]
+]) {
+    test("reject " + label, () => fixture(code + " function main(){}", file => rejects(node(cli,"check",file),pattern)));
+}
+test("an algorithm cannot allocate through a local module named Arrays", () => program(
+    "import Arrays algorithm f(n:int):int{const a=Arrays.ints();return n;} function main(){print(f(1));}",
+    {Arrays:'module Arrays import std.Arrays as Real export ints function ints():IntBuffer{print("effect");return Real.ints();}'},
+    file => rejects(node(cli,"check",file), /cannot call Arrays.ints/)));
+test("the Rust emitter rejects buffer algorithms and array results without writing output", () => {
+    for (const [code, pattern] of [
+        ["import std.Arrays import std.Spatial function main(){const xs=Arrays.filled(2,0);print(len(Spatial.nearbyPairs(xs,xs,1)));}",
+            /native target/],
+        ["algorithm f(n:int):Array<Array<int>>{return [[n]];} function main(){print(len(f(1)));}", /native target/],
+        ["algorithm f(xs:Array<int>):Array<int> requires(len(xs)>0){return [xs[0]];} variant g when(len(xs)>1){return [xs[0]];}" +
+            " function main(){const xs:Array<int>=[4,5];print(len(f(xs)));}",
+            /native target \(f\): algorithm results must be int, uint or boolean/]
+    ]) {
+        fixture(code, (src, dir) => {
+            const target = path.join(dir, "app");
+            rejects(node(cli,"native",src,target), pattern);
+            assert.equal(fs.existsSync(target), false);
+        });
+    }
+});
