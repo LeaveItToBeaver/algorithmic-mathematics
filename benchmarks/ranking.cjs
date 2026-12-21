@@ -8,23 +8,7 @@ const os = require("node:os");
 const path = require("node:path");
 const {compile, compiler, temporary} = require("../tools/host.cjs");
 
-function sorted(xs, k) {
-    return xs.map((x, i) => i).sort((i,j) => xs[j]-xs[i] || i-j).slice(0,k);
-}
-// Specialized insertion baseline, without input checks.
-function inserted(xs, k) {
-    const order = [];
-    for (let i = 0; i < xs.length; ++i) {
-        if (order.length === k && xs[i] <= xs[order[k-1]]) continue;
-        let j = Math.min(k-1, order.length);
-        while (j && xs[order[j-1]] < xs[i]) {
-            order[j] = order[j-1];
-            j--;
-        }
-        order[j] = i;
-    }
-    return order;
-}
+const {sorted, inserted} = require("./ranking-baselines.cjs");
 function fixture(n, kind) {
     let seed = 0x123456;
     const xs = Array.from({length:n}, (_,i) => {

@@ -20,7 +20,12 @@ function am_len(xs) {
     if ($Handle.is(xs) && xs.$type === "IntBuffer") return $store(xs).length;
     return $seq(xs).length;
 }
-function am_push(xs, x) { $check(xs, "List", "push").push(x); }
+function am_push(xs, x) {
+    $check(xs, "List", "push");
+    if ($Typed.of(xs)) am_fail("cannot mutate typed array");
+    $checkEdge(xs, x);
+    xs.push(x);
+}
 function am_pop(xs) {
     if (!$check(xs, "List", "pop").length) am_fail("cannot pop an empty list");
     return xs.pop();
@@ -101,10 +106,30 @@ function $get(obj, key) {
     if (obj == null || !Object.hasOwn(obj, "am_" + key)) am_fail("unknown field " + key);
     return obj["am_" + key];
 }
+// Match the native reference-counted runtime on dynamic lists and records.
+// Shared children are legal. Reject only an edge back to its own owner.
+function $checkEdge(owner, value) {
+    if (!Array.isArray(value) && !$records.has(value)) return;
+    const seen = new Set(), pending = [value];
+    while (pending.length) {
+        const next = pending.pop();
+        if (next === owner) am_fail("cyclic reference");
+        if (seen.has(next)) continue;
+        if (Array.isArray(next) && !$Typed.of(next)) {
+            seen.add(next);
+            for (const child of next) pending.push(child);
+        } else if ($records.has(next)) {
+            seen.add(next);
+            for (const key in next) if (key.startsWith("am_")) pending.push(next[key]);
+        }
+    }
+}
 function $set(obj, key, value) {
     $get(obj, key);
     if (!Object.hasOwn(obj.$writable, "am_" + key)) am_fail("read-only field " + obj.$type + "." + key);
-    obj["am_" + key] = $check(value, obj.$writable["am_" + key], obj.$type + "." + key);
+    const next = $check(value, obj.$writable["am_" + key], obj.$type + "." + key);
+    $checkEdge(obj, next);
+    obj["am_" + key] = next;
 }
 function am_sibling(path, file) { return require("node:path").resolve(require("node:path").dirname(path), file); }
 function $int(value) {
@@ -153,6 +178,7 @@ function $snapshot(xs, ty, where = "array") {
     // diagnostic for every successful check and never trusts an external array.
     const result = [];
     const size = xs.length;
+    if (!Number.isInteger(size) || size < 0 || size > 0xffffffff) am_fail(where + " expected array length");
     const item = ty.slice(5);
     for (let i = 0; i < size; i++) {
         const x = xs[i];
@@ -216,6 +242,8 @@ function $external(fn, types, returnsRecord = false) {
         const inputs = args.map(item => $publicRecords.get(item) ?? item);
         const result = fn(...$prepare(types, inputs));
         if (!returnsRecord) return result;
+        if (returnsRecord === "result") return Object.freeze(result[0]
+            ? {ok:true, value:result[1]} : {ok:false, error:result[1]});
         const view = Object.freeze(Object.fromEntries(Object.keys(result)
             .filter(key => key.startsWith("am_")).map(key => [key.slice(3), result[key]])));
         $publicRecords.set(view, result);
@@ -363,7 +391,9 @@ function $writeAll(fd, contents) {
     const data = Buffer.from(contents);
     let at = 0;
     while (at < data.length) {
-        const size = $fs.writeSync(fd, data, at, data.length - at);
+        let size;
+        try { size = $fs.writeSync(fd, data, at, data.length - at); }
+        catch { am_fail("short write"); }
         if (!size) am_fail("short write");
         at += size;
     }
@@ -408,6 +438,31 @@ const $sys = {
             if ($fs.statSync(path).isFile()) return $strings([$decode($fs.readFileSync(path)), ""]);
         } catch { /* return a portable error */ }
         return $strings(["", "cannot read UTF-8 file: " + path]);
+    },
+    chunk(path, offset, limit) {
+        let fd;
+        try {
+            fd = $fs.openSync(path, $fs.constants.O_RDONLY | $fs.constants.O_NONBLOCK);
+            const stat = $fs.fstatSync(fd);
+            if (!stat.isFile() || offset > stat.size) return $strings(["", ""]);
+            const bytes = Buffer.allocUnsafe(Math.min(limit, stat.size - offset));
+            let n = 0;
+            while (n < bytes.length) {
+                const got = $fs.readSync(fd, bytes, n, bytes.length - n, offset + n);
+                if (!got) return $strings(["", ""]);
+                n += got;
+            }
+            // Leave an incomplete final scalar for the next window. Decode
+            // strictly even at EOF so truncation cannot masquerade as EOF.
+            if (offset + n < stat.size) {
+                let i = n - 1;
+                while (i > 0 && (bytes[i] & 192) === 128) --i;
+                const width = bytes[i] >= 240 ? 4 : bytes[i] >= 224 ? 3 : bytes[i] >= 192 ? 2 : 1;
+                if (i + width > n) n = i;
+            }
+            return $strings([$decode(bytes.subarray(0,n)), String(n)]);
+        } catch { return $strings(["", ""]); }
+        finally { if (fd !== undefined) $fs.closeSync(fd); }
     },
     create(path, data) {
         try { $fs.writeFileSync(path, data, { flag: "wx", mode: 0o600 }); return ""; }
@@ -818,6 +873,7 @@ am_builtin(v_defs,"sys.write",am_list("String","Bool"),"Unit");
 am_builtin(v_defs,"sys.exit",am_list("N"),"Unit");
 am_builtin(v_defs,"sys.env",am_list("String","String"),"String");
 am_builtin(v_defs,"sys.tryRead",am_list("String"),"List:String");
+am_builtin(v_defs,"sys.chunk",am_list("String","N","N"),"List:String");
 am_builtin(v_defs,"sys.create",am_list("String","String"),"String");
 am_builtin(v_defs,"sys.isFile",am_list("String"),"Bool");
 am_builtin(v_defs,"sys.entries",am_list("String"),"List:String");
@@ -898,7 +954,7 @@ return am_contains(am_list("StringMap","StringSet","StringBuffer","IntBuffer"),v
 
 function am_primitive(v_ty){
 {
-return (((am_typedList(v_ty)||am_numeric(v_ty))||am_collection(v_ty))||am_contains(am_list("String","Bool","List","Any","Unit"),v_ty));
+return ((((am_fallible(v_ty)||am_typedList(v_ty))||am_numeric(v_ty))||am_collection(v_ty))||am_contains(am_list("String","Bool","List","Any","Unit"),v_ty));
 }
 }
 
@@ -931,6 +987,9 @@ return $check(v_ty,"String","return");
 
 function am_typeName(v_ty){
 {
+if (am_fallible(v_ty)) {
+return (((("Result<"+am_typeName(am_payloadType(v_ty,true)))+", ")+am_typeName(am_payloadType(v_ty,false)))+">");
+}
 if (am_typedList(v_ty)) {
 return (("Array<"+am_typeName(am_element(v_ty)))+">");
 }
@@ -1175,6 +1234,12 @@ return (($get(v_e,"kind")==="var")&&am_contains($get(v_p,"scratch"),am_find($get
 
 function am_call(v_p,v_id){
 {
+return am_resolvedCall(v_p,v_id,false);
+}
+}
+
+function am_resolvedCall(v_p,v_id,v_handled){
+{
 const v_start = am_previous(v_p);
 const v_def = am_find($get(v_p,"defs"),v_id);
 if (($check($get(v_p,"checking"),"Bool","&&")&&(v_def===false))) {
@@ -1219,6 +1284,9 @@ if (((v_id!=="list")&&(am_len(v_args)!==am_len($get(v_def,"params"))))) {
 am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_id," expects "),am_text(am_len($get(v_def,"params"))))," arguments, got "),am_text(am_len(v_args))));
 }
 v_ty = $check($get(v_def,"ty"),"String","ty");
+if (((!$check(v_handled,"Bool","!"))&&am_fallible(v_ty))) {
+am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,$dynamic("+",$dynamic("+","handle ",v_id)," with match or return its Result"));
+}
 }
 if (((v_id==="push")||(v_id==="pop"))) {
 if (((am_len(v_args)>0)&&am_typedList($get($at(v_args,0),"ty")))) {
@@ -1375,6 +1443,150 @@ return v_value;
 }
 }
 
+function am_fallible(v_ty){
+{
+return (am_slice(v_ty,0,7)==="Result|");
+}
+}
+
+function am_payloadType(v_ty,v_success){
+{
+if ((!am_fallible(v_ty))) {
+return "Any";
+}
+let v_i = 7;
+while (($at(v_ty,v_i)!=="|")) {
+v_i = $int((v_i+1));
+}
+if ($check(v_success,"Bool","if")) {
+return $check(am_slice(v_ty,7,v_i),"String","return");
+}
+return $check(am_slice(v_ty,$int((v_i+1)),am_len(v_ty)),"String","return");
+}
+}
+
+function am_payloadAnnotation(v_p){
+{
+const v_ty = am_canonical(am_name(v_p));
+if (((v_ty==="List")&&am_eat(v_p,"<"))) {
+return ("List:"+am_arrayItem(v_p));
+}
+if ((!am_contains(am_list("Z","N","R","String","Bool"),v_ty))) {
+am_error(v_p,"Result payload must be a scalar or typed array");
+}
+return v_ty;
+}
+}
+
+function am_functionOutput(v_p,v_marker){
+{
+if (((((am_peek(v_p)!==v_marker)||($check($dynamic("+",$get(v_p,"pos"),2),"Number",">=")>=am_len($get(v_p,"tokens"))))||($get($at($get(v_p,"tokens"),$check($dynamic("+",$get(v_p,"pos"),1),"Number","index")),"raw")!=="Result"))||($get($at($get(v_p,"tokens"),$check($dynamic("+",$get(v_p,"pos"),2),"Number","index")),"raw")!=="<"))) {
+return am_annotation(v_p,v_marker);
+}
+am_expect(v_p,v_marker);
+am_expect(v_p,"Result");
+am_expect(v_p,"<");
+const v_success = am_payloadAnnotation(v_p);
+am_expect(v_p,",");
+const v_failure = am_payloadAnnotation(v_p);
+am_expect(v_p,">");
+return ((("Result|"+v_success)+"|")+v_failure);
+}
+}
+
+function am_handledCall(v_p){
+{
+let v_id = am_name(v_p);
+if (am_eat(v_p,".")) {
+v_id = ((v_id+".")+am_name(v_p));
+}
+const v_value = am_resolvedCall(v_p,v_id,true);
+if (($check($get(v_p,"checking"),"Bool","&&")&&(!am_fallible((v_value).am_ty)))) {
+am_error(v_p,"expected a Result call");
+}
+return v_value;
+}
+}
+
+function am_resultReturn(v_p){
+{
+const v_start = am_position(v_p);
+if (((am_peek(v_p)!=="Ok")&&(am_peek(v_p)!=="Err"))) {
+const v_next = am_handledCall(v_p);
+if (($check($get(v_p,"checking"),"Bool","&&")&&((v_next).am_ty!==$get(v_p,"output")))) {
+am_error(v_p,"forwarded Result types must agree");
+}
+return v_next;
+}
+const v_tag = am_take(v_p);
+am_expect(v_p,"(");
+const v_value = am_checked(v_p,am_expression(v_p,1),am_payloadType($get(v_p,"output"),(v_tag==="Ok")),v_tag);
+am_expect(v_p,")");
+let v_flag = "false";
+if ((v_tag==="Ok")) {
+v_flag = "true";
+}
+return am_Expr(v_start,"array",$check($get(v_p,"output"),"String","Expr.ty"),"",am_list(am_Expr(v_start,"literal","Bool",v_flag,am_list()),v_value));
+}
+}
+
+function am_resultSlot(v_pair,v_index,v_ty){
+{
+const v_at = am_Expr($uint($get(v_pair,"offset"),"Expr.offset"),"literal","Z",$check(v_index,"String","Expr.value"),am_list());
+return am_Expr($uint($get(v_pair,"offset"),"Expr.offset"),"at",$check(v_ty,"String","Expr.ty"),"",am_list(v_pair,v_at));
+}
+}
+
+function am_resultArm(v_p,v_pair,v_tag){
+{
+const v_start = am_position(v_p);
+am_expect(v_p,v_tag);
+am_expect(v_p,"(");
+const v_id = am_name(v_p);
+am_expect(v_p,")");
+const v_ty = am_payloadType($get(v_pair,"ty"),(v_tag==="Ok"));
+am_bind(v_p,v_id,v_ty,false);
+const v_body = am_block(v_p);
+am_pop($check($get(v_p,"locals"),"List","pop.arg1"));
+const v_lines = am_list(am_Expr(v_start,"const",v_ty,v_id,am_list(am_resultSlot(v_pair,"1",v_ty))));
+let v_n = 0;
+while ((v_n<am_len((v_body).am_nodes))) {
+am_push(v_lines,$at((v_body).am_nodes,v_n));
+v_n = $int((v_n+1));
+}
+return am_Block(v_lines,(v_body).am_returns);
+}
+}
+
+function am_matchResult(v_p,v_start){
+{
+am_expect(v_p,"(");
+const v_value = am_handledCall(v_p);
+am_expect(v_p,")");
+am_expect(v_p,"{");
+const v_key = ("$result"+am_text(v_start));
+const v_pair = am_Expr($uint(v_start,"Expr.offset"),"var",(v_value).am_ty,v_key,am_list());
+let v_first = "Ok";
+let v_second = "Err";
+if ((am_peek(v_p)==="Err")) {
+v_first = "Err";
+v_second = "Ok";
+}
+const v_a = am_resultArm(v_p,v_pair,v_first);
+const v_b = am_resultArm(v_p,v_pair,v_second);
+am_expect(v_p,"}");
+let v_yes = (v_a).am_nodes;
+let v_no = (v_b).am_nodes;
+if ((v_first==="Err")) {
+v_yes = (v_b).am_nodes;
+v_no = (v_a).am_nodes;
+}
+const v_save = am_Expr($uint(v_start,"Expr.offset"),"const",(v_value).am_ty,v_key,am_list(v_value));
+const v_branchNode = am_Expr($uint(v_start,"Expr.offset"),"if","Unit","",am_list(am_resultSlot(v_pair,"0","Bool"),v_yes,v_no));
+return am_Block(am_list(v_save,v_branchNode),((v_a).am_returns&&(v_b).am_returns));
+}
+}
+
 function am_single(v_start,v_kind,v_ty,v_key,v_args,v_returns){
 {
 return am_Block(am_list(am_Expr($uint(v_start,"Expr.offset"),$check(v_kind,"String","Expr.kind"),$check(v_ty,"String","Expr.ty"),$check(v_key,"String","Expr.value"),$check(v_args,"List","Expr.args"))),$check(v_returns,"Bool","Block.returns"));
@@ -1450,6 +1662,9 @@ return am_single(v_start,"eval","Unit","",am_list(v_write),false);
 function am_statement(v_p){
 {
 const v_start = am_position(v_p);
+if (am_eat(v_p,"match")) {
+return am_matchResult(v_p,v_start);
+}
 if (am_eat(v_p,"if")) {
 return am_branch(v_p);
 }
@@ -1475,8 +1690,13 @@ return am_single(v_start,"while","Unit","",am_list(v_test,(am_block(v_p)).am_nod
 }
 if (am_eat(v_p,"return")) {
 let v_value = am_Expr(v_start,"empty","Unit","",am_list());
+if (am_fallible($get(v_p,"output"))) {
+v_value = am_resultReturn(v_p);
+}
+else {
 if ((am_peek(v_p)!==";")) {
 v_value = am_expression(v_p,1);
+}
 }
 const v_result = am_checked(v_p,v_value,$get(v_p,"output"),"return");
 am_expect(v_p,";");
@@ -1562,7 +1782,11 @@ if (v_done) {
 am_error(v_p,"unreachable statement");
 }
 const v_item = am_statement(v_p);
-am_push(v_lines,$at((v_item).am_nodes,0));
+let v_n = 0;
+while ((v_n<am_len((v_item).am_nodes))) {
+am_push(v_lines,$at((v_item).am_nodes,v_n));
+v_n = $int((v_n+1));
+}
 v_done = (v_item).am_returns;
 }
 while ((am_len($get(v_p,"locals"))>v_count)) {
@@ -1677,7 +1901,10 @@ let v_marker = ":";
 if (v_math) {
 v_marker = "->";
 }
-const v_ty = am_annotation(v_p,v_marker);
+const v_ty = am_functionOutput(v_p,v_marker);
+if ((am_fallible(v_ty)&&(((v_math||v_adaptive)||(v_id==="main"))||(v_id==="Main")))) {
+am_error(v_p,"Result requires an ordinary non-entry function");
+}
 let v_callable = "fn";
 if (v_adaptive) {
 v_callable = "algorithm";
@@ -1703,6 +1930,9 @@ $set(v_p,"output",v_ty);
 $set(v_p,"math",v_math);
 $set(v_p,"pure",v_adaptive);
 const v_before = am_contracts(v_p,"requires");
+if ((am_fallible(v_ty)&&(am_peek(v_p)==="ensures"))) {
+am_error(v_p,"match a Result before checking its payload");
+}
 if ((am_peek(v_p)==="ensures")) {
 am_bind(v_p,"result",v_ty,false);
 }
@@ -2919,8 +3149,13 @@ am_push(v_args,am_quote($check($get($at($get(v_f,"params"),v_j),"ty"),"String","
 v_j = $int((v_j+1));
 }
 let v_options = "";
+if (am_fallible($get(v_f,"ty"))) {
+v_options = ",\"result\"";
+}
+else {
 if ((!am_primitive($get(v_f,"ty")))) {
 v_options = ",true";
+}
 }
 am_push(v_names,$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",(("["+am_quote($check(v_id,"String","quote.arg1")))+"]:$external(am_"),v_id),",["),am_join(v_args,",")),"]"),v_options),")"));
 v_i = $int((v_i+1));
@@ -3286,6 +3521,32 @@ v_i = $int((v_i+1));
 if ((v_i===am_len($get(v_plan,"names")))) {
 am_fail($check($dynamic("+","missing integer loop slot ",v_id),"String","fail.arg1"));
 }
+if (((am_len($get(v_plan,"appends"))===0)&&(v_i<2))) {
+if (((v_i===0)&&(v_op==="488b85"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4c89d0");
+return undefined;
+}
+if (((v_i===1)&&(v_op==="488b85"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4c89d8");
+return undefined;
+}
+if (((v_i===0)&&(v_op==="488b8d"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4c89d1");
+return undefined;
+}
+if (((v_i===1)&&(v_op==="488b8d"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4c89d9");
+return undefined;
+}
+if (((v_i===0)&&(v_op==="488985"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4989c2");
+return undefined;
+}
+if (((v_i===1)&&(v_op==="488985"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4989c3");
+return undefined;
+}
+}
 am_xWord(v_c,v_op,v_i);
 }
 }
@@ -3311,6 +3572,20 @@ am_xMark(v_c,v_done);
 function am_xLoopPair(v_c,v_plan,v_args,v_slow){
 {
 am_xLoopValue(v_c,v_plan,$at(v_args,0),v_slow);
+const v_rhs = $at(v_args,1);
+if (am_loopNamed(v_rhs)) {
+am_xLoopSlot(v_c,v_plan,"488b8d",am_loopOwner(v_rhs));
+return undefined;
+}
+if (am_wordLiteral(v_rhs)) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"b9");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),$dynamic("+","#",$get(v_rhs,"value")));
+return undefined;
+}
+if (am_matchesNode(v_rhs,"call","len")) {
+am_xWord(v_c,"488b8d",$int((am_xViewSlot(v_plan,$at($get(v_rhs,"args"),0))+1)));
+return undefined;
+}
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"50");
 am_xLoopValue(v_c,v_plan,$at(v_args,1),v_slow);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"4889c158");
@@ -3330,7 +3605,7 @@ am_xLoopSlot(v_c,v_plan,"488b85",am_loopOwner(v_e));
 else {
 if ((($get(v_e,"kind")==="call")&&(v_op==="abs"))) {
 am_xLoopValue(v_c,v_plan,$at($get(v_e,"args"),0),v_slow);
-am_push($check($get(v_c,"lines"),"List","push.arg1"),"4885c0790348f7d8");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"48994831d04829d0");
 }
 else {
 if (($get(v_e,"kind")==="call")) {
@@ -3558,6 +3833,14 @@ am_push($check($get(v_c,"lines"),"List","push.arg1"),("#"+am_text(v_bytes)));
 
 function am_xBoxNames(v_c,v_plan,v_declared){
 {
+if ((am_len($get(v_plan,"appends"))===0)) {
+if ((am_len($get(v_plan,"names"))>0)) {
+am_xWord(v_c,"4c8995",0);
+}
+if ((am_len($get(v_plan,"names"))>1)) {
+am_xWord(v_c,"4c899d",1);
+}
+}
 let v_i = 0;
 while ((v_i<am_len($get(v_plan,"names")))) {
 const v_id = $at($get(v_plan,"names"),v_i);
@@ -3633,11 +3916,19 @@ am_xLoadName(v_c,v_plan,v_id);
 am_xOp(v_c,"unbox_i64");
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"4883f801");
 am_xJump(v_c,"0f80",v_slow);
-am_xLoopSlot(v_c,v_plan,"488985",v_id);
+am_xWord(v_c,"488985",v_i);
 }
 v_i = $int((v_i+1));
 }
 am_xViews(v_c,v_plan,v_slow);
+if ((am_len((v_plan).am_appends)===0)) {
+if ((am_len((v_plan).am_names)>0)) {
+am_xWord(v_c,"4c8b95",0);
+}
+if ((am_len((v_plan).am_names)>1)) {
+am_xWord(v_c,"4c8b9d",1);
+}
+}
 am_xConstants(v_c);
 am_xMark(v_c,v_header);
 am_xLoopGuard(v_c,v_plan,v_condition,am_xStub(v_c,v_stubs,v_start),v_commit);

@@ -1,6 +1,6 @@
 module Ranking
 import std.Arrays
-export position, top, tryTop, Selection
+export snapshot, select, position, top, tryTop, Selection
 part RankingHeap;
 
 // Higher scores come first. Ties keep input order. Return zero-based ranks.
@@ -33,13 +33,22 @@ variant ordered when (len(scores) >= 8 && isSorted(scores)) {
     return len(scores) - lo + (item - lowerBound(scores, score));
 }
 
+// A JS caller can validate a feed once and reuse this frozen snapshot.
+function snapshot(scores: Array<int>): Array<int> { return scores; }
+
 record Selection(ok: boolean, indices: Array<int>, error: string);
 
-function tryTop(scores: Array<int>, count: int): Selection {
+function select(scores: Array<int>, count: int): Result<Array<int>, string> {
     if (count < 0 || count > len(scores)) {
-        return Selection(false, [], "count must be between zero and the number of scores");
+        return Err("count must be between zero and the number of scores");
     }
-    return Selection(true, top(scores, count), "");
+    return Ok(top(scores, count));
+}
+function tryTop(scores: Array<int>, count: int): Selection {
+    match (select(scores, count)) {
+        Ok(indices) { return Selection(true, indices, ""); }
+        Err(reason) { return Selection(false, [], reason); }
+    }
 }
 
 function top(scores: Array<int>, count: uint): Array<int>
@@ -92,25 +101,31 @@ function insertionTop(scores: Array<int>, count: uint): Array<int> {
     let cutoff = 0;
     let shifts = 0;
     let i = 0;
-    for (const score of scores) {
-        if (used < count || score > cutoff) {
+    while (i < len(scores)) {
+        // Later equal scores cannot displace an earlier item. Scan past
+        // rejected candidates without touching the mutable order buffer.
+        if (used == count) {
+            while (i < len(scores) && scores[i] <= cutoff) { i += 1; }
+        }
+        if (i < len(scores)) {
+            const score = scores[i];
             if (used < count) {
                 Arrays.appendInt(order, i);
                 used += 1;
             }
             let j = used - 1;
-            while (j > 0 && scores[Arrays.intAt(order, j - 1)] < score) {
-                Arrays.setInt(order, j, Arrays.intAt(order, j - 1));
+            while (j > 0 && scores[order[j - 1]] < score) {
+                order[j] = order[j - 1];
                 j -= 1;
             }
-            Arrays.setInt(order, j, i);
+            order[j] = i;
             shifts += used - 1 - j;
             if (used == count && shifts > (i + 1) * 8 && i + 1 < len(scores)) {
                 return finishHeap(scores, order, count, i + 1, len(scores));
             }
-            cutoff = scores[Arrays.intAt(order, used - 1)];
+            cutoff = scores[order[used - 1]];
+            i += 1;
         }
-        i += 1;
     }
     return Arrays.toInts(order);
 }

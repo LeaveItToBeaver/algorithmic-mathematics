@@ -18,7 +18,7 @@ function collection(ty): boolean {
     return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer"), ty);
 }
 function primitive(ty): boolean {
-    return typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
+    return fallible(ty) || typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
 }
 function canonical(ty): string {
     if (ty == "int") { return "Z"; }
@@ -31,6 +31,7 @@ function canonical(ty): string {
     return ty;
 }
 function typeName(ty): string {
+    if (fallible(ty)) { return "Result<" + typeName(payloadType(ty, true)) + ", " + typeName(payloadType(ty, false)) + ">"; }
     if (typedList(ty)) { return "Array<" + typeName(element(ty)) + ">"; }
     if (ty == "Z") { return "int"; }
     if (ty == "N") { return "uint"; }

@@ -33,6 +33,8 @@ for suite in arithmetic motion town run ranking; do
     fi
     cat "$reports/$suite.json"
 done
+node benchmarks/feeds.cjs "$sdk" > "$reports/feeds.json"
+cat "$reports/feeds.json"
 node benchmarks/nearby.cjs "$sdk" --quick > "$reports/nearby.json"
 cat "$reports/nearby.json"
 node benchmarks/collide.cjs "$sdk" > "$reports/collide.json"

@@ -7,47 +7,64 @@ import std.Json
 import std.Map
 import std.Numbers
 
-function summarize(source: string): string {
-    const header = Csv.next(source, 0);
-    if (!header.ok) { fail(header.error); }
-    
-    if (len(header.fields) != 2 || header.fields[0] != "category" || header.fields[1] != "cents") {
-        fail("expected a category,cents header");
-    }
-
-    const totals = Map.create();
-    let pos = header.next;
-    let line = 1;
-
-    while (pos < len(source)) {
-        const row = Csv.next(source, pos);
-        
-        line += 1;
-
-        if (!row.ok) { fail(row.error); }
-        
-        if (len(row.fields) != 2 || row.fields[0] == "") { 
-            fail("invalid CSV record " + text(line)); 
+function addRow(totals: StringMap, row: Csv.Row, line: uint): void {
+    if (!row.ok) { fail(row.error); }
+    if (line == 1) {
+        if (len(row.fields) != 2 || row.fields[0] != "category" || row.fields[1] != "cents") {
+            fail("expected a category,cents header");
         }
-
-        const category = row.fields[0];
-        const amount = Numbers.tryInt(row.fields[1]);
-        
-        if (!amount.ok) { fail("CSV record " + text(line) + " " + amount.error); }
-        
-        const prior = Numbers.parseInt(Map.get(totals, category, "0"));
-        Map.set(totals, category, text(prior + amount.value));
-        pos = row.next;
+        return;
     }
+    if (len(row.fields) != 2 || row.fields[0] == "") { fail("invalid CSV record " + text(line)); }
+    const category = row.fields[0];
+    match (Numbers.integer(row.fields[1])) {
+        Err(reason) { fail("CSV record " + text(line) + " " + reason); }
+        Ok(amount) {
+            const prior = Numbers.parseInt(Map.get(totals, category, "0"));
+            Map.set(totals, category, text(prior + amount));
+        }
+    }
+}
 
+function report(totals: StringMap, lines: uint): string {
+    if (lines == 0) { fail("expected a category,cents header"); }
     const keys = Map.keys(totals);
     const values = Arrays.strings();
-
-    for (const key of keys) { 
-        Arrays.appendString(values, Map.get(totals, key, "0")); 
-    }
-
+    for (const key of keys) { Arrays.appendString(values, Map.get(totals, key, "0")); }
     return Json.object(keys, Arrays.toStrings(values));
+}
+
+function summarize(source: string): string {
+    const totals = Map.create();
+    let pos = 0;
+    let lines = 0;
+    while (pos < len(source)) {
+        const row = Csv.next(source, pos);
+        lines += 1;
+        addRow(totals, row, lines);
+        pos = row.next;
+    }
+    return report(totals, lines);
+}
+
+// File input keeps only the current window, one unfinished record and totals.
+function fromFile(path: string): string {
+    const totals = Map.create();
+    let pos = 0;
+    let lines = 0;
+    let batch = Csv.start();
+    while (!batch.done) {
+        const chunk = Fs.readChunk(path, pos, 65536);
+        if (!chunk.ok) { fail(chunk.error); }
+        pos = chunk.next;
+        batch = Csv.feed(batch, chunk.value, chunk.eof, 1048576);
+        if (batch.error != "") { fail(batch.error); }
+        for (const raw of batch.records) {
+            lines += 1;
+            addRow(totals, Csv.next(raw, 0), lines);
+        }
+    }
+    return report(totals, lines);
 }
 
 function main(): void {
@@ -56,7 +73,11 @@ function main(): void {
         return;
     }
 
-    const result = summarize(Cli.input(Cli.option("--input", "-"))) + "\n";
+    const input = Cli.option("--input", "-");
+    let result = "";
+    if (input == "-") { result = summarize(Cli.stdin()); }
+    else { result = fromFile(input); }
+    result += "\n";
     const dest = Cli.option("--output", "-");
 
     if (dest == "-") { 

@@ -1,0 +1,58 @@
+// Score generation and output are outside the timed section. The runner
+// regenerates all scores independently and checks every returned index.
+import std.Arrays
+import std.Cli
+import std.Numbers
+import std.Ranking
+import std.Time
+
+function feed(kind: string, size: uint): IntBuffer {
+    const scores = Arrays.ints();
+    let seed = 1297;
+    let i = 0;
+    while (i < size) {
+        seed = seed * 48271 % 2147483647;
+        let score = seed % 15 - 7;
+        if (kind == "bursts") {
+            score = i % 1024 + seed % 31;
+            if (i % 127 == 0) { score += 1000; }
+        }
+        if (kind == "longTail") {
+            score = seed % 30;
+            if (seed % 100 < 3) { score += seed % 100000; }
+        }
+        Arrays.appendInt(scores, score);
+        i += 1;
+    }
+    return scores;
+}
+function main(): void {
+    const mode = Cli.argument(0, "");
+    const size: uint = Numbers.parseInt(Cli.argument(1, ""));
+    const rounds = Numbers.parseInt(Cli.argument(2, ""));
+    const kinds: Array<string> = ["votes","bursts","longTail"];
+    const counts: Array<int> = [10,50];
+    for (const kind of kinds) {
+        const buffer = feed(kind, size);
+        const saved = Arrays.toInts(buffer);
+        for (const count of counts) {
+            let i = 0;
+            while (i < rounds) {
+                let input = saved;
+                const start = Time.monotonicMicros();
+                if (mode != "reuse") { input = Arrays.toInts(buffer); }
+                const copied = Time.monotonicMicros();
+                match (Ranking.select(input, count)) {
+                    Err(reason) { fail(reason); }
+                    Ok(ids) {
+                        const end = Time.monotonicMicros();
+                        const timing: Array<int> = [copied - start, end - start];
+                        print(encode(timing));
+                        print(encode(ids));
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+}

@@ -20,7 +20,12 @@ function am_len(xs) {
     if ($Handle.is(xs) && xs.$type === "IntBuffer") return $store(xs).length;
     return $seq(xs).length;
 }
-function am_push(xs, x) { $check(xs, "List", "push").push(x); }
+function am_push(xs, x) {
+    $check(xs, "List", "push");
+    if ($Typed.of(xs)) am_fail("cannot mutate typed array");
+    $checkEdge(xs, x);
+    xs.push(x);
+}
 function am_pop(xs) {
     if (!$check(xs, "List", "pop").length) am_fail("cannot pop an empty list");
     return xs.pop();
@@ -101,10 +106,30 @@ function $get(obj, key) {
     if (obj == null || !Object.hasOwn(obj, "am_" + key)) am_fail("unknown field " + key);
     return obj["am_" + key];
 }
+// Match the native reference-counted runtime on dynamic lists and records.
+// Shared children are legal. Reject only an edge back to its own owner.
+function $checkEdge(owner, value) {
+    if (!Array.isArray(value) && !$records.has(value)) return;
+    const seen = new Set(), pending = [value];
+    while (pending.length) {
+        const next = pending.pop();
+        if (next === owner) am_fail("cyclic reference");
+        if (seen.has(next)) continue;
+        if (Array.isArray(next) && !$Typed.of(next)) {
+            seen.add(next);
+            for (const child of next) pending.push(child);
+        } else if ($records.has(next)) {
+            seen.add(next);
+            for (const key in next) if (key.startsWith("am_")) pending.push(next[key]);
+        }
+    }
+}
 function $set(obj, key, value) {
     $get(obj, key);
     if (!Object.hasOwn(obj.$writable, "am_" + key)) am_fail("read-only field " + obj.$type + "." + key);
-    obj["am_" + key] = $check(value, obj.$writable["am_" + key], obj.$type + "." + key);
+    const next = $check(value, obj.$writable["am_" + key], obj.$type + "." + key);
+    $checkEdge(obj, next);
+    obj["am_" + key] = next;
 }
 function am_sibling(path, file) { return require("node:path").resolve(require("node:path").dirname(path), file); }
 function $int(value) {
@@ -153,6 +178,7 @@ function $snapshot(xs, ty, where = "array") {
     // diagnostic for every successful check and never trusts an external array.
     const result = [];
     const size = xs.length;
+    if (!Number.isInteger(size) || size < 0 || size > 0xffffffff) am_fail(where + " expected array length");
     const item = ty.slice(5);
     for (let i = 0; i < size; i++) {
         const x = xs[i];
@@ -216,6 +242,8 @@ function $external(fn, types, returnsRecord = false) {
         const inputs = args.map(item => $publicRecords.get(item) ?? item);
         const result = fn(...$prepare(types, inputs));
         if (!returnsRecord) return result;
+        if (returnsRecord === "result") return Object.freeze(result[0]
+            ? {ok:true, value:result[1]} : {ok:false, error:result[1]});
         const view = Object.freeze(Object.fromEntries(Object.keys(result)
             .filter(key => key.startsWith("am_")).map(key => [key.slice(3), result[key]])));
         $publicRecords.set(view, result);

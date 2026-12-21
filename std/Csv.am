@@ -1,7 +1,7 @@
 module Csv
 import std.Arrays
 import std.Text
-export Row, next, format
+export Row, next, format, Batch, start, feed
 
 // Consume one record. Advance by row.next, never by splitting on newlines.
 // At end of input, fields is empty. A blank record has one empty field.
@@ -59,4 +59,46 @@ function format(fields: Array<string>): string {
         } else { Arrays.appendString(parts, field); }
     }
     return join(Arrays.toStrings(parts), ",");
+}
+
+// Frame logical CSV records across text windows. Each quote changes parity,
+// so a doubled quote split between windows has zero net effect. Keep the
+// original terminator (one CR or LF) to distinguish a blank row from EOF.
+// next(record, 0) remains responsible for validating the field grammar.
+record Batch(records: Array<string>, pending: string, quoted: boolean, skipLF: boolean,
+    done: boolean, error: string);
+
+function start(): Batch { return Batch([], "", false, false, false, ""); }
+function feed(prior: Batch, chunk: string, final: boolean, limit: uint): Batch
+    requires(limit > 0 && limit <= 1048576 && len(chunk) <= 1048576)
+    requires(!prior.done && prior.error == "")
+{
+    const rows = Arrays.strings();
+    let prefix = prior.pending;
+    let quoted = prior.quoted;
+    let skipLF = prior.skipLF;
+    let begin = 0;
+    let i = 0;
+    while (i < len(chunk)) {
+        const c = chunk[i];
+        if (c == "\"") { quoted = !quoted; }
+        if (skipLF && c == "\n") { begin = i + 1; }
+        else if (!quoted && (c == "\r" || c == "\n")) {
+            Arrays.appendString(rows, prefix + slice(chunk, begin, i + 1));
+            prefix = "";
+            begin = i + 1;
+        }
+        skipLF = !quoted && c == "\r";
+        i += 1;
+        if (len(prefix) + (i - begin) > limit) {
+            return Batch([], "", false, false, true, "CSV record exceeds limit");
+        }
+    }
+    const tail = prefix + slice(chunk, begin, i);
+    if (final) {
+        if (quoted) { return Batch([], "", false, false, true, "unterminated quoted field"); }
+        if (tail != "") { Arrays.appendString(rows, tail); }
+        return Batch(Arrays.toStrings(rows), "", false, false, true, "");
+    }
+    return Batch(Arrays.toStrings(rows), tail, quoted, skipLF, false, "");
 }

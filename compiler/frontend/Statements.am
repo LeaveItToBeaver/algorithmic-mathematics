@@ -54,6 +54,7 @@ function bufferWrite(p, start, target): Block {
 }
 function statement(p): Block {
     const start = position(p);
+    if (eat(p, "match")) { return matchResult(p, start); }
     if (eat(p, "if")) { return branch(p); }
     if (eat(p, "for")) {
         expect(p, "(");
@@ -77,7 +78,8 @@ function statement(p): Block {
     }
     if (eat(p, "return")) {
         let value = Expr(start, "empty", "Unit", "", list());
-        if (peek(p) != ";") { value = expression(p, 1); }
+        if (fallible(p.output)) { value = resultReturn(p); }
+        else if (peek(p) != ";") { value = expression(p, 1); }
         const result = checked(p, value, p.output, "return");
         expect(p, ";");
         return single(start, "return", p.output, "", list(result), true);
@@ -148,7 +150,8 @@ function block(p): Block {
         if (peek(p) == "") { error(p, "expected '}'"); }
         if (done) { error(p, "unreachable statement"); }
         const item = statement(p);
-        push(lines, item.nodes[0]);
+        let n = 0;
+        while (n < len(item.nodes)) { push(lines, item.nodes[n]); n = n + 1; }
         done = item.returns;
     }
     while (len(p.locals) > count) { pop(p.locals); }

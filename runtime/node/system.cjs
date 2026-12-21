@@ -42,7 +42,9 @@ function $writeAll(fd, contents) {
     const data = Buffer.from(contents);
     let at = 0;
     while (at < data.length) {
-        const size = $fs.writeSync(fd, data, at, data.length - at);
+        let size;
+        try { size = $fs.writeSync(fd, data, at, data.length - at); }
+        catch { am_fail("short write"); }
         if (!size) am_fail("short write");
         at += size;
     }
@@ -87,6 +89,31 @@ const $sys = {
             if ($fs.statSync(path).isFile()) return $strings([$decode($fs.readFileSync(path)), ""]);
         } catch { /* return a portable error */ }
         return $strings(["", "cannot read UTF-8 file: " + path]);
+    },
+    chunk(path, offset, limit) {
+        let fd;
+        try {
+            fd = $fs.openSync(path, $fs.constants.O_RDONLY | $fs.constants.O_NONBLOCK);
+            const stat = $fs.fstatSync(fd);
+            if (!stat.isFile() || offset > stat.size) return $strings(["", ""]);
+            const bytes = Buffer.allocUnsafe(Math.min(limit, stat.size - offset));
+            let n = 0;
+            while (n < bytes.length) {
+                const got = $fs.readSync(fd, bytes, n, bytes.length - n, offset + n);
+                if (!got) return $strings(["", ""]);
+                n += got;
+            }
+            // Leave an incomplete final scalar for the next window. Decode
+            // strictly even at EOF so truncation cannot masquerade as EOF.
+            if (offset + n < stat.size) {
+                let i = n - 1;
+                while (i > 0 && (bytes[i] & 192) === 128) --i;
+                const width = bytes[i] >= 240 ? 4 : bytes[i] >= 224 ? 3 : bytes[i] >= 192 ? 2 : 1;
+                if (i + width > n) n = i;
+            }
+            return $strings([$decode(bytes.subarray(0,n)), String(n)]);
+        } catch { return $strings(["", ""]); }
+        finally { if (fd !== undefined) $fs.closeSync(fd); }
     },
     create(path, data) {
         try { $fs.writeFileSync(path, data, { flag: "wx", mode: 0o600 }); return ""; }

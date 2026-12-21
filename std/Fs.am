@@ -1,28 +1,59 @@
 module Fs
-export ReadResult, WriteResult, tryRead, readText, tryCreate, createText, isFile, entries
+import std.Numbers
+export openText, create, Chunk, readChunk, ReadResult, WriteResult, tryRead, readText, tryCreate, createText, isFile, entries
 
 record ReadResult(ok: boolean, value: string, error: string);
 record WriteResult(ok: boolean, error: string);
 
 function validPath(path: string): boolean { return path != "" && !contains(path, sys.character(0)); }
-function tryRead(path: string): ReadResult {
-    if (!validPath(path)) { return ReadResult(false, "", "invalid file name"); }
+function openText(path: string): Result<string, string> {
+    if (!validPath(path)) { return Err("invalid file name"); }
     const pair = sys.tryRead(path);
-    return ReadResult(pair[1] == "", pair[0], pair[1]);
+    if (pair[1] != "") { return Err(pair[1]); }
+    return Ok(pair[0]);
+}
+function tryRead(path: string): ReadResult {
+    match (openText(path)) {
+        Ok(value) { return ReadResult(true, value, ""); }
+        Err(reason) { return ReadResult(false, "", reason); }
+    }
 }
 function readText(path: string): string {
-    const result = tryRead(path);
-    if (!result.ok) { fail(result.error); }
-    return result.value;
+    match (openText(path)) {
+        Ok(value) { return value; }
+        Err(reason) { fail(reason); return ""; }
+    }
+}
+function create(path: string, data: string): Result<boolean, string> {
+    if (!validPath(path)) { return Err("invalid file name"); }
+    const reason = sys.create(path, data);
+    if (reason != "") { return Err(reason); }
+    return Ok(true);
 }
 function tryCreate(path: string, data: string): WriteResult {
-    if (!validPath(path)) { return WriteResult(false, "invalid file name"); }
-    const error = sys.create(path, data);
-    return WriteResult(error == "", error);
+    match (create(path, data)) {
+        Ok(done) { return WriteResult(done, ""); }
+        Err(reason) { return WriteResult(false, reason); }
+    }
 }
 function createText(path: string, data: string): void {
-    const result = tryCreate(path, data);
-    if (!result.ok) { fail(result.error); }
+    match (create(path, data)) {
+        Ok(done) { return; }
+        Err(reason) { fail(reason); }
+    }
+}
+
+// Offsets count UTF-8 bytes. An empty successful read signals EOF.
+record Chunk(ok: boolean, value: string, next: uint, eof: boolean, error: string);
+function readChunk(path: string, offset: uint, maxBytes: uint): Chunk {
+    if (!validPath(path)) { return Chunk(false, "", offset, false, "invalid file name"); }
+    if (maxBytes < 4 || maxBytes > 1048576 || offset > 9007199254740991 - maxBytes) {
+        return Chunk(false, "", offset, false, "invalid file window");
+    }
+    const pair = sys.chunk(path, offset, maxBytes);
+    if (pair[1] == "") { return Chunk(false, "", offset, false, "cannot read UTF-8 chunk: " + path); }
+    const used = Numbers.parseInt(pair[1]);
+    return Chunk(true, pair[0], offset + used, used == 0, "");
 }
 function isFile(path: string): boolean { return validPath(path) && sys.isFile(path); }
 function entries(path: string): Array<string> {

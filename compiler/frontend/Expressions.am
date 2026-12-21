@@ -36,7 +36,8 @@ function scratch(p, e): boolean {
     return e.kind == "var" && contains(p.scratch, find(p.locals, e.value));
 }
 
-function call(p, id): Expr {
+function call(p, id): Expr { return resolvedCall(p, id, false); }
+function resolvedCall(p, id, handled): Expr {
     const start = previous(p);
     const def = find(p.defs, id);
     if (p.checking && def == false) { diagnostic(p.path, p.source, start, "unknown function " + id); }
@@ -69,6 +70,9 @@ function call(p, id): Expr {
             diagnostic(p.path, p.source, start, id + " expects " + text(len(def.params)) + " arguments, got " + text(len(args)));
         }
         ty = def.ty;
+        if (!handled && fallible(ty)) {
+            diagnostic(p.path, p.source, start, "handle " + id + " with match or return its Result");
+        }
     }
     if (id == "push" || id == "pop") {
         if (len(args) > 0 && typedList(args[0].ty)) { diagnostic(p.path, p.source, start, "cannot mutate a typed array"); }

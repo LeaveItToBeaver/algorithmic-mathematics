@@ -74,7 +74,10 @@ function functionDef(p): Fn {
     const params = parameters(p, false);
     let marker = ":";
     if (math) { marker = "->"; }
-    const ty = annotation(p, marker);
+    const ty = functionOutput(p, marker);
+    if (fallible(ty) && (math || adaptive || id == "main" || id == "Main")) {
+        error(p, "Result requires an ordinary non-entry function");
+    }
     let callable = "fn";
     if (adaptive) { callable = "algorithm"; }
     declare(p, Signature(id, params, ty, callable));
@@ -100,6 +103,7 @@ function functionDef(p): Fn {
     p.math = math;
     p.pure = adaptive;
     const before = contracts(p, "requires");
+    if (fallible(ty) && peek(p) == "ensures") { error(p, "match a Result before checking its payload"); }
     if (peek(p) == "ensures") { bind(p, "result", ty, false); }
     const after = contracts(p, "ensures");
     if (len(after) > 0) { pop(p.locals); }

@@ -16,6 +16,7 @@ function systemBindings(defs) {
     builtin(defs, "sys.exit", list("N"), "Unit");
     builtin(defs, "sys.env", list("String", "String"), "String");
     builtin(defs, "sys.tryRead", list("String"), "List:String");
+    builtin(defs, "sys.chunk", list("String", "N", "N"), "List:String");
     builtin(defs, "sys.create", list("String", "String"), "String");
     builtin(defs, "sys.isFile", list("String"), "Bool");
     builtin(defs, "sys.entries", list("String"), "List:String");

@@ -57,6 +57,11 @@ function xLoopRestore(c, bytes) {
 // The checked code reads outer variables from the frame. After a bail it may
 // also read the variables the region declares.
 function xBoxNames(c, plan, declared) {
+    // Spill both before the first runtime call, on success and on bail.
+    if (len(plan.appends) == 0) {
+        if (len(plan.names) > 0) { xWord(c, "4c8995", 0); }
+        if (len(plan.names) > 1) { xWord(c, "4c899d", 1); }
+    }
     let i = 0;
     while (i < len(plan.names)) {
         const id = plan.names[i];
@@ -125,11 +130,16 @@ function xIntegerLoop(c, condition, body, start, end) {
             xOp(c, "unbox_i64");
             push(c.lines, "4883f801"); // cmp rax,1 overflows only for the INT64_MIN sentinel
             xJump(c, "0f80", slow);
-            xLoopSlot(c, plan, "488985", id);
+            xWord(c, "488985", i);
         }
         i = i + 1;
     }
     xViews(c, plan, slow);
+    // Load the cache only after all entry checks and runtime calls.
+    if (len(plan.appends) == 0) {
+        if (len(plan.names) > 0) { xWord(c, "4c8b95", 0); }
+        if (len(plan.names) > 1) { xWord(c, "4c8b9d", 1); }
+    }
     xConstants(c);
     xMark(c, header);
     xLoopGuard(c, plan, condition, xStub(c, stubs, start), commit);

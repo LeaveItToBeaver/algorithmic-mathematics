@@ -1,39 +1,47 @@
 module Numbers
-export IntResult, tryInt, parseInt, intOr, NumberResult, tryNumber, parseNumber, numberOr
+export integer, decimal, IntResult, tryInt, parseInt, intOr, NumberResult, tryNumber, parseNumber, numberOr
 
 record IntResult(ok: boolean, value: int, error: string);
 
 // Accept a whole signed decimal, with no implicit rounding or partial parse.
-function tryInt(s: string): IntResult {
+function integer(s: string): Result<int, string> {
     let i = 0;
     let sign = 1;
     if (len(s) > 0 && (s[0] == "-" || s[0] == "+")) {
         if (s[0] == "-") { sign = -1; }
         i = 1;
     }
-    if (i == len(s)) { return IntResult(false, 0, "expected decimal digits"); }
+    if (i == len(s)) { return Err("expected decimal digits"); }
     let value = 0;
     while (i < len(s)) {
         const digit = sys.codeUnit(s, i) - 48;
-        if (digit < 0 || digit > 9) { return IntResult(false, 0, "invalid digit at offset " + text(i)); }
+        if (digit < 0 || digit > 9) { return Err("invalid digit at offset " + text(i)); }
         if (value > 900719925474099 || (value == 900719925474099 && digit > 1)) {
-            return IntResult(false, 0, "integer outside the safe range");
+            return Err("integer outside the safe range");
         }
         value = value * 10 + digit;
         i += 1;
     }
     if (value == 0) { sign = 1; }
-    return IntResult(true, sign * value, "");
+    return Ok(sign * value);
+}
+function tryInt(s: string): IntResult {
+    match (integer(s)) {
+        Ok(value) { return IntResult(true, value, ""); }
+        Err(reason) { return IntResult(false, 0, reason); }
+    }
 }
 function parseInt(s: string): int {
-    const result = tryInt(s);
-    if (!result.ok) { fail(result.error + " in " + quote(s)); }
-    return result.value;
+    match (integer(s)) {
+        Ok(value) { return value; }
+        Err(reason) { fail(reason + " in " + quote(s)); return 0; }
+    }
 }
 function intOr(s: string, fallback: int): int {
-    const result = tryInt(s);
-    if (!result.ok) { return fallback; }
-    return result.value;
+    match (integer(s)) {
+        Ok(value) { return value; }
+        Err(reason) { return fallback; }
+    }
 }
 
 record NumberResult(ok: boolean, value: number, error: string);
@@ -49,34 +57,42 @@ function afterSign(s: string, start: uint): uint {
 }
 // Validate before the host's binary64 conversion so whitespace, hex,
 // Infinity, a trailing period and partial exponents fail consistently.
-function tryNumber(s: string): NumberResult {
+function decimal(s: string): Result<number, string> {
     const start = afterSign(s, 0);
     let i = skipDigits(s, start);
-    if (i == start) { return NumberResult(false, 0, "expected decimal digits"); }
+    if (i == start) { return Err("expected decimal digits"); }
     if (i < len(s) && s[i] == ".") {
         const fraction = i + 1;
         i = skipDigits(s, fraction);
-        if (i == fraction) { return NumberResult(false, 0, "expected fraction digits"); }
+        if (i == fraction) { return Err("expected fraction digits"); }
     }
     if (i < len(s) && contains("eE", s[i])) {
         const exponent = afterSign(s, i + 1);
         i = skipDigits(s, exponent);
-        if (i == exponent) { return NumberResult(false, 0, "expected exponent digits"); }
+        if (i == exponent) { return Err("expected exponent digits"); }
     }
-    if (i != len(s)) { return NumberResult(false, 0, "invalid decimal at offset " + text(i)); }
+    if (i != len(s)) { return Err("invalid decimal at offset " + text(i)); }
     const value = sys.decimal(s);
     if (value == inf || value == -inf || value != value) {
-        return NumberResult(false, 0, "number outside the finite range");
+        return Err("number outside the finite range");
     }
-    return NumberResult(true, value, "");
+    return Ok(value);
+}
+function tryNumber(s: string): NumberResult {
+    match (decimal(s)) {
+        Ok(value) { return NumberResult(true, value, ""); }
+        Err(reason) { return NumberResult(false, 0, reason); }
+    }
 }
 function parseNumber(s: string): number {
-    const result = tryNumber(s);
-    if (!result.ok) { fail(result.error + " in " + quote(s)); }
-    return result.value;
+    match (decimal(s)) {
+        Ok(value) { return value; }
+        Err(reason) { fail(reason + " in " + quote(s)); return 0; }
+    }
 }
 function numberOr(s: string, fallback: number): number {
-    const result = tryNumber(s);
-    if (!result.ok) { return fallback; }
-    return result.value;
+    match (decimal(s)) {
+        Ok(value) { return value; }
+        Err(reason) { return fallback; }
+    }
 }

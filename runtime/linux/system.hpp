@@ -5,6 +5,8 @@
 #include <ctime>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <csignal>
 
 static List strings() {
     auto xs=make_shared<Array>();
@@ -117,7 +119,9 @@ void rt_sys_readLine() {
 }
 void rt_sys_write() {
     auto& out=boolean(take()) ? cerr : cout;
+    auto previous=signal(SIGPIPE,SIG_IGN);
     out<<utf8(stringOf(take()))<<flush;
+    signal(SIGPIPE,previous);
     if (!out) fail("short write");
     rt_unit();
 }
@@ -141,6 +145,34 @@ void rt_sys_tryRead() {
     pair->items.push_back(str(ok ? move(contents) : Text{}));
     pair->items.push_back(str(ok ? "" : "cannot read UTF-8 file: "+path));
     give(pair);
+}
+void rt_sys_chunk() {
+    const size_t limit=num(take());
+    const off_t offset=num(take());
+    const int fd=open(fileName().c_str(),O_RDONLY|O_CLOEXEC|O_NONBLOCK);
+    struct stat info{};
+    bool ok=fd>=0 && fstat(fd,&info)==0 && S_ISREG(info.st_mode) && offset<=info.st_size;
+    string bytes(ok ? min(limit,size_t(info.st_size-offset)) : 0, '\0');
+    size_t n=0;
+    while (n<bytes.size()) {
+        auto got=pread(fd,bytes.data()+n,bytes.size()-n,offset+n);
+        if (got<0 && errno==EINTR) continue;
+        if (got<=0) { ok=false; break; }
+        n+=size_t(got);
+    }
+    if (fd>=0) close(fd);
+    if (ok && n && offset+off_t(n)<info.st_size) {
+        size_t i=n-1;
+        while (i && (bytes[i]&192)==128) --i;
+        const unsigned char lead=bytes[i];
+        const size_t width=lead>=240 ? 4 : lead>=224 ? 3 : lead>=192 ? 2 : 1;
+        if (i+width>n) bytes.resize(i);
+    }
+    Text value;
+    ok=ok && validUtf8(bytes,value);
+    auto result=strings();
+    result->items={str(ok ? move(value) : Text{}),str(ok ? to_string(bytes.size()) : "")};
+    give(result);
 }
 void rt_sys_create() {
     auto data=utf8(stringOf(take()));

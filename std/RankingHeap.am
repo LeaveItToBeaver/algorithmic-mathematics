@@ -60,13 +60,16 @@ function finishHeap(scores: Array<int>, heap: IntBuffer, count: uint, start: uin
     let worst = Arrays.intAt(heap, 0);
     let cutoff = scores[worst];
     while (i < end) {
-        if (scores[i] > cutoff || (scores[i] == cutoff && i < worst)) {
+        // This scan has no calls. The native compiler can keep its index
+        // unboxed until a candidate actually needs a heap update.
+        while (i < end && (scores[i] < cutoff || (scores[i] == cutoff && i >= worst))) { i += 1; }
+        if (i < end) {
             Arrays.setInt(heap, 0, i);
             sift(scores, heap, 0, count);
             worst = Arrays.intAt(heap, 0);
             cutoff = scores[worst];
+            i += 1;
         }
-        i += 1;
     }
     let remaining = count;
     while (remaining > 1) {

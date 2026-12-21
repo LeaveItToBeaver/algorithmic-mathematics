@@ -33,9 +33,20 @@ algorithm allPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<int>
 {
     const found = Arrays.ints();
     // Stage the matches for one row so the quadratic scan never resizes a
-    // buffer. Evaluate both differences even when x is outside the radius.
+    // buffer. An extreme pair exists for the full y span, so checking that
+    // difference once preserves overflow even for pairs pruned on x.
+    if (len(xs) < 2) { return []; }
+    let minY = ys[0];
+    let maxY = ys[0];
+    let scan = 1;
+    while (scan < len(ys)) {
+        const value = ys[scan];
+        if (value < minY) { minY = value; }
+        if (value > maxY) { maxY = value; }
+        scan += 1;
+    }
+    const checkedSpanY = maxY - minY;
     const matches = Arrays.filled(len(xs), 0);
-    const lower = 0 - radius;
     const squared = radius * radius;
     let i = 0;
     while (i < len(xs)) {
@@ -45,10 +56,12 @@ algorithm allPairs(xs: IntBuffer, ys: IntBuffer, radius: uint): Array<int>
         let j = i + 1;
         while (j < len(xs)) {
             const dx = xs[j] - x;
-            const dy = ys[j] - y;
-            if (dx >= lower && dx <= radius && dy >= lower && dy <= radius && dx * dx + dy * dy <= squared) {
-                matches[used] = j;
-                used += 1;
+            if (abs(dx) <= radius) {
+                const dy = ys[j] - y;
+                if (abs(dy) <= radius && dx * dx + dy * dy <= squared) {
+                    matches[used] = j;
+                    used += 1;
+                }
             }
             j += 1;
         }

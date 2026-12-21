@@ -1,0 +1,95 @@
+// A Result is a return type, never an implicitly discardable value. Keeping
+// construction and consumption here lets both backends use ordinary IR.
+// The private pair [isOk, payload] never escapes into a user's Array or Any.
+function fallible(ty): boolean { return slice(ty, 0, 7) == "Result|"; }
+function payloadType(ty, success): string {
+    if (!fallible(ty)) { return "Any"; } // unresolved forward call in pass one
+    let i = 7;
+    while (ty[i] != "|") { i = i + 1; }
+    if (success) { return slice(ty, 7, i); }
+    return slice(ty, i + 1, len(ty));
+}
+function payloadAnnotation(p): string {
+    const ty = canonical(name(p));
+    if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
+    if (!contains(list("Z", "N", "R", "String", "Bool"), ty)) {
+        error(p, "Result payload must be a scalar or typed array");
+    }
+    return ty;
+}
+function functionOutput(p, marker): string {
+    // A plain record named Result remains legal.
+    if (peek(p) != marker || p.pos + 2 >= len(p.tokens) ||
+        p.tokens[p.pos + 1].raw != "Result" || p.tokens[p.pos + 2].raw != "<") {
+        return annotation(p, marker);
+    }
+    expect(p, marker);
+    expect(p, "Result");
+    expect(p, "<");
+    const success = payloadAnnotation(p);
+    expect(p, ",");
+    const failure = payloadAnnotation(p);
+    expect(p, ">");
+    return "Result|" + success + "|" + failure;
+}
+function handledCall(p): Expr {
+    let id = name(p);
+    if (eat(p, ".")) { id = id + "." + name(p); }
+    const value = resolvedCall(p, id, true);
+    if (p.checking && !fallible(value.ty)) { error(p, "expected a Result call"); }
+    return value;
+}
+function resultReturn(p): Expr {
+    const start = position(p);
+    if (peek(p) != "Ok" && peek(p) != "Err") {
+        const next = handledCall(p);
+        if (p.checking && next.ty != p.output) { error(p, "forwarded Result types must agree"); }
+        return next;
+    }
+    const tag = take(p);
+    expect(p, "(");
+    const value = checked(p, expression(p, 1), payloadType(p.output, tag == "Ok"), tag);
+    expect(p, ")");
+    let flag = "false";
+    if (tag == "Ok") { flag = "true"; }
+    return Expr(start, "array", p.output, "", list(Expr(start, "literal", "Bool", flag, list()), value));
+}
+function resultSlot(pair, index, ty): Expr {
+    const at = Expr(pair.offset, "literal", "Z", index, list());
+    return Expr(pair.offset, "at", ty, "", list(pair, at));
+}
+function resultArm(p, pair, tag): Block {
+    const start = position(p);
+    expect(p, tag);
+    expect(p, "(");
+    const id = name(p);
+    expect(p, ")");
+    const ty = payloadType(pair.ty, tag == "Ok");
+    bind(p, id, ty, false);
+    const body = block(p);
+    pop(p.locals);
+    const lines = list(Expr(start, "const", ty, id, list(resultSlot(pair, "1", ty))));
+    let n = 0;
+    while (n < len(body.nodes)) { push(lines, body.nodes[n]); n = n + 1; }
+    return Block(lines, body.returns);
+}
+function matchResult(p, start): Block {
+    expect(p, "(");
+    const value = handledCall(p);
+    expect(p, ")");
+    expect(p, "{");
+    const key = "$result" + text(start);
+    const pair = Expr(start, "var", value.ty, key, list());
+    let first = "Ok";
+    let second = "Err";
+    if (peek(p) == "Err") { first = "Err"; second = "Ok"; }
+    const a = resultArm(p, pair, first);
+    const b = resultArm(p, pair, second);
+    expect(p, "}");
+    let yes = a.nodes;
+    let no = b.nodes;
+    if (first == "Err") { yes = b.nodes; no = a.nodes; }
+    const save = Expr(start, "const", value.ty, key, list(value));
+    const branchNode = Expr(start, "if", "Unit", "", list(resultSlot(pair, "0", "Bool"), yes, no));
+    return Block(list(save, branchNode), a.returns && b.returns);
+}

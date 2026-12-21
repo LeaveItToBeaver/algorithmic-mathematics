@@ -4,6 +4,7 @@
 #include <cstdint>
 using namespace am;
 #include <unordered_map>
+#include <unordered_set>
 extern "C" void am_entry();
 asm(".pushsection .amtext,\"ax\",@progbits\n"
     ".balign 4096\n.global am_entry\nam_entry:\n"
@@ -72,8 +73,36 @@ static bool same(const Value& a, const Value& b) {
     if (!x || !y) return equal(a,b);
     if (*x==*y) return true;
     if ((*x)->size()!=(*y)->size()) return false;
+    if ((*x)->packed() && (*y)->packed()) {
+        const auto& left=(*x)->words;
+        const auto& right=(*y)->words;
+        for (size_t i=0;i<left.size();++i) {
+            if (left[i]!=right[i] && unpack(left[i])!=unpack(right[i])) return false;
+        }
+        return true;
+    }
     for (size_t i=0;i<(*x)->size();++i) if (!same((*x)->at(i),(*y)->at(i))) return false;
     return true;
+}
+// Only two operations can close a cycle. Immutable typed arrays and
+// primitive-only handles have no references back to a mutable owner.
+static void checkEdge(const void* owner,const Value& value) {
+    if (!holds_alternative<List>(value) && !holds_alternative<Object>(value)) return;
+    vector<const Value*> work{&value};
+    unordered_set<const void*> seen;
+    while (!work.empty()) {
+        auto item=work.back();
+        work.pop_back();
+        if (auto a=get_if<List>(item)) {
+            if (a->get()==owner) fail("cyclic reference");
+            if ((*a)->type.empty() && seen.insert(a->get()).second)
+                for (auto& child:(*a)->items) work.push_back(&child);
+        } else if (auto o=get_if<Object>(item)) {
+            if (o->get()==owner) fail("cyclic reference");
+            if (seen.insert(o->get()).second)
+                for (auto& child:(*o)->fields) work.push_back(&child.value);
+        }
+    }
 }
 static Field& field(const Object& o,const char* key) {
     for (auto& item:o->fields) if (item.key==key) return item;
@@ -172,7 +201,9 @@ void rt_set(const char* key) {
     auto o=recordOf(take());
     auto& f=field(o,key);
     if (f.writable.empty()) fail(string("read-only field ")+key);
-    f.value=check(v,f.writable);
+    auto next=check(v,f.writable);
+    checkEdge(o.get(),next);
+    f.value=move(next);
 }
 void rt_arg() {
     double i=integer(num(take()));
@@ -206,6 +237,7 @@ void rt_push() {
     auto item=take();
     auto xs=arrayOf(take());
     if (!xs->type.empty()) fail("cannot mutate typed array");
+    checkEdge(xs.get(),item);
     xs->items.push_back(move(item));
     rt_unit();
 }

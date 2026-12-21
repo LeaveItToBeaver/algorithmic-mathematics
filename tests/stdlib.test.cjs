@@ -452,3 +452,180 @@ test("optional HTTP adapter preserves HTTP failures, body bytes and redirect sta
             fs.rmSync(dir, {force:true,recursive:true});
         }
     });
+
+test("Result calls are exhaustive, evaluated once and forwarded across modules", () => fixture({
+    Lib: `module Lib import std.Numbers export parse
+        function parse(s:string):Result<int,string>{return Numbers.integer(s);}`,
+    app: `import Lib import std.Numbers import std.Fs import std.Ranking
+        function main(){
+            match (Lib.parse("-9007199254740991")) {
+                Err(e){fail(e);} Ok(n){assert(n == -9007199254740991);}
+            }
+            match (Lib.parse("9007199254740992")) {
+                Ok(n){fail("overflow");} Err(e){assert(contains(e,"safe range"));}
+            }
+            match (Numbers.decimal("1e5000")) {
+                Ok(n){fail("infinity");} Err(e){assert(contains(e,"finite"));}
+            }
+            match (Fs.create("out","hello")) { Ok(done){assert(done);} Err(e){fail(e);} }
+            match (Fs.create("out","oops")) { Ok(done){fail("overwrite");} Err(e){assert(e!="");} }
+            match (Fs.openText("out")) { Ok(data){assert(data=="hello");} Err(e){fail(e);} }
+            match (Fs.openText("missing")) { Err(e){assert(e!="");} Ok(data){fail("missing");} }
+            match (Ranking.select([1,3,3],2)) {
+                Ok(ids){assert(ids[0]==1 && ids[1]==2);} Err(e){fail(e);}
+            }
+            match (later()) { Ok(value){fail("expected error");} Err(code){print(code);} }
+        }
+        function later():Result<boolean,uint>{return Err(7);}`
+}, dir => {
+    ok(run(dir, ["check","app.am","--strict"]));
+    assert.equal(ok(run(dir, ["run","app.am"])), "7\n");
+}));
+
+for (const [label, body, pattern] of [
+    ["discard", "readIt();", /handle readIt with match/],
+    ["erasure", "const x:Any=readIt();", /handle readIt/],
+    ["nested", "print(readIt());", /handle readIt/],
+    ["missing arm", "match(readIt()){Ok(n){print(n);}}", /expected 'Err'/],
+    ["duplicate arm", "match(readIt()){Err(e){} Err(e){}}", /expected 'Ok'/],
+    ["payload", "match(readIt()){Ok(n){const x:string=n;} Err(e){}}", /expected string/],
+    ["ordinary value", "match(len([])){Ok(n){}Err(e){}}", /expected a Result call/]
+]) test("Result rejects " + label, () => fixture({
+    app: 'function readIt():Result<int,string>{return Ok(4);} function main(){' + body + '}'
+}, dir => reject(run(dir,["check","app.am"]),pattern)));
+
+for (const [body, pattern] of [
+    ['return Ok("x");',/Ok expected int/], ['return Err(false);',/Err expected string/],
+    ['return other();',/forwarded Result types/], ['return list(true,1);',/expected a Result call/]
+]) test("Result construction rejects " + body, () => fixture({
+    app: 'function other():Result<string,int>{return Err(1);} function f():Result<int,string>{'+body+'} function main(){}'
+}, dir => reject(run(dir,["check","app.am"]),pattern)));
+
+test("aliases share writes while snapshots outlive the originating frame", () => fixture({
+    app: `import std.Arrays
+        function freeze(b:IntBuffer):Array<int>{
+            const alias=b;
+            const old=Arrays.toInts(b);
+            alias[0]=9;
+            Arrays.appendInt(alias,4);
+            return old;
+        }
+        function main(){
+            const b=Arrays.filled(2,5);
+            const old=freeze(b);
+            assert(len(old)==2 && old[0]==5 && len(b)==3 && b[0]==9);
+            const s=Arrays.strings();
+            const alias=s;
+            Arrays.appendString(s,"first");
+            const prior=Arrays.toStrings(alias);
+            Arrays.appendString(alias,"next");
+            assert(len(prior)==1 && len(Arrays.toStrings(s))==2);
+            const child=list(1);
+            const both=list(child);
+            push(both,child);
+            assert(len(both)==2);
+        }`
+}, dir => ok(run(dir,["run","app.am"]))));
+
+for (const [label, src, pattern] of [
+    ["write via alias", "import std.Arrays function main(){const b=Arrays.filled(1,2);const a=b;a[1]=0;}", /out of bounds/],
+    ["list cycle", "function main(){const a=list();const b=list(a);push(a,b);}", /cyclic reference/],
+    ["record cycle", "record Box(let item);function main(){const a=Box(1);const b=list(a);a.item=b;}", /cyclic reference/]
+]) test("reject " + label, () => fixture({app:src}, dir => reject(run(dir,["run","app.am"]),pattern)));
+
+test("bounded UTF-8 and CSV across every small window including escaped quotes and CRLF", () => fixture({
+    app: `import std.Csv import std.Fs
+        function main(){
+            let width=4;
+            while(width<30){
+                let pos=0;
+                let rows=0;
+                let batch=Csv.start();
+                while(!batch.done){
+                    const chunk=Fs.readChunk("data",pos,width);
+                    assert(chunk.ok && chunk.next-pos<=width && (chunk.eof || chunk.next>pos));
+                    pos=chunk.next;
+                    batch=Csv.feed(batch,chunk.value,chunk.eof,64);
+                    assert(batch.error=="");
+                    for(const raw of batch.records){
+                        const row=Csv.next(raw,0);
+                        assert(row.ok);
+                        if(rows==0){assert(row.fields[0]=="a😀é" && row.fields[1]=="b\\\"c\\r\\nd");}
+                        if(rows==1){assert(len(row.fields)==1 && row.fields[0]=="");}
+                        if(rows==2){assert(row.fields[0]=="終" && row.fields[1]=="x");}
+                        rows+=1;
+                    }
+                }
+                assert(rows==3);
+                width+=1;
+            }
+            assert(!Fs.readChunk("bad",0,4).ok && !Fs.readChunk("cut",0,4).ok);
+            assert(!Fs.readChunk("data",2,8).ok && !Fs.readChunk("data",0,3).ok);
+            assert(!Fs.readChunk("data",9007199254740991,4).ok && !Fs.readChunk(".",0,4).ok);
+            const first=Csv.feed(Csv.start(),"abcd",false,4);
+            assert(first.error=="" && Csv.feed(first,"x",true,4).error!="");
+            assert(Csv.feed(Csv.start(),"\\\"oops",true,8).error!="");
+        }`
+}, dir => {
+    fs.writeFileSync(path.join(dir,"data"), 'a😀é,"b""c\r\nd"\r\n\r\n終,x');
+    fs.writeFileSync(path.join(dir,"bad"), Buffer.from([0xed,0xa0,0x80]));
+    fs.writeFileSync(path.join(dir,"cut"), Buffer.from([0x61,0x62,0xf0,0x90]));
+    ok(run(dir,["run","app.am"]));
+}));
+
+test("oversized stream drains to the next line and preserves a bare CR", () => fixture({
+    app: 'import std.Cli function main(){assert(!Cli.readLine(8).ok);assert(Cli.readLine(3).value=="a\\r");}'
+}, dir => ok(run(dir,["run","app.am"],"x".repeat(2**21)+"\na\r"))));
+
+test("Cli.write reports a closed pipe without a signal or stack trace", () => fixture({
+    app: 'import std.Cli function main(){Cli.write("hello");}'
+}, dir => {
+    ok(run(dir,["build","app.am","writer.cjs"]));
+    const writer = path.join(dir,"writer.cjs");
+    const code = 'import os,sys\nr,w=os.pipe()\nos.close(r)\nos.dup2(w,1)\nos.execv(sys.argv[1],sys.argv[1:])';
+    const r = spawnSync("python3",["-c",code,...(sdk ? [writer] : [process.execPath,writer])],
+        {cwd:dir,encoding:"utf8",timeout:10000});
+    reject(r,/^short write\n$/);
+}));
+
+if (!sdk) test("leaderboard retains a checked snapshot and agrees with stable full sort", () => temporary(dir => {
+    ok(run(dir, ["library",path.join(root,"std/Ranking.am"),"ranking.cjs"]));
+    const ranking = require(path.join(dir,"ranking.cjs"));
+    const leaderboard = require(examples("leaderboard.cjs"));
+    const items = Array.from({length:513},(_,i) => ({id:String(i),score:i%11-5}));
+    const expected = structuredClone(items).sort((a,b) => b.score-a.score).slice(0,39);
+    const selected = leaderboard(ranking, items, 39);
+    items[10].score = -100;
+    items.reverse();
+    assert.deepEqual(selected,expected);
+    assert.ok(Object.isFrozen(selected) && selected.every(Object.isFrozen));
+    assert.throws(() => leaderboard(ranking,items,-1), RangeError);
+    assert.throws(() => leaderboard(ranking,[{id:"x",score:1.25}],1),/expected int/);
+    const hostile = new Proxy([], {get:(_,key) => key==="length" ? Infinity : 1});
+    assert.throws(() => ranking.select(hostile,1),/array length/);
+    const error = ranking.select([],1);
+    assert.ok(Object.isFrozen(error) && !error.ok && !("value" in error));
+}));
+
+test("native register values survive normal exit, nested loops and a mid-expression fallback", () => fixture({
+    app: `import std.Arrays
+        function main(){
+            const b=Arrays.filled(5,0);
+            let i=0;
+            let sum=0;
+            while(i<5){
+                sum+=i+4294967295;
+                b[i]=sum;
+                let j=0;
+                while(j<2){sum+=j;j+=1;}
+                const sign=(2-i)*0;
+                sum+=sign;
+                i+=1;
+            }
+            assert(sum==21474836490 && i==5 && b[4]==21474836489);
+            let k=0;
+            let total=0;
+            while(k<5){total+=b[k]-b[k]+k%3+k%2;k+=1;}
+            assert(total==6 && k==5);
+        }`
+}, dir => ok(run(dir,["run","app.am"]))));
