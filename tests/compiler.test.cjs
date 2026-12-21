@@ -5,6 +5,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { compile, compiler, temporary, source, out } = require("../am.cjs");
+// CI sets AMLANG_REQUIRE_OPTIONAL=1, so a missing optional tool fails the run
+// instead of silently skipping its tests. Local runs still skip.
+function optional(t, reason) {
+    if (process.env.AMLANG_REQUIRE_OPTIONAL === "1") assert.fail("required in CI: " + reason);
+    return t.skip(reason);
+}
 const seedOutput = path.join(out, "stage1.cjs");
 const cli = path.resolve(__dirname, "../am.cjs");
 
@@ -323,7 +329,7 @@ test("native target rejects unsupported programs without writing output", () => 
     }));
 test("wasm scalar ABI preserves contracts", t => {
     const libdir = spawnSync("rustc",["--print","target-libdir","--target=wasm32-unknown-unknown"],{encoding:"utf8"});
-    if (libdir.status || !fs.existsSync(libdir.stdout.trim())) return t.skip("install wasm32-unknown-unknown");
+    if (libdir.status || !fs.existsSync(libdir.stdout.trim())) return optional(t, "install wasm32-unknown-unknown");
     temporary(dir => {
         const wasm = path.join(dir,"gcd.wasm");
         ok(node(cli,"wasm",example("gcd.am"), wasm));
@@ -361,7 +367,7 @@ test("a failed precondition is excluded from a finite domain, never counted as m
     assert.equal(report.variants[0].eligible,2);
 }));
 test("Python package validates host integers and survives a failing contract", t => {
-    if (spawnSync("python3",["--version"]).status !== 0) return t.skip("python3 not installed");
+    if (spawnSync("python3",["--version"]).status !== 0) return optional(t, "python3 not installed");
     temporary(dir => {
         const target = path.join(dir, "numbers_am");
         ok(node(cli,"python",example("gcd.am"),target));
@@ -542,7 +548,7 @@ test("hot indexes agree per query with an independent oracle on both execution t
 });
 test("Wasm scalar entry can build and reuse indexes", t => {
     const lib = spawnSync("rustc",["--print","target-libdir","--target=wasm32-unknown-unknown"],{encoding:"utf8"});
-    if (lib.status || !fs.existsSync(lib.stdout.trim())) return t.skip("install wasm32-unknown-unknown");
+    if (lib.status || !fs.existsSync(lib.stdout.trim())) return optional(t, "install wasm32-unknown-unknown");
     fixture(scanFixture, (file,dir) => {
         const dest = path.join(dir,"scan.wasm");
         ok(node(cli,"wasm",file,dest));

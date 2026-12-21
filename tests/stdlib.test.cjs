@@ -11,6 +11,8 @@ const root = path.dirname(__dirname);
 const sdk = process.env.AMLANG_SDK && path.resolve(process.env.AMLANG_SDK);
 const examples = name => path.join(root, "examples", name);
 const env = {PATH: "/nonexistent", AM_TEST: "café", AM_EMPTY: ""};
+// CI sets AMLANG_REQUIRE_OPTIONAL=1, so a missing optional tool fails the run.
+const requireOptional = process.env.AMLANG_REQUIRE_OPTIONAL === "1";
 
 function run(dir, args, input = "") {
     const [command, ...options] = sdk ? [path.join(sdk, "am"), ...args]
@@ -213,7 +215,8 @@ test("bounded capture returns UTF-8 and handles missing tools and oversized outp
     }, dir => ok(run(dir, ["run", "app.am"]))));
 
 test("optional HTTP adapter preserves HTTP failures, body bytes and redirect status",
-    {skip:!fs.existsSync("/usr/bin/curl")}, async () => {
+    {skip:!requireOptional && !fs.existsSync("/usr/bin/curl")}, async () => {
+        assert.ok(fs.existsSync("/usr/bin/curl"), "required in CI: /usr/bin/curl");
         const http = require("node:http");
         const {once} = require("node:events");
         const exec = require("node:util").promisify(require("node:child_process").execFile);
