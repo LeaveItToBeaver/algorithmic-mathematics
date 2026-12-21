@@ -10,7 +10,8 @@ function $run(main) {
         process.exitCode = 1;
     }
 }
-function am_print(value) { console.log(value); }
+// console.log shows negative zero as -0, unlike text and the Linux target.
+function am_print(value) { console.log(value === 0 ? 0 : value); }
 function am_read(path) { return $fs.readFileSync(path, "utf8"); }
 function am_arg(i) { return process.argv[2 + i] ?? ""; }
 function am_text(value) { return String(value); }
@@ -309,12 +310,18 @@ function $shown(args) {
     return JSON.stringify(args, (_, value) => $Handle.is(value) && value.$type === "IntBuffer" ? $store(value) : value);
 }
 // The family object stays live so tuning can still change the candidate order.
+// Name the variant when it throws. Otherwise the error looks like the caller's.
+function $variantFailed(f, variant, args, error) {
+    am_fail(f + "." + variant + " failed on " + $shown(args) + ": " + error.message);
+}
 function $dispatchPair(f, a, b) {
     f.validate(a, b);
     for (const variant of f.variants) {
         if (!variant.guard(a, b)) continue;
         if ($trace) console.error(f.name + " -> " + variant.name);
-        const answer = variant.run(a, b);
+        let answer;
+        try { answer = variant.run(a, b); }
+        catch (error) { $variantFailed(f.name, variant.name, [a, b], error); }
         if (!$trust && !f.trust && !$same(answer, f.reference(a, b)))
             am_fail(f.name + "." + variant.name + " disagrees with reference on " + $shown([a, b]));
         return answer;
@@ -328,7 +335,9 @@ function $dispatch(name, args) {
     for (const variant of f.variants) {
         if (!variant.guard(...args)) continue;
         if ($trace) console.error(name + " -> " + variant.name);
-        const answer = variant.run(...args);
+        let answer;
+        try { answer = variant.run(...args); }
+        catch (error) { $variantFailed(name, variant.name, args, error); }
         if (!$trust && !f.trust && !$same(answer, f.reference(...args)))
             am_fail(name + "." + variant.name + " disagrees with reference on " + $shown(args));
         return answer;

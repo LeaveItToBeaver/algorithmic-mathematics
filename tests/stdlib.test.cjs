@@ -669,3 +669,19 @@ if (!sdk) test("reusing a ranking snapshot never re-reads a mutable source", () 
     assert.throws(()=>lib.select(raw,2),/expected int/);
     assert.throws(()=>lib.select([1,NaN],-1),/expected int/);
 }));
+
+test("numbers print the same way on both targets", () => fixture({
+    main: `function main() {
+    print(1 / 100000000); print(1 / 10000000000); print(1 / 1000000);
+    const zero = 0 * -1;
+    print(zero); print(1 / zero);
+}
+`
+}, dir => assert.equal(ok(run(dir,["run","main.am"])),"1e-8\n1e-10\n0.000001\n0\n-Infinity\n")));
+
+if (!sdk) test("a variant that throws is named with its input", () => fixture({
+    main: `algorithm first(xs: Array<int>, n: int): int { return len(xs) - len(xs); }
+variant peek when (len(xs) >= 0) { return xs[0] - xs[0]; }
+function main() { print(first([], 1)); }
+`
+}, dir => reject(run(dir,["run","main.am"]),/first\.peek failed on \[\[\],1\]: index out of bounds: 0/)));

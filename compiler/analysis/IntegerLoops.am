@@ -25,7 +25,7 @@ function loopType(ty): string {
     if (ty == "N") { return "uint"; }
     if (ty == "Bool") { return "boolean"; }
     if (ty == "String") { return "string"; }
-    if (ty == "Number") { return "number"; }
+    if (ty == "Number" || ty == "R") { return "number"; }
     if (typedList(ty)) { return "Array<" + loopType(element(ty)) + ">"; }
     return ty;
 }

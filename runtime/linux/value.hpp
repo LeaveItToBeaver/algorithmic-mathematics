@@ -167,7 +167,11 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
         char buf[64];
         auto result=to_chars(buf,buf+64,*p, abs(*p)>=1e-6 && abs(*p)<1e21 ? chars_format::fixed : chars_format::general);
         if (result.ec != errc()) fail("number formatting failed");
-        return string(buf,result.ptr);
+        string shown(buf,result.ptr);
+        // JavaScript writes 1e-8 where to_chars pads the exponent to 1e-08.
+        const auto e=shown.find('e');
+        if (e!=string::npos && shown[e+2]=='0') shown.erase(e+2,1);
+        return shown;
     }
     if (auto p=get_if<String>(&v)) return json ? quoteText(**p) : utf8(**p);
     if (holds_alternative<Handle>(v)) fail("use a snapshot to encode a collection");
