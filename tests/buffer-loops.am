@@ -1,0 +1,110 @@
+import std.Arrays
+import std.Stats
+
+function weighted(items: Array<int>, weights: Array<uint>): int {
+    let total = 0;
+    let i = 0;
+    while (i < len(items)) {
+        total += items[i] * weights[len(weights) - 1 - i];
+        i += 1;
+    }
+    return total;
+}
+
+test packedOperations {
+    const items: Array<int> = [4, -1, 0, 2];
+    assert(weighted(items, [3, 1, 4, 1]) == 6);
+    assert(weighted([], []) == 0);
+    assert(Stats.sum(items) == 5 && Stats.maximum(items) == 4);
+    assert(Stats.countEqual(items, 4) == 1);
+    assert(join(slice(items, -3, 4), " ") == "-1 0 2");
+    const ordered = sorted(items);
+    assert(isSorted(ordered) && lowerBound(ordered, 1) == 2);
+    assert(contains(ordered, -1) && !contains(ordered, 7));
+    assert(encode(items) == "[4,-1,0,2]");
+    // A dynamic array alias retains the snapshot's actual element type.
+    const raw: Array = ordered;
+    const expanded: Array<number> = raw;
+    assert(expanded[2] == 2 && len(expanded) == 4);
+}
+
+test aliasesAndCheckpoints {
+    const b = Arrays.filled(5, 10);
+    const alias = b;
+    const original = Arrays.toInts(b);
+    let i = 0;
+    let sum = 0;
+    let last = 1;
+    while (i < len(b)) {
+        b[i] += i;
+        alias[i] = b[i] * 2;
+        sum += b[i];
+        b[0] += 1;
+        i += 1;
+        // The third iteration encounters -0 after three writes, two to
+        // the same address. Previous iterations must not be repeated.
+        last = -(3 - i);
+    }
+    assert(i == 5 && sum == 120 && last == 2);
+    assert(encode(Arrays.toInts(b)) == "[25,22,24,26,28]");
+    assert(original[0] == 10 && original[4] == 10);
+}
+
+test negativeZeroInStorage {
+    const values: Array<int> = [0, -0, -2, 0];
+    const ordered = sorted(values);
+    assert(lowerBound(ordered, 0) == 1 && contains(ordered, 0));
+    assert(1 / ordered[1] == inf && 1 / ordered[2] == -inf);
+    const b = Arrays.filled(4, 1);
+    let i = 0;
+    while (i < len(values)) {
+        b[i] = b[i] + 1;
+        b[i] = b[i] + 1;
+        b[i] = values[i] * b[i];
+        i += 1;
+    }
+    assert(1 / b[1] == -inf && b[2] == -6);
+    assert(1 / slice(Arrays.toInts(b), 1, 2)[0] == -inf);
+    let value = 0;
+    while (i > 1) { i -= 1; value = b[i]; }
+    assert(i == 1 && 1 / value == -inf);
+}
+
+test forLoopResume {
+    const data: Array<int> = [9, 2, 4, 0, 7, 1];
+    const result = Arrays.filled(1, 20);
+    let code = 0;
+    for (const n of slice(data, 1, 5)) {
+        result[0] += n;
+        code = code * 10 - (-n);
+    }
+    assert(result[0] == 33 && code == 2407);
+    let sum = 0;
+    const unsigned: Array<uint> = [0, 3, 15];
+    for (const n of unsigned) { sum += n; }
+    assert(sum == 18);
+}
+
+test growingBufferUsesOrdinaryPath {
+    const b = Arrays.filled(1, 0);
+    let i = 0;
+    while (i < 80) {
+        Arrays.appendInt(b, b[i] + 1);
+        if (i == 45) { b[0] = 9; }
+        i += 1;
+    }
+    assert(b[0] == 9 && b[80] == 80);
+}
+
+test scatterAndGather {
+    const b = Arrays.filled(31, 0);
+    const slots = Arrays.range(0, 31);
+    let i = 0;
+    while (i < 1024) {
+        const at = slots[(i * 13 + 2) % 31];
+        b[at] += 1;
+        i += 1;
+    }
+    assert(Stats.sum(Arrays.toInts(b)) == 1024);
+    assert(b[2] == 34 && b[0] == 33);
+}

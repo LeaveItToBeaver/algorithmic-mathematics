@@ -11,6 +11,8 @@ const root = path.dirname(__dirname);
 const sdk = process.env.AMLANG_SDK && path.resolve(process.env.AMLANG_SDK);
 const examples = name => path.join(root, "examples", name);
 const env = {PATH: "/nonexistent", AM_TEST: "café", AM_EMPTY: ""};
+// CI sets AMLANG_REQUIRE_OPTIONAL=1, so a missing optional tool fails the run.
+const requireOptional = process.env.AMLANG_REQUIRE_OPTIONAL === "1";
 
 function run(dir, args, input = "") {
     const [command, ...options] = sdk ? [path.join(sdk, "am"), ...args]
@@ -36,10 +38,20 @@ function fixture(files, action) {
 }
 
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
-    for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"), examples("rank.am")]) {
+    for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"),
+            examples("rank.am"), examples("arena/simulate.am"), examples("arena/lantern.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }
+}));
+test("Lantern Run can rewind a hit, reset and play a winning sequence", () => temporary(dir => {
+    const win = "dddwwddddssssddddwwwwdddss";
+    const game = ["run",examples("arena/lantern.am")];
+    const log = ok(run(dir,game,"!\n....dddd\nu\nr\n"+win.toUpperCase()+"\n"));
+    assert.match(log,/Try W, A, S, D/);
+    assert.match(log,/A patrol caught you[\s\S]*33 turns/);
+    assert.ok(log.endsWith("Gate reached! Replay "+win+"\n"));
+    assert.match(ok(run(dir,game,"ddq\n")),/Replay dd\n$/);
 }));
 test("aliases, use and qualified record types resolve to the same constructor", () => fixture({
     Lib:"module Lib export Result, make, value record Result(n:int); function make(n:int):Result{return Result(n);} function value(r:Result):int{return r.n;}",
@@ -54,7 +66,29 @@ test("compound field assignment evaluates the RHS once and checks every write", 
         'function main(){const b=Box(8);b.n+=add();b.n-=2;b.n*=3;b.n/=2;b.n%=5;print(b.n);}'
 }, dir => assert.equal(ok(run(dir, ["run", "app.am"])), "called\n2\n")));
 
+test("an IntBuffer index runs once before a compound RHS, aliases share writes, snapshots stay independent", () => fixture({
+    app: `import std.Arrays
+        function offset():uint {print("index");return 0;}
+        function change(b:IntBuffer):int {print("rhs");b[0]=54;return 2;}
+        function main(){
+            const b=Arrays.filled(2,8);
+            const a=b;
+            const frozen=Arrays.toInts(a);
+            b[offset()]+=change(a);
+            assert(a[0]==10 && len(b)==2 && frozen[0]==8);
+            b[1]-=2; b[1]*=3; b[1]/=2; b[1]%=5;
+            Arrays.appendInt(a,42);
+            assert(b[1]==4 && b[2]==42 && len(a)==3 && len(frozen)==2);
+        }`
+}, dir => {
+    ok(run(dir, ["check","app.am","--strict"]));
+    assert.equal(ok(run(dir, ["run","app.am"])), "index\nrhs\n");
+}));
+
 for (const [label, src, pattern, lib] of [
+    ["immutable snapshot write", "function main(){const a:Array<int>=[1];a[0]=9;}", /typed arrays are immutable/],
+    ["bad indexed type", 'import std.Arrays function main(){const a=Arrays.ints();a[0]="str";}', /expected int/],
+    ["bad index type", 'import std.Arrays function main(){const a=Arrays.ints();print(a["str"]);}', /expected uint/],
     ["private qualified call", "import Lib function main(){Lib.hidden();}", /unknown function Lib.hidden/, "function hidden(){}"],
     ["private record leak", "import Lib function main(){}", /cannot export a local record/, "export make record Result(n:int);function make():Result{return Result(1);}"],
     ["mutable export", "import Lib function main(){}", /immutable scalar/, "export Result record Result(let n:int);"],
@@ -69,6 +103,17 @@ for (const [label, src, pattern, lib] of [
     reject(run(dir, ["check", "app.am", "--strict"]), pattern)));
 
 for (const [label, src, pattern] of [
+    ["negative buffer index", "import std.Arrays function main(){const b=Arrays.filled(1,0);print(b[-1]);}", /expected uint/],
+    ["fractional buffer index", "import std.Arrays function main(){const b=Arrays.filled(2,0);b[1.5]=3;}", /expected uint|safe range/],
+    ["buffer compound overflow", "import std.Arrays function main(){const b=Arrays.filled(1,9007199254740991);b[0]+=1;}", /safe range/],
+    ["end buffer write", "import std.Arrays function main(){const b=Arrays.filled(2,3);b[len(b)]=1;}", /index out of bounds/],
+    ["indexed intermediate overflow", "function main(){const a:Array<int>=[1,9007199254740991];let i=0;let n=0;while(i<len(a)){n=(a[i]+1)-1;i+=1;}}", /safe range/],
+    ["indexed loop invalid negative offset", "function main(){const a:Array<int>=[3,2];let i=1;let n=0;while(i>=-1){n+=a[i];i-=1;}}", /index out of bounds: -1/],
+    ["indexed loop unsigned boundary", "function main(){const a:Array<uint>=[3,2];let i=0;let n:uint=4;while(i<len(a)){n-=a[i];i+=1;}}", /expected uint/],
+    ["read failure after store", "import std.Arrays function main(){const a=Arrays.filled(3,2);let i=0;while(i<len(a)){a[i]+=1;a[i]=2+a[i+1];i+=1;}}", /index out of bounds: 3/],
+    ["first error on write is RHS", "import std.Arrays function main(){const a=Arrays.filled(2,2);let i=0;while(i<3){a[i]=1%(2-i);i+=1;}}", /safe range/],
+    ["overflow after multiple stores", "import std.Arrays function main(){const a=Arrays.filled(2,4503599627370494);let i=0;while(i<2){a[i]+=i;a[i]+=1;a[i]*=2;i+=1;}}", /safe range/],
+    ["empty snapshot inside loop", "function main(){const a:Array<int>=[];let i=0;while(i<1){i+=a[i];}}", /index out of bounds: 0/],
     ["compound overflow", "record Box(let n:int);function main(){const b=Box(9007199254740991); b.n+=1;}", /safe range/],
     ["compound unsigned underflow", "record Box(let n:uint);function main(){const b=Box(0);b.n-=1;}", /expected uint/],
     ["immutable typed slice through alias", "function main(){const a:Array<int>=[1];const b:Array=slice(a,0,1);push(b,2);}", /cannot mutate|not extensible/],
@@ -92,6 +137,37 @@ test("pipes, exact output, flags, options, environment and process status", () =
     assert.equal(r.stdout, "ainput\n");
     assert.equal(r.stderr, "café");
 }));
+test("bounded input handles split UTF-8, CRLF, blank, final and overlong lines", () => fixture({
+    app: `import std.Cli
+        function main(){
+            const split = Cli.readLine(4099);
+            assert(split.ok && !split.eof && len(split.value)==4097 && slice(split.value,4095,4097)=="😀");
+            const blank = Cli.readLine(1);
+            assert(blank.ok && !blank.eof && blank.value=="");
+            assert(Cli.readLine(4).value=="😀");
+            const long = Cli.readLine(3);
+            assert(!long.ok && !long.eof && long.error=="line exceeds 3 bytes");
+            const invalid = Cli.readLine(8);
+            assert(!invalid.ok && invalid.error=="invalid UTF-8 line");
+            assert(Cli.readLine(5).value=="final");
+            const end=Cli.readLine(1);
+            assert(end.ok && end.eof && Cli.readLine(1).eof);
+        }`
+}, dir => {
+    const bytes = Buffer.concat([Buffer.from("a".repeat(4095)+"😀\r\n\n😀\r\n"+"x".repeat(18000)+"\n"),
+        Buffer.from([0xe2,0x82,10]), Buffer.from("final")]);
+    ok(run(dir, ["run","app.am"], bytes));
+}));
+test("whole stdin continues after buffered line reads", () => fixture({
+    app: 'import std.Cli function main(){assert(Cli.readLine(4095).value!="");Cli.write(Cli.stdin());}'
+}, dir => {
+    const rest = "abc😀\r\n".repeat(800);
+    assert.equal(ok(run(dir, ["run","app.am"], "a".repeat(4095)+"\r\n"+rest)), rest);
+    assert.equal(ok(run(dir, ["run","app.am"], "a\nhello")), "hello");
+}));
+test("bounded input rejects unreasonable limits", () => fixture({
+    app: "import std.Cli function main(){Cli.readLine(1048577);}"
+}, dir => reject(run(dir, ["run","app.am"]), /failed requires/)));
 test("recoverable UTF-8 reads, sorted entries and exclusive creation", () => fixture({
     app: 'import std.Fs import std.Text function main(){assert(!Fs.tryRead("missing").ok);' +
         'assert(!Fs.tryRead("data/bad").ok && !Fs.tryRead("data").ok);' +
@@ -213,7 +289,8 @@ test("bounded capture returns UTF-8 and handles missing tools and oversized outp
     }, dir => ok(run(dir, ["run", "app.am"]))));
 
 test("optional HTTP adapter preserves HTTP failures, body bytes and redirect status",
-    {skip:!fs.existsSync("/usr/bin/curl")}, async () => {
+    {skip:!requireOptional && !fs.existsSync("/usr/bin/curl")}, async () => {
+        assert.ok(fs.existsSync("/usr/bin/curl"), "required in CI: /usr/bin/curl");
         const http = require("node:http");
         const {once} = require("node:events");
         const exec = require("node:util").promisify(require("node:child_process").execFile);

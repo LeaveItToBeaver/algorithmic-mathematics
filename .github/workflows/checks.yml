@@ -1,38 +1,70 @@
 name: Compiler, SDK and benchmarks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+# A newer push to the same branch or pull request cancels the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   linux:
+    # The push run already covers pull requests from branches in this
+    # repository. Run pull_request events only for forks.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    name: Linux, Node ${{ matrix.node }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The README supports Node 22 and 24.
+        node: [22, 24]
+    env:
+      # Missing Wasm, Python or curl fails the run instead of skipping tests.
+      AMLANG_REQUIRE_OPTIONAL: "1"
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned to full commit hashes. The comment names the release.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
       - name: Prepare Rust seed and Wasm target
         run: |
           rustup toolchain install 1.90.0 --profile minimal --target wasm32-unknown-unknown
           rustup default 1.90.0
       - name: Verify compiler, test both runtimes and measure performance
-        run: tests/ci.sh "$RUNNER_TEMP/amlang-reports"
-      - name: Show standalone arithmetic timings
+        run: tests/ci.sh "$RUNNER_TEMP/amlang-reports" "$RUNNER_TEMP/amlang-dist"
+      - name: Show arithmetic and game loop timings
         run: |
           {
-            echo '### Checked integer loop, including process startup'
+            echo '### Checked integer loop on Node ${{ matrix.node }}, including process startup'
             echo '~~~json'
             cat "$RUNNER_TEMP/amlang-reports/arithmetic.json"
             echo '~~~'
+            echo '### Fixed-step motion, microseconds per tick after warmup'
+            echo '~~~json'
+            cat "$RUNNER_TEMP/amlang-reports/motion.json"
+            echo '~~~'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the tested Linux preview
+        if: matrix.node == 24 && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: amlang-linux-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/amlang-dist
+          if-no-files-found: error
+          retention-days: 30
       - name: Keep measurements for this commit
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: amlang-benchmarks-${{ github.sha }}
+          name: amlang-benchmarks-${{ github.sha }}-node${{ matrix.node }}
           path: ${{ runner.temp }}/amlang-reports
           if-no-files-found: warn
           retention-days: 30

@@ -1,0 +1,109 @@
+// Lantern Run, a turn-based game for a plain terminal. Use U to rewind.
+import std.Arrays
+import std.Cli
+import std.Text
+import Motion
+part LanternRules;
+
+function tile(run: Run, x: int, y: int): string {
+    if (run.x == x && run.y == y) {
+        if (run.hit) { return "#"; }
+        return "@";
+    }
+    if (occupied(run.patrol, x, y, true)) { return "+"; }
+    if (occupied(run.patrol, x, y, false)) { return "X"; }
+    if (x == 14 && y == 3) {
+        if (run.lit == 3) { return ">"; }
+        return "|";
+    }
+    const id = lantern(x, y);
+    if (id >= 0 && run.lights[id] == 0) { return "*"; }
+    return "·";
+}
+
+function draw(run: Run): void {
+    let board = "\n  LANTERN RUN     " + text(run.lit) + "/3 lit    " + text(40 - len(run.moves)) + " turns\n";
+    board = board + "  ┌───────────────────────────────┐\n";
+    let y = 0;
+    while (y < 7) {
+        board = board + "  │ ";
+        let x = 0;
+        while (x < 15) {
+            board = board + tile(run, x, y) + " ";
+            x += 1;
+        }
+        board = board + "│\n";
+        y += 1;
+    }
+    Cli.write(board + "  └───────────────────────────────┘\n");
+    if (escaped(run)) { print("  Gate reached! Replay " + run.moves); }
+    else if (run.hit) { print("  A patrol caught you. U rewinds the hit."); }
+    else if (finished(run)) { print("  Out of turns. U rewinds, R restarts."); }
+    else if (occupied(run.patrol, run.x, run.y, true)) { print("  Move now! A patrol is heading for your tile."); }
+    else if (run.lit == 3) { print("  Gate open. Reach > on the right."); }
+}
+
+function validKeys(keys: string): boolean {
+    for (const key of keys) {
+        if (!contains("wasd.urq", key)) { return false; }
+    }
+    return true;
+}
+
+function main(): void {
+    print("  Light all three * and reach the right gate.");
+    print("  @ you    X patrol    + danger next turn");
+    print("  WASD move   . wait   U undo   R reset   Q quit");
+    print("  Type one move or a sequence, then press Enter.");
+    let run = startRun();
+    draw(run);
+    while (!escaped(run)) {
+        Cli.write("  Move > ");
+        const line = Cli.readLine(128);
+        if (!line.ok) { Cli.error(line.error + "\n"); Cli.exit(2); }
+        if (line.eof) { print(""); return; }
+        const keys = Text.lowerAscii(Text.trim(line.value));
+        if (!validKeys(keys)) { print("  Try W, A, S, D, ., U, R or Q."); }
+        else {
+            for (const key of keys) {
+                if (key == "q") { print("  Replay " + run.moves); return; }
+                if (key == "u") { run = undo(run); }
+                else if (key == "r") { run = startRun(); }
+                else { move(run, key); }
+            }
+            draw(run);
+        }
+    }
+}
+
+test previewAgreesWithNextTurn {
+    const run = startRun();
+    assert(tile(run, 4, 2) == "+");
+    move(run, ".");
+    assert(occupied(run.patrol, 4, 2, false));
+    assert(undo(run).moves == "");
+}
+
+test rewindCollision {
+    const run = replay("....dddd");
+    assert(run.hit && finished(run));
+    const reset = undo(run);
+    assert(!reset.hit && reset.x == 3 && reset.moves == "....ddd");
+    assert(tile(reset, 4, 3) == "+");
+    assert(validKeys("wasd.u") && !validKeys("w!"));
+}
+
+test winAndRewind {
+    const run = replay("dddwwddddssssddddwwwwdddss");
+    assert(escaped(run) && len(run.moves) == 26);
+    const previous = undo(run);
+    assert(!escaped(previous) && previous.lit == 3);
+    move(previous, "s");
+    assert(escaped(previous));
+}
+
+test turnLimit {
+    const run = replay(".........................................");
+    assert(!escaped(run) && !run.hit && finished(run) && len(run.moves) == 40);
+    assert(!finished(undo(run)));
+}

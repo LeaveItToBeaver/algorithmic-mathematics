@@ -1,6 +1,6 @@
 module Cli
 import std.Fs
-export args, argument, hasFlag, option, env, stdin, input, write, error, exit
+export args, argument, hasFlag, option, env, stdin, Line, readLine, input, write, error, exit
 
 function args(): Array<string> { return sys.args(); }
 function argument(index: uint, fallback: string): string {
@@ -35,6 +35,19 @@ function env(name: string, fallback: string): string {
     return sys.env(name, fallback);
 }
 function stdin(): string { return sys.stdin(); }
+record Line(ok: boolean, eof: boolean, value: string, error: string);
+
+// A blank line is data. EOF is a separate successful result. The host
+// drains a rejected line so the next read starts on a fresh record.
+function readLine(maxBytes: uint): Line requires(maxBytes > 0 && maxBytes <= 1048576) {
+    const result = sys.readLine(maxBytes);
+    const status = result[0];
+    if (status == "eof") { return Line(true, true, "", ""); }
+    if (status == "limit") { return Line(false, false, "", "line exceeds " + text(maxBytes) + " bytes"); }
+    if (status == "utf8") { return Line(false, false, "", "invalid UTF-8 line"); }
+    if (status != "ok") { return Line(false, false, "", "cannot read stdin"); }
+    return Line(true, false, result[1], "");
+}
 function input(path: string): string {
     if (path == "-") { return stdin(); }
     return Fs.readText(path);

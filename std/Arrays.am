@@ -1,11 +1,16 @@
 module Arrays
-export strings, appendString, toStrings, ints, appendInt, intAt, setInt, toInts, range, reversed
+export strings, appendString, toStrings, ints, filled, appendInt, intAt, setInt, toInts, range, reversed
 
 // Builders are mutable. A finished snapshot is independent of later appends.
 function strings(): StringBuffer { return sys.newStrings(); }
 function appendString(b: StringBuffer, value: string): void { sys.appendString(b, value); }
 function toStrings(b: StringBuffer): Array<string> { return sys.strings(b); }
 function ints(): IntBuffer { return sys.newInts(); }
+function filled(count: uint, value: int): IntBuffer {
+    const items = ints();
+    while (len(items) < count) { appendInt(items, value); }
+    return items;
+}
 function appendInt(b: IntBuffer, value: int): void { sys.appendInt(b, value); }
 function intAt(b: IntBuffer, index: uint): int { return sys.intAt(b, index); }
 function setInt(b: IntBuffer, index: uint, value: int): void { sys.setInt(b, index, value); }
