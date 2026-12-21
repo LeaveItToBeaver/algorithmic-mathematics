@@ -4,15 +4,20 @@ The SDK runs the AMLang compiler as a native executable. It builds standalone EL
 
 ## Using a prebuilt SDK
 
-Download the Linux artifact from a successful compiler branch push. GitHub retains it for 30 days. Unzip the artifact, then run these commands in the directory containing the tarball and SHA256SUMS.
+For the [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0), download [amlang-linux-x86_64-0_1.zip](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/download/v0.1.0/amlang-linux-x86_64-0_1.zip) into an empty directory. This single ZIP contains `SHA256SUMS` and the compressed SDK. The first check below covers the download, the second covers the tarball and the third covers the extracted files.
 
 ```sh
+echo 'bdfefe703c0af98ce48a021bb34031de95a252e10048b9ecf6fefcecc87dd2cb  amlang-linux-x86_64-0_1.zip' | sha256sum -c -
+unzip amlang-linux-x86_64-0_1.zip
 sha256sum -c SHA256SUMS
 tar -xzf amlang-linux-x86_64.tar.gz
 cd amlang-linux-x86_64
-sha256sum -c SHA256SUMS
+sha256sum --quiet -c SHA256SUMS
+cat REVISION
 ./am run examples/arena/lantern.am
 ```
+
+The release prints `6100b70d14f4da6c807368cb5cb6798adc52c6b7` for `REVISION`. For a development snapshot, download the Linux artifact from a successful compiler branch push. CI keeps those artifacts for 30 days. Unzip that build, start at the tarball check above and compare `REVISION` with the selected run's commit.
 
 The [SDK guide](sdk.md) covers game controls, builds and verification. Keep am, amc, runtime.elf, runtime.map and std/ together. These examples assume you are inside the extracted SDK with the compiler sources and examples included.
 

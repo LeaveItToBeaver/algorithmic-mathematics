@@ -2,6 +2,23 @@
 
 **Update this document as work progresses.** Each change to a milestone should record what works, the tests actually run, limitations, and the next small experiment. Keep commands usable from a clean checkout. Say which backend was tested. Do not mark a version complete based on an implementation alone.
 
+## Active milestone
+
+**0.2 is in development on `feature/self-hosted-compiler`.** The goal is to let a host application call an AMLang library, handle a failure and retain a result safely while the caller changes its own data. Use the ranking and spatial workloads to measure the cost of those guarantees.
+
+[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) shipped on 2026-12-21. Milestones 0.1 A–D are complete. Keep the tag at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7) as the frozen baseline. Record subsequent changes under [Unreleased](CHANGELOG.md#unreleased). Adaptive performance experiments continue in parallel for 0.3.
+
+### Evidence needed for 0.2
+
+| Work | What to demonstrate |
+| --- | --- |
+| Results and errors | Specify how callers handle success and failure. Start with Numbers and Fs. Cover invalid data, ignored errors and numeric boundaries on both targets. |
+| Shared buffers and snapshots | Define aliasing and lifetime rules. Change a buffer through a second handle after taking a snapshot. Verify the snapshot stays unchanged and an invalid write fails consistently on Node and Linux. |
+| Bounded input | Extend the line reader's coverage to broken pipes and hostile streams. Exercise bounded file reads and CSV records split across chunks, including quoted newlines. |
+| Host integration | Exercise one library in a real client. Document the interface, ownership and failure behavior. Check the results against an independent implementation. |
+
+**Next performance experiment.** [Profile a complete collision tick](#profile-a-complete-collision-tick) while retaining the full-state replay check. See [remaining work](#what-remains-and-how-to-continue) for the safety and portability tasks.
+
 ## Goal
 
 Make clear, familiar code useful for real programs. Let developers add explicit types, contracts and faster implementations while keeping observable results and safety checks. Keep the native compiler able to rebuild itself. [DESIGN.md](docs/DESIGN.md) defines the longer-term principles and [AGENTS.md](AGENTS.md) covers contribution and bootstrap rules.
@@ -26,27 +43,24 @@ The immediate goal is a language capable of building a small interactive world. 
 
 | Step | Deliverable | Evidence needed |
 | --- | --- | --- |
-| 0.1 A | Qualified calls on imports, typed string slices, checked compound field assignment, typed returns across module boundaries | Passing and failing programs for aliasing, privacy, types, mutation and overflow |
-| 0.1 B | Standard modules for text, decimal input, CLI streams, arguments, environment, files, paths and time | A strict Git numstat tool. Check pipes, exact stdout, stderr, exit statuses and existing-file protection |
-| 0.1 C | Collections and structured data, with documented input limits | A second CLI using real data formats and tests for malformed data, quoting and Unicode |
-| 0.1 D | Package the Linux SDK and examples with a short API reference | Run from a clean checkout, compare Node and native outputs, recompile the compiler and repeat using an unpacked SDK |
-| 0.2 | Safer computational libraries | Carry checked results through typed interfaces, test numeric boundaries, ownership and lifetime rules, and integrate one library with an existing host |
-| 0.3 | Meaningfully faster adaptive execution | Make a stable feed-ranking workload preserve ties and errors, check against an independent oracle, then compare full checked costs with handwritten alternatives on the same hardware |
+| 0.1 · Released | CLI, language core, standard library and Linux SDK | See the completed A–D checks below and [release validation](#verification). |
+| 0.2 · Active | Safer computational libraries | [Results, shared data, bounded input and a real client](#evidence-needed-for-02) |
+| 0.3 · Experimental | Faster adaptive execution | Preserve ties, errors and ordering, check against independent implementations and compare full checked costs with handwritten alternatives on the same hardware. |
 
 The initial CLI targets are Node and the standalone Linux x86-64 SDK. Keep the Rust-emitting backend and Python and Wasm bridges working for their existing subset. Add targeted features only when tests cover their behavior there. Later milestones require their own evidence. No automatic promotion on timing alone.
 
 ## Status · 2026-12-21
 
-**0.1 CLI preview implemented.** The starting point at 7ba9268 had Search and Stats. The [API reference](std/README.md) now lists 19 modules. The Node and independent Linux x86-64 compilers share qualified calls, typed string and array slices, immutable exported records, checked compound field writes and strict type checking. The Node command also does limited constant analysis. Neither path proves safety for all inputs.
+**Released baseline.** The starting point at 7ba9268 had Search and Stats. The [v0.1.0 API reference](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/std/README.md) lists 19 modules. The Node and independent Linux x86-64 compilers share qualified calls, typed string and array slices, immutable exported records, checked compound field writes and strict type checking. The Node command also does limited constant analysis. Neither path proves safety for all inputs.
 
 | Deliverable | Current evidence |
 | --- | --- |
 | 0.1 A | Import aliases, privacy, record identity, forbidden writes, arithmetic overflow and dynamic-type rejection have positive and negative tests. |
 | 0.1 B | [review.am](examples/review.am) accepts Git numstat input through stdin or a file. Both targets reported 17 files, +1,576 and −16 for the same saved diff. CLI tests cover separate output streams, status, environment, invalid UTF-8 and exclusive creation. |
 | 0.1 C | [rollup.am](examples/rollup.am) totals integer cents from CSV into JSON. [rank.am](examples/rank.am) selects the best K records from newline-delimited JSON. Shared tests cover Unicode, malformed inputs, immutable snapshots, maps, sets and patterns. Process capture and optional curl-backed GET have integration tests, including a loopback server. |
-| 0.1 D | The [packager](tools/package-sdk.sh) checks the SDK against the checkout, extracts the tarball, verifies checksums, reproduces the compiler, runs the game and checks simulation output. GitHub retains preview artifacts for 30 days. Keep binaries out of Git. |
+| 0.1 D | The [packager](tools/package-sdk.sh) checks the SDK against the checkout, extracts the tarball, verifies checksums, reproduces the compiler, runs the game and checks simulation output. The [release ZIP](docs/native.md#using-a-prebuilt-sdk) remains available separately from the 30-day CI artifacts. Keep binaries out of Git. |
 | Game workload | Both targets support checked indexing on IntBuffer, compound assignments, `Arrays.filled`, `Time.monotonicMicros` and `Cli.readLine`. [Recovery tests](tests/buffer-loops.am) exercise signed zero, repeated writes to an aliased address, immutable snapshots, nested indexing and iteration. Native loops also accept `&&`, `||`, `!` and buffer writes inside `if` statements, and `am loops` names the first reason a loop stays checked. [Town.am](examples/town/Town.am) is the regression workload for both. |
-| 0.2 started | [Ranking](std/Ranking.am) is a checked computational library with a frozen JS record interface. Typed inputs reject invalid scores. Negative and oversized counts produce recoverable results through `tryTop`. Mutation and lookalike records have regression tests. |
+| 0.2 groundwork | [Ranking](std/Ranking.am) is a checked computational library with a frozen JS record interface. Typed inputs reject invalid scores. Negative and oversized counts produce recoverable results through `tryTop`. Mutation and lookalike records have regression tests. |
 | Nearby pairs | [Spatial.nearbyPairs](std/Spatial.am) is a checked `algorithm` with an all-pairs reference and a uniform-grid variant. Both targets compare the pair lists on every call. `compete` and `verify` accept buffer inputs and list results and shrink counterexamples. A planted cell-boundary bug shrank to two bodies. [Measurements](benchmarks/nearby/RESULTS.md) include build time, peak RSS and tick percentiles for four implementations. |
 | Collision replay | The strict [arena](examples/arena/collide.am) resolves ordered contacts. [Shared tests](tests/stdlib.test.cjs) compare 40 ticks of full state to a separate all-pairs model on Node and Linux. Frame replay carries fractional time and limits catch-up work. |
 | 0.3 experiment | The two runtimes agree with an independent full sort on 256 generated inputs. The ordered `position` variant matched 25 eligible calls among 70 finite combinations, with 32 precondition exclusions. The separate `top` implementation uses ordered runs, insertion or a bounded heap. See the [benchmark and tradeoffs](benchmarks/README.md#checked-feed-ranking). |
@@ -93,11 +107,15 @@ Informational timings from `compete` on the local machine: on generated scenes o
 - The shrinker is greedy. It reached two bodies here, but other failures can stop at a larger input when the budget runs out.
 - Scratch-buffer rules are syntactic and do not bound allocation inside an algorithm.
 
-**Next small experiment.** Split contact replay timings into wall motion, checked query and contact resolution using elapsed microseconds. Compare 128, 256, 512 and 1,024 bodies with the same independent full-state replay, including crowded and sparse scenes. Measure p95 against the 16.67 ms tick budget on an idle host. Use the measurements to decide whether to reduce result allocations or focus on the quadratic check first. Keep checking enabled.
+### Profile a complete collision tick
+
+Split contact replay timings into wall motion, checked query and contact resolution using elapsed microseconds. Compare 128, 256, 512 and 1,024 bodies with the same independent full-state replay, including crowded and sparse scenes. Measure p95 against the 16.67 ms tick budget on an idle host. Use the measurements to decide whether to reduce result allocations or focus on the quadratic check first. Keep checking enabled.
 
 ### Verification
 
-The merged tree passed 201 tests before the follow-up work. With the distance scans, replay and streaming verification changes, `AMLANG_REQUIRE_OPTIONAL=1 ./am test` passed all 207 tests on Linux x86-64 with Node 24.24.0, Rust 1.90.0, Wasm and Python. The independent Rust build matched the bundled compiler, AMLang rebuilds converged and native stages 2 and 3 matched. A fresh SDK passed the standard tests and the focused replay tests. Check the [branch workflow](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Afeature%2Fself-hosted-compiler) for the full Node 22 and 24 jobs, SDK integration counts and tested archive for the commit you use. Keep the compiler and SDK counts separate because the suites overlap.
+**v0.1.0 release check.** [GitHub Actions](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/runs/50820984032) passed on Node 22 and 24. The local run passed 207 compiler tests and 61 SDK integration tests with no skips. The release ZIP's SHA-256 matched the CI artifact. From that archive, both checksum lists passed, `REVISION` matched the tag, all 16 standard tests passed and a rebuilt native compiler matched the bundled `amc` byte for byte.
+
+The local release run used `AMLANG_REQUIRE_OPTIONAL=1` on Linux x86-64 with Node 24.24.0, Rust 1.90.0, Wasm and Python. The independent Rust build matched the bundled compiler, AMLang rebuilds converged and native stages 2 and 3 matched. Keep the compiler and SDK counts separate because the suites overlap.
 
 Both full `nearby.cjs` runs completed. The 50 scenes produced 182,944 ordered pairs per target and shape before 8,000 timed queries across both runs. At 4,096 clustered bodies, peak RSS on checked Node was 447 MiB with rows and 251 MiB with flat indices. Both checked targets still exceeded the tick budget at that size. The shared machine was busy during parts of both runs. Repeat measurements before changing the API.
 
@@ -141,7 +159,7 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Profile a complete collision tick.** Follow the experiment above. Preserve the original motion benchmark, ordered contacts, frame replay and independent all-pairs comparison. Keep correctness gates separate from speed. Compare any proposed grid or representation change on both targets before considering an API change.
+1. **Profile the simulation.** Follow the [collision experiment](#profile-a-complete-collision-tick). Preserve the original motion benchmark, ordered contacts, frame replay and independent all-pairs comparison. Keep correctness gates separate from speed. Compare any proposed grid or representation change on both targets before considering an API change.
 2. **Harden remaining input paths.** `Cli.readLine(maxBytes)` bounds one UTF-8 line, reports EOF separately and drains rejected lines. Test more hostile streams and broken pipes. Whole-file and whole-stdin reads still materialize input. Plan bounded file chunks and streaming CSV, including quoted fields spanning lines. Keep exclusive output creation.
 3. **Make errors harder to ignore.** Public result records can be constructed manually and callers can skip `ok`. Specify a tagged `Result<T, E>` with exhaustive handling. Port Numbers and Fs first. Preserve diagnostics and add negative tests on both targets before migrating other modules.
 4. **Complete 0.2 safety work.** Define alias and lifetime rules for buffers and opaque handles. Start with mutation through aliases after freezing. Keep immutable snapshots independent. Address cyclic retention and test hostile host inputs. Validate one real client and publish compatibility guarantees before calling the library production-ready.

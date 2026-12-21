@@ -1,6 +1,6 @@
 # Working on AMLang
 
-**Active base for compiler work is `feature/self-hosted-compiler`.** Fetch its latest commit before starting a new branch. The cleanup was fast-forwarded from `cleanup/layout-on-0.1`. That branch records the layout change. Continue from the compiler branch so later changes are included. The old flat layout and archived interpreter are outside the active build.
+**0.2 is the active milestone.** Fetch the latest `feature/self-hosted-compiler` before starting work. [v0.1.0](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) is the frozen developer preview at `6100b70`. Use that tag to reproduce the release and the compiler branch for new changes. Keep the old flat layout and archived interpreter outside the active build.
 
 Start with [the language charter](docs/DESIGN.md), then [the compiler guide](docs/compiler.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. docs/NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede).
 
@@ -34,7 +34,11 @@ When handing off, record what shipped, what was actually run, what remains uncer
 
 ## Current milestone
 
-Read [HANDOFF.md](HANDOFF.md) first and update it as work progresses. The [standard library reference](std/README.md) documents the current CLI APIs. Keep public policy in std/*.am. When adding a host primitive, update compiler/frontend/System.am, runtime/node/system.cjs and the matching headers under runtime/linux. Rebuild the generated compiler and a fresh SDK together. Run both tests/native.sh and the AMLANG_SDK integration tests described in the handoff.
+Read the [0.2 plan](HANDOFF.md#active-milestone) first. Focus on recoverable errors, alias and lifetime rules, bounded input and one real library client. Use the game workloads to measure performance with checks enabled. Keep 0.3 experiments separate from the evidence needed to finish 0.2.
+
+Update [HANDOFF.md](HANDOFF.md) as work progresses. Record user-visible changes under [Unreleased](CHANGELOG.md#unreleased) and keep published entries tied to their tags. Update the [standard library reference](std/README.md) when an API changes.
+
+Keep public policy in std/*.am. When adding a host primitive, update compiler/frontend/System.am, runtime/node/system.cjs and the matching headers under runtime/linux. Rebuild the generated compiler and a fresh SDK together. Run both tests/native.sh and the AMLANG_SDK integration tests described in the handoff.
 
 ## Handoff from the adaptive compiler milestone
 

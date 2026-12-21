@@ -1,4 +1,6 @@
-# AMLang compiler · 0.1 preview
+# AMLang compiler
+
+This guide follows the 0.2 development branch. For the released compiler, see the [v0.1.0 guide](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/docs/compiler.md).
 
 Start with ordinary functions, loops and arrays. Add types and contracts where a value has to satisfy a particular rule. The [compiler](../compiler/compiler.am) uses the same syntax as the [examples](../examples).
 

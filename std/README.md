@@ -1,4 +1,6 @@
-# AMLang standard library · 0.1 preview
+# AMLang standard library
+
+This reference follows the 0.2 development branch. For the released SDK, see the [v0.1.0 reference](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/std/README.md).
 
 Write `import std.Text`, then call `Text.lines(input)`. Use `import std.Text as T` for a shorter name or `use Text.lines` for an unqualified call. Both Node and the standalone Linux x86-64 SDK resolve these modules relative to the installed compiler. No package manager is needed.
 

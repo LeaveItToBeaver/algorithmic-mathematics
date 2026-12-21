@@ -2,11 +2,27 @@
 
 Write a readable algorithm, then give it faster implementations for inputs where they apply. AMLang can compare their answers, report a failing input and build the same checked source for Node or a native executable.
 
-[Language charter](docs/DESIGN.md) · [Compiler guide](docs/compiler.md) · [Adaptive algorithms](docs/adaptive.md) · [Build targets](docs/targets.md) · [Contributor handoff](AGENTS.md)
+[Language charter](docs/DESIGN.md) · [Compiler guide](docs/compiler.md) · [Adaptive algorithms](docs/adaptive.md) · [Build targets](docs/targets.md) · [Changelog](CHANGELOG.md) · [Roadmap](HANDOFF.md)
 
-## AMLang 0.1 preview
+**[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0)** is the first public release. [0.2 is in development](HANDOFF.md#active-milestone) on `feature/self-hosted-compiler`, with a focus on safer library calls, bounded input and predictable behavior when buffers are shared.
 
-The [standard library](std/README.md) has 19 modules for command-line work, structured data and computation. The [living handoff](HANDOFF.md) tracks the plan, results and open work. From a checkout with Node 22 or 24, try these three tools.
+## Run the released SDK on Linux x86-64
+
+Download [amlang-linux-x86_64-0_1.zip](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/download/v0.1.0/amlang-linux-x86_64-0_1.zip). The ZIP contains both the SDK archive and its checksum file. From a clean directory containing that ZIP, run
+
+```sh
+unzip amlang-linux-x86_64-0_1.zip
+sha256sum -c SHA256SUMS
+tar -xzf amlang-linux-x86_64.tar.gz
+cd amlang-linux-x86_64
+./am run examples/hello.am Jason
+```
+
+You should see `Hello, Jason!`. The [installation guide](docs/native.md#using-a-prebuilt-sdk) also covers verification and rebuilding the compiler.
+
+## Try the command-line tools
+
+The [standard library](std/README.md) has 19 modules for command-line work, structured data and computation. From a checkout with Node 22 or 24, try these three tools.
 
 ```sh
 git diff --numstat | ./am run examples/review.am
@@ -40,7 +56,7 @@ AMLang can now compile itself directly to a Linux executable. The standalone SDK
 cmp sdk/amc next-amc
 ```
 
-For a tested prebuilt copy, open a successful [compiler branch push](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Afeature%2Fself-hosted-compiler) and download the `amlang-linux-x86_64-…` artifact. See the [native guide](docs/native.md) for extraction, prerequisites and current limitations.
+For a development build, open a successful [compiler branch push](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Afeature%2Fself-hosted-compiler) and download its `amlang-linux-x86_64-…` artifact. The SDK's `REVISION` file identifies the exact commit.
 
 The Linux backend emits [checked integer and buffer loops](docs/native.md#checked-integer-loops) directly. `am loops source.am` shows which loops qualify and why the others do not. The [motion benchmark](benchmarks/README.md#fixed-step-motion) compares the standalone compiler with AMLang on Node and a handwritten JavaScript loop.
 
@@ -104,7 +120,7 @@ Build commands refuse to overwrite outputs. The [examples](examples) and [standa
 
 ## Repository layout
 
-Start new compiler work on `feature/self-hosted-compiler`. It includes the four commits from `cleanup/layout-on-0.1`. Read [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md) before editing. Run `tests/ci.sh` to check the compiler, build a temporary Linux SDK, exercise both runtimes and print benchmark reports. Pass a new directory such as `tests/ci.sh compiler/out/results` to keep the JSON files.
+Start 0.2 work from the latest `feature/self-hosted-compiler`. Read [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md) before editing. Run `tests/ci.sh` to check the compiler, build a temporary Linux SDK, exercise both runtimes and print benchmark reports. Pass a new directory such as `tests/ci.sh compiler/out/results` to keep the JSON files.
 
 | Folder | Contents |
 | --- | --- |
