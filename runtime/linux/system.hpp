@@ -150,9 +150,8 @@ void rt_sys_entries() {
 }
 void rt_sys_clock() {
     using namespace chrono;
-    auto ms=boolean(take()) ? duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
-                            : duration_cast<milliseconds>(system_clock::now().time_since_epoch());
-    give(double(ms.count()));
+    if (boolean(take())) give(double(duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count()));
+    else give(double(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count()));
 }
 void rt_sys_iso() {
     auto ms=static_cast<long long>(num(take()));

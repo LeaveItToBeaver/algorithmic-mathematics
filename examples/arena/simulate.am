@@ -1,0 +1,112 @@
+// A deterministic arena without rendering. The game uses the same Motion.step.
+import Motion
+import std.Arrays
+import std.Numbers
+import std.Time
+
+// A scalar control. Advance one body for all ticks before touching the next.
+// This preserves the final state only while bodies move independently.
+function project(xs: IntBuffer, vs: IntBuffer, limit: int, ticks: uint): void {
+    let i = 0;
+    while (i < len(xs)) {
+        let point = xs[i];
+        let speed = vs[i];
+        let t = 0;
+        while (t < ticks) {
+            point += speed;
+            if (point <= 0) {
+                point = 0 - point;
+                speed = 0 - speed;
+            } else if (point >= limit) {
+                point = limit - (point - limit);
+                speed = 0 - speed;
+            }
+            t += 1;
+        }
+        xs[i] = point;
+        vs[i] = speed;
+        i += 1;
+    }
+}
+
+function checksum(x: Array<int>, y: Array<int>): int {
+    let i = 0;
+    let sum = 0;
+    while (i < len(x)) {
+        sum += (x[i] + 1024 * y[i]) * (i + 1);
+        i += 1;
+    }
+    return sum;
+}
+
+function main() {
+    let count = 4096;
+    let ticks = 144;
+    if (arg(0) != "") { count = Numbers.parseInt(arg(0)); }
+    if (arg(1) != "") { ticks = Numbers.parseInt(arg(1)); }
+    if (count < 1 || count > 65536 || ticks < 1 || ticks > 10000) {
+        fail("usage: simulate [bodies 1..65536] [ticks 1..10000] [frames|scalar]");
+    }
+    const mode = arg(2);
+    if (mode != "" && mode != "frames" && mode != "scalar") { fail("expected frames or scalar"); }
+    const x = Arrays.ints();
+    const y = Arrays.ints();
+    const vx = Arrays.ints();
+    const vy = Arrays.ints();
+    let i = 0;
+    while (i < count) {
+        Arrays.appendInt(x, (37 * i + 17) % 1025);
+        Arrays.appendInt(y, (83 * i + 5) % 769);
+        Arrays.appendInt(vx, 1 + (i * 13) % 23);
+        Arrays.appendInt(vy, (i * 7) % 19 - 19);
+        i += 1;
+    }
+    const samples = Arrays.ints();
+    if (mode == "scalar") {
+        const start = Time.monotonicMicros();
+        project(x, vx, 1024, ticks);
+        project(y, vy, 768, ticks);
+        Arrays.appendInt(samples, Time.monotonicMicros() - start);
+    } else {
+        let t = 0;
+        while (t < ticks) {
+            const start = Time.monotonicMicros();
+            Motion.step(x, vx, 1024);
+            Motion.step(y, vy, 768);
+            Arrays.appendInt(samples, Time.monotonicMicros() - start);
+            t += 1;
+        }
+    }
+    const px = Arrays.toInts(x);
+    const py = Arrays.toInts(y);
+    const sum = checksum(px, py);
+    if (mode == "") {
+        print(text(count) + " bodies, " + text(ticks) + " ticks, checksum " + text(sum));
+    } else {
+        print(encode(Arrays.toInts(samples)));
+        print(encode(px));
+        print(encode(py));
+        print(encode(Arrays.toInts(vx)));
+        print(encode(Arrays.toInts(vy)));
+        print(sum);
+    }
+}
+
+test walls {
+    const p = Arrays.ints();
+    const v = Arrays.ints();
+    Arrays.appendInt(p, 1);
+    Arrays.appendInt(v, -3);
+    Arrays.appendInt(p, 7);
+    Arrays.appendInt(v, 3);
+    Motion.step(p, v, 10);
+    assert(p[0] == 2 && v[0] == 3);
+    assert(p[1] == 10 && v[1] == -3);
+    Motion.step(p, v, 10);
+    assert(p[0] == 5 && p[1] == 7);
+}
+
+test noBodies {
+    Motion.step(Arrays.ints(), Arrays.ints(), 1);
+    assert(checksum([], []) == 0);
+}

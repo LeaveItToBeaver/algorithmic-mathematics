@@ -16,7 +16,10 @@ function am_arg(i) { return process.argv[2 + i] ?? ""; }
 function am_text(value) { return String(value); }
 function am_quote(value) { return JSON.stringify(value); }
 function am_list(...items) { return items; }
-function am_len(xs) { return $seq(xs).length; }
+function am_len(xs) {
+    if ($collections.has(xs) && xs.$type === "IntBuffer") return $store(xs).length;
+    return $seq(xs).length;
+}
 function am_push(xs, x) { $check(xs, "List", "push").push(x); }
 function am_pop(xs) {
     if (!$check(xs, "List", "pop").length) am_fail("cannot pop an empty list");

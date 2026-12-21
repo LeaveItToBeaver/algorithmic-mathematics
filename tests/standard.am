@@ -114,6 +114,8 @@ test pathsAndTime {
     assert(Time.isoUtc(951782400123) == "2000-02-29T00:00:00.123Z");
     assert(Time.isoUtc(253402300799999) == "9999-12-31T23:59:59.999Z");
     const start = Time.monotonic();
+    const micros = Time.monotonicMicros();
+    assert(micros >= start * 1000 && Time.monotonicMicros() >= micros);
     assert(Time.now() > 0 && Time.monotonic() >= start);
 }
 test repeatableRandom {

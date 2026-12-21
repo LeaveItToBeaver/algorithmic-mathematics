@@ -147,12 +147,18 @@ function atom(p): Expr {
             value = Expr(value.offset, "field", ty, key, list(value));
         } else {
             expect(p, "[");
-            const index = checked(p, expression(p, 1), "Number", "index");
+            const offset = expression(p, 1);
             expect(p, "]");
-            if (p.checking && !typedList(value.ty) && !contains(list("String", "List", "Any"), value.ty)) {
-                error(p, "cannot index " + value.ty);
+            if (value.ty == "IntBuffer") {
+                const index = checked(p, offset, "N", "buffer index");
+                value = Expr(value.offset, "host", "Z", "intAt", list(value, index));
+            } else {
+                const index = checked(p, offset, "Number", "index");
+                if (p.checking && !typedList(value.ty) && !contains(list("String", "List", "Any"), value.ty)) {
+                    error(p, "cannot index " + value.ty);
+                }
+                value = Expr(value.offset, "at", element(value.ty), "", list(value, index));
             }
-            value = Expr(value.offset, "at", element(value.ty), "", list(value, index));
         }
     }
     return value;

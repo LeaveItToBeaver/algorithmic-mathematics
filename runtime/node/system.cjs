@@ -58,7 +58,7 @@ const $sys = {
         try { return $strings($fs.readdirSync(path, {encoding: "buffer"}).map($decode).sort()); }
         catch { am_fail("cannot list directory: " + path); }
     },
-    clock: monotonic => monotonic ? Number(process.hrtime.bigint() / 1000000n) : Date.now(),
+    clock: monotonic => monotonic ? Number(process.hrtime.bigint() / 1000n) : Date.now(),
     iso: ms => new Date(ms).toISOString()
 };
 

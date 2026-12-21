@@ -36,7 +36,8 @@ function fixture(files, action) {
 }
 
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
-    for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"), examples("rank.am")]) {
+    for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"),
+            examples("rank.am"), examples("arena/simulate.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
     }
@@ -54,7 +55,29 @@ test("compound field assignment evaluates the RHS once and checks every write", 
         'function main(){const b=Box(8);b.n+=add();b.n-=2;b.n*=3;b.n/=2;b.n%=5;print(b.n);}'
 }, dir => assert.equal(ok(run(dir, ["run", "app.am"])), "called\n2\n")));
 
+test("an IntBuffer index runs once before a compound RHS, aliases share writes, snapshots stay independent", () => fixture({
+    app: `import std.Arrays
+        function offset():uint {print("index");return 0;}
+        function change(b:IntBuffer):int {print("rhs");b[0]=54;return 2;}
+        function main(){
+            const b=Arrays.filled(2,8);
+            const a=b;
+            const frozen=Arrays.toInts(a);
+            b[offset()]+=change(a);
+            assert(a[0]==10 && len(b)==2 && frozen[0]==8);
+            b[1]-=2; b[1]*=3; b[1]/=2; b[1]%=5;
+            Arrays.appendInt(a,42);
+            assert(b[1]==4 && b[2]==42 && len(a)==3 && len(frozen)==2);
+        }`
+}, dir => {
+    ok(run(dir, ["check","app.am","--strict"]));
+    assert.equal(ok(run(dir, ["run","app.am"])), "index\nrhs\n");
+}));
+
 for (const [label, src, pattern, lib] of [
+    ["immutable snapshot write", "function main(){const a:Array<int>=[1];a[0]=9;}", /typed arrays are immutable/],
+    ["bad indexed type", 'import std.Arrays function main(){const a=Arrays.ints();a[0]="str";}', /expected int/],
+    ["bad index type", 'import std.Arrays function main(){const a=Arrays.ints();print(a["str"]);}', /expected uint/],
     ["private qualified call", "import Lib function main(){Lib.hidden();}", /unknown function Lib.hidden/, "function hidden(){}"],
     ["private record leak", "import Lib function main(){}", /cannot export a local record/, "export make record Result(n:int);function make():Result{return Result(1);}"],
     ["mutable export", "import Lib function main(){}", /immutable scalar/, "export Result record Result(let n:int);"],
@@ -69,6 +92,10 @@ for (const [label, src, pattern, lib] of [
     reject(run(dir, ["check", "app.am", "--strict"]), pattern)));
 
 for (const [label, src, pattern] of [
+    ["negative buffer index", "import std.Arrays function main(){const b=Arrays.filled(1,0);print(b[-1]);}", /expected uint/],
+    ["fractional buffer index", "import std.Arrays function main(){const b=Arrays.filled(2,0);b[1.5]=3;}", /expected uint|safe range/],
+    ["buffer compound overflow", "import std.Arrays function main(){const b=Arrays.filled(1,9007199254740991);b[0]+=1;}", /safe range/],
+    ["end buffer write", "import std.Arrays function main(){const b=Arrays.filled(2,3);b[len(b)]=1;}", /index out of bounds/],
     ["compound overflow", "record Box(let n:int);function main(){const b=Box(9007199254740991); b.n+=1;}", /safe range/],
     ["compound unsigned underflow", "record Box(let n:uint);function main(){const b=Box(0);b.n-=1;}", /expected uint/],
     ["immutable typed slice through alias", "function main(){const a:Array<int>=[1];const b:Array=slice(a,0,1);push(b,2);}", /cannot mutate|not extensible/],

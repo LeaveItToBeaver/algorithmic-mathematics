@@ -150,7 +150,11 @@ void rt_read() {
     if (!f) fail("cannot read "+path);
     give(str(string(istreambuf_iterator<char>(f),{})));
 }
-void rt_len() { give(double(length(take()))); }
+void rt_len() {
+    auto value=take();
+    if (auto h=get_if<Handle>(&value); h && (*h)->type=="IntBuffer") give(double((*h)->items.size()));
+    else give(double(length(value)));
+}
 void rt_list(unsigned n) {
     if (n>stack.size()) fail("insufficient arguments");
     auto xs=make_shared<Array>();

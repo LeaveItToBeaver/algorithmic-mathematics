@@ -14,6 +14,30 @@ function branch(p): Block {
     }
     return single(start, "if", "Unit", "", list(test, yes.nodes, no.nodes), yes.returns && no.returns);
 }
+// Lower writes through the existing checked operations. In a compound
+// assignment the index is evaluated once, before reading the old value.
+function bufferWrite(p, start, target): Block {
+    if (p.pure) { error(p, "algorithm cannot mutate a buffer"); }
+    const op = take(p);
+    const value = expression(p, 1);
+    expect(p, ";");
+    if (!p.checking) { return single(start, "eval", value.ty, "", list(value), false); }
+    if (target.kind != "host" || target.value != "intAt" || target.args[0].kind != "var") {
+        diagnostic(p.path, p.source, start, "indexed assignment requires an IntBuffer variable (typed arrays are immutable)");
+    }
+    const buffer = target.args[0];
+    const index = target.args[1];
+    let slot = index;
+    let rhs = value;
+    if (op != "=") {
+        slot = Expr(start, "var", "N", "$index", list());
+        const old = Expr(start, "host", "Z", "intAt", list(buffer, slot));
+        rhs = binary(p, old, op[0], value);
+    }
+    let write = Expr(start, "host", "Unit", "setInt", list(buffer, slot, checked(p, rhs, "Z", "buffer element")));
+    if (op != "=") { write = Expr(start, "letIn", "Unit", "$index", list(index, write)); }
+    return single(start, "eval", "Unit", "", list(write), false);
+}
 function statement(p): Block {
     const start = position(p);
     if (eat(p, "if")) { return branch(p); }
@@ -89,6 +113,9 @@ function statement(p): Block {
         return single(start, "set", ty, id, list(key, code), false);
     }
     const value = expression(p, 1);
+    if (p.tokens[p.pos - 1].raw == "]" && contains(assignment, peek(p))) {
+        return bufferWrite(p, start, value);
+    }
     expect(p, ";");
     return single(start, "eval", value.ty, "", list(value), false);
 }
