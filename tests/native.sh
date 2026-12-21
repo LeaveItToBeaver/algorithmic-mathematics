@@ -59,7 +59,8 @@ native ./third fold.am x64 > fold.obj
 grep -Fx '@rt_view_i64' fold.obj >/dev/null
 echo 'import std.Arrays function main(){const b=Arrays.ints();let i=0;while(i<3){Arrays.appendInt(b,i);b[i]=9;i+=1;}}' > grow.am
 native ./third grow.am x64 "$sdk/std/index" > grow.obj
-if grep -Fx '@rt_view_i64' grow.obj >/dev/null; then exit 1; fi
+# The object also holds std.Arrays, whose own loops may use views.
+awk '/^:fn_/ { active=($0==":fn_main") } active && /^@rt_view_i64$/ { exit 1 }' grow.obj
 native ./third "$root/benchmarks/arithmetic.am" x64 > arithmetic.obj
 grep -Fx '@rt_unbox_i64' arithmetic.obj >/dev/null
 echo 'function main(){let i=0;while(i<3){print(i);i+=1;}}' > effect.am
