@@ -1,0 +1,106 @@
+// Types as the compiler spells them, and the records and enums of a program.
+// Z, N, R, Bool and String are int, uint, number, boolean and string. Number
+// is a result that may also be infinite. List:T is an immutable Array<T>. A
+// declared type has its full name everywhere, such as Motion$Body.
+record TypeDef(name: string, kind: string, members: Array);
+
+function typedList(ty): boolean { return slice(ty, 0, 5) == "List:"; }
+function element(ty): string {
+    if (ty == "String") { return "String"; }
+    if (typedList(ty)) { return slice(ty, 5, len(ty)); }
+    return "Any";
+}
+function numeric(ty): boolean { return contains(list("N", "Z", "R", "Number"), ty); }
+function integer(ty): boolean { return ty == "Z" || ty == "N"; }
+function collection(ty): boolean {
+    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer"), ty);
+}
+function primitive(ty): boolean {
+    return fallible(ty) || typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
+}
+function canonical(ty): string {
+    if (ty == "int") { return "Z"; }
+    if (ty == "uint") { return "N"; }
+    if (ty == "number") { return "R"; }
+    if (ty == "string") { return "String"; }
+    if (ty == "boolean") { return "Bool"; }
+    if (ty == "void") { return "Unit"; }
+    if (ty == "Array") { return "List"; }
+    return ty;
+}
+// How a message names a type.
+function typeName(ty): string {
+    if (fallible(ty)) { return "Result<" + typeName(payloadType(ty, true)) + ", " + typeName(payloadType(ty, false)) + ">"; }
+    if (typedList(ty)) { return "Array<" + typeName(element(ty)) + ">"; }
+    if (ty == "Z") { return "int"; }
+    if (ty == "N") { return "uint"; }
+    if (ty == "R" || ty == "Number") { return "number"; }
+    if (ty == "String") { return "string"; }
+    if (ty == "Bool") { return "boolean"; }
+    if (ty == "Unit") { return "void"; }
+    if (ty == "List") { return "Array"; }
+    return spelled(ty, ".");
+}
+// An identity with its '$' replaced, such as Motion.Body or a path.
+function spelled(id, mark): string {
+    let out = "";
+    let i = 0;
+    while (i < len(id)) {
+        if (id[i] == "$") { out = out + mark; }
+        else { out = out + id[i]; }
+        i = i + 1;
+    }
+    return out;
+}
+
+// The names of the records in a file, before any signature refers to one.
+function outline(p) {
+    let depth = 0;
+    let i = 0;
+    while (i + 1 < len(p.tokens)) {
+        const raw = p.tokens[i].raw;
+        if (raw == "{" || raw == "(") { depth = depth + 1; }
+        else if (raw == "}" || raw == ")") { depth = depth - 1; }
+        else if (depth == 0 && raw == "record") {
+            const id = p.prefix + p.tokens[i + 1].raw;
+            if (find(p.world.types, id) == false) { push(p.world.types, TypeDef(id, raw, list())); }
+        }
+        i = i + 1;
+    }
+}
+function declaredType(p, id) {
+    const def = find(p.defs, id);
+    if (def != false) {
+        if (def.kind != "struct") { return false; }
+        return find(p.world.types, def.ty);
+    }
+    return find(p.world.types, p.prefix + id);
+}
+
+function annotation(p, marker): string {
+    if (!eat(p, marker)) { return "Any"; }
+    return typeExpression(p);
+}
+function typeExpression(p): string {
+    let ty = name(p);
+    while (eat(p, ".")) { ty = ty + "." + name(p); }
+    ty = canonical(ty);
+    if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
+    if (!primitive(ty)) {
+        const def = declaredType(p, ty);
+        if (def != false) { return def.name; }
+        if (p.checking) { error(p, "unknown type " + ty); }
+    }
+    return ty;
+}
+// Typed array elements are scalars or further typed arrays, as in
+// Array<Array<int>>. Consume the closing '>' of the enclosing array.
+function arrayItem(p): string {
+    let item = canonical(name(p));
+    if (item == "List" && eat(p, "<")) { item = "List:" + arrayItem(p); }
+    else if (!contains(list("Z", "N", "R", "Bool", "String"), item)) {
+        error(p, "expected a scalar or typed array element type");
+    }
+    expect(p, ">");
+    return item;
+}

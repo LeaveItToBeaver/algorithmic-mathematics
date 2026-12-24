@@ -75,12 +75,10 @@ function xFunction(c, f) {
     }
     if (f.kind == "record") {
         xString(c, "record", f.name);
-        const prefix = slice(f.name, 0, len(f.name) - len(f.ty));
         while (i < len(f.params)) {
             const field = f.params[i];
             xSlot(c, "load", field.name);
             let ty = field.ty;
-            if (!primitive(ty) && !contains(ty, "$")) { ty = prefix + ty; }
             if (!field.writable) { ty = ""; }
             xString(c, "define", field.name + " " + ty);
             i = i + 1;

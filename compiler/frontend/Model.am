@@ -16,7 +16,7 @@ record Link(name: string, target: string);
 record Source(path: string, text: string, tokens: Array);
 record Home(let prefix: string, defs: Array, uses: Array, files: Array);
 // root is the path of the program. Modules in folders are found from there.
-record World(homes: Array, root: string);
+record World(homes: Array, types: Array, root: string);
 record Parser(
     path: string, source: string, tokens: Array, let pos: uint,
     defs: Array, let locals: Array, let checking: boolean, let math: boolean,

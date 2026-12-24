@@ -6,6 +6,7 @@ part frontend.Lexer;
 part frontend.Constants;
 part frontend.Builtins;
 part frontend.System;
+part frontend.TypeTable;
 part frontend.Types;
 part frontend.Expressions;
 part frontend.Results;
@@ -37,7 +38,7 @@ part backend.x64.X64Functions;
 
 function compile(path: string, source: string, mode: string): string {
     const program = Program(list(), list(), "");
-    unit(World(list(), path), path, source, "", list(), program);
+    unit(World(list(), list(), path), path, source, "", list(), program);
     if (mode == "ir-strict" || mode == "x64-strict") { checkStrict(program); }
     if (mode == "ir" || mode == "ir-strict") { return encode(program); }
     if (mode == "loops") { return loopReport(program); }

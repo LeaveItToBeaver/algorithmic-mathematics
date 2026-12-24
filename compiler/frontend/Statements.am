@@ -20,9 +20,9 @@ function branch(p): Block {
 function bufferOwner(p, e): boolean {
     if (e.kind == "var") { return true; }
     if (e.kind != "field" || e.args[0].kind != "var") { return false; }
-    const def = find(p.defs, e.args[0].ty);
-    if (def == false || def.kind != "struct") { return false; }
-    const field = find(def.params, e.value);
+    const def = find(p.world.types, e.args[0].ty);
+    if (def == false) { return false; }
+    const field = find(def.members, e.value);
     return field != false && !field.writable;
 }
 // Lower writes through the existing checked operations. In a compound

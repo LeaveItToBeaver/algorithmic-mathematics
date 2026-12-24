@@ -1,4 +1,4 @@
-// Binding lookup, type names, checked conversions and operator typing.
+// Binding lookup, checked conversions and operator typing.
 function find(items, id) {
     let i = len(items);
     while (i > 0) {
@@ -6,69 +6,6 @@ function find(items, id) {
         if (items[i].name == id) { return items[i]; }
     }
     return false;
-}
-function numeric(ty): boolean { return contains(list("N", "Z", "R", "Number"), ty); }
-function typedList(ty): boolean { return slice(ty, 0, 5) == "List:"; }
-function element(ty): string {
-    if (ty == "String") { return "String"; }
-    if (typedList(ty)) { return slice(ty, 5, len(ty)); }
-    return "Any";
-}
-function collection(ty): boolean {
-    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer"), ty);
-}
-function primitive(ty): boolean {
-    return fallible(ty) || typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
-}
-function canonical(ty): string {
-    if (ty == "int") { return "Z"; }
-    if (ty == "uint") { return "N"; }
-    if (ty == "number") { return "R"; }
-    if (ty == "string") { return "String"; }
-    if (ty == "boolean") { return "Bool"; }
-    if (ty == "void") { return "Unit"; }
-    if (ty == "Array") { return "List"; }
-    return ty;
-}
-function typeName(ty): string {
-    if (fallible(ty)) { return "Result<" + typeName(payloadType(ty, true)) + ", " + typeName(payloadType(ty, false)) + ">"; }
-    if (typedList(ty)) { return "Array<" + typeName(element(ty)) + ">"; }
-    if (ty == "Z") { return "int"; }
-    if (ty == "N") { return "uint"; }
-    if (ty == "R" || ty == "Number") { return "number"; }
-    if (ty == "String") { return "string"; }
-    if (ty == "Bool") { return "boolean"; }
-    if (ty == "Unit") { return "void"; }
-    if (ty == "List") { return "Array"; }
-    return ty;
-}
-function annotation(p, marker): string {
-    if (!eat(p, marker)) { return "Any"; }
-    let ty = name(p);
-    if (eat(p, ".")) { ty = ty + "." + name(p); }
-    ty = canonical(ty);
-    if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
-    if (!primitive(ty)) {
-        const def = find(p.defs, ty);
-        if (def != false && def.kind == "struct") { return def.ty; }
-        if (p.checking) { error(p, "unknown type " + ty); }
-    }
-    return ty;
-}
-// Typed array elements are scalars or further typed arrays, as in
-// Array<Array<int>>. Consume the closing '>' of the enclosing array.
-function arrayItem(p): string {
-    let item = canonical(name(p));
-    if (item == "List" && eat(p, "<")) { item = "List:" + arrayItem(p); }
-    else if (!contains(list("Z", "N", "R", "Bool", "String"), item)) {
-        error(p, "expected a scalar or typed array element type");
-    }
-    expect(p, ">");
-    return item;
-}
-function runtimeType(p, ty): string {
-    if (primitive(ty) || contains(ty, "$")) { return ty; }
-    return p.prefix + ty;
 }
 function checked(p, value, target, where): Expr {
     if (target == "Any" || value.ty == target || (target == "Z" && value.ty == "N")) { return value; }
@@ -86,7 +23,7 @@ function checked(p, value, target, where): Expr {
         && !(numeric(value.ty) && numeric(target))) {
         diagnostic(p.path, p.source, value.offset, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
     }
-    return Expr(value.offset, "check", target, where, list(value, runtimeType(p, target)));
+    return Expr(value.offset, "check", target, where, list(value, target));
 }
 function bind(p, id, ty, writable) {
     if (find(p.locals, id) != false) { error(p, "duplicate binding " + id); }
@@ -98,7 +35,6 @@ function lookup(p, id) {
     return local;
 }
 
-function integer(ty): boolean { return ty == "Z" || ty == "N"; }
 function bitwise(op): boolean { return contains(list("&", "|", "xor", "<<", ">>"), op); }
 function binary(p, left, op, right): Expr {
     if (op == "=" || op == "==" || op == "!=") {
@@ -137,10 +73,10 @@ function binary(p, left, op, right): Expr {
 
 function fieldType(p, ty, key, writing): string {
     if (!p.checking || ty == "Any") { return "Any"; }
-    const def = find(p.defs, ty);
-    if (def == false || def.kind != "struct") { error(p, ty + " has no fields"); }
-    const field = find(def.params, key);
-    if (field == false) { error(p, "unknown field " + ty + "." + key); }
-    if (writing && !field.writable) { error(p, "read-only field " + ty + "." + key); }
+    const def = find(p.world.types, ty);
+    if (def == false) { error(p, typeName(ty) + " has no fields"); }
+    const field = find(def.members, key);
+    if (field == false) { error(p, "unknown field " + typeName(ty) + "." + key); }
+    if (writing && !field.writable) { error(p, "read-only field " + typeName(ty) + "." + key); }
     return field.ty;
 }

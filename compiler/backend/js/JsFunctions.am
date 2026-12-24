@@ -4,7 +4,6 @@ function jsFunction(f, mode): string {
     const fields = list();
     const types = list();
     const inputs = list();
-    const split = len(f.name) - len(f.ty);
     let i = 0;
     while (i < len(f.params)) {
         const param = f.params[i];
@@ -14,9 +13,7 @@ function jsFunction(f, mode): string {
         push(inputs, quote(param.ty));
         push(fields, key + ":" + argName);
         if (param.writable) {
-            let t = param.ty;
-            if (!primitive(t) && !contains(t, "$")) { t = slice(f.name, 0, split) + t; }
-            push(types, key + ":" + quote(t));
+            push(types, key + ":" + quote(param.ty));
         }
         i = i + 1;
     }

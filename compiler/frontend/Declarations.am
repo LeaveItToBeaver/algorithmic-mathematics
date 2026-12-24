@@ -24,8 +24,17 @@ function recordDef(p): Fn {
     expect(p, "(");
     const fields = parameters(p, true);
     expect(p, ";");
-    declare(p, Signature(id, fields, id, "struct", false));
-    return Fn(p.path, start, p.prefix + id, "record", fields, id, list(), list(), list(), list(), "");
+    const ty = p.prefix + id;
+    if (!p.checking) {
+        const def = find(p.world.types, ty);
+        let i = 0;
+        while (i < len(fields)) {
+            push(def.members, fields[i]);
+            i = i + 1;
+        }
+    }
+    declare(p, Signature(id, fields, ty, "struct", false));
+    return Fn(p.path, start, ty, "record", fields, ty, list(), list(), list(), list(), "");
 }
 
 function contracts(p, kind): Array {

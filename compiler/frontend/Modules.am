@@ -42,6 +42,11 @@ function checkParts(root, program) {
     push(files, root);
     let i = 0;
     while (i < len(files)) {
+        outline(files[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(files)) {
         const fileParser = files[i];
         const start = fileParser.pos;
         pass(fileParser, Program(list(), list(), ""));
@@ -60,16 +65,6 @@ function checkParts(root, program) {
 // finds game/Map.am from the folder of the program, wherever it is imported.
 // Either way a module has one identity, its folders and name joined by '$',
 // which is outside source syntax and prefixes its declarations.
-function spelled(id, mark): string {
-    let out = "";
-    let i = 0;
-    while (i < len(id)) {
-        if (id[i] == "$") { out = out + mark; }
-        else { out = out + id[i]; }
-        i = i + 1;
-    }
-    return out;
-}
 // The folders of an identity, with the '$' that ends them.
 function folderOf(id): string {
     let i = len(id);
