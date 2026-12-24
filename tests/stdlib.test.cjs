@@ -194,6 +194,10 @@ for (const [label, src, pattern, lib] of [
 ]) test(label, () => fixture(lib ? {app:src, Lib:"module Lib " + lib} : {app:src}, dir =>
     reject(run(dir, ["check", "app.am", "--strict"]), pattern)));
 
+// One comparison stands for every check of a buffer index inside a loop. It
+// has to report the same first failure as the separate checks.
+const loop = body => "import std.Arrays function main(){const b=Arrays.filled(4,2);" +
+    "const top=9007199254740991;let i=0;let n=0;while(i<9){" + body + "i+=1;}}";
 for (const [label, src, pattern] of [
     ["negative buffer index", "import std.Arrays function main(){const b=Arrays.filled(1,0);print(b[-1]);}", /expected uint/],
     ["fractional buffer index", "import std.Arrays function main(){const b=Arrays.filled(2,0);b[1.5]=3;}", /expected uint|safe range/],
@@ -205,6 +209,17 @@ for (const [label, src, pattern] of [
     ["read failure after store", "import std.Arrays function main(){const a=Arrays.filled(3,2);let i=0;while(i<len(a)){a[i]+=1;a[i]=2+a[i+1];i+=1;}}", /index out of bounds: 3/],
     ["first error on write is RHS", "import std.Arrays function main(){const a=Arrays.filled(2,2);let i=0;while(i<3){a[i]=1%(2-i);i+=1;}}", /safe range/],
     ["overflow after multiple stores", "import std.Arrays function main(){const a=Arrays.filled(2,4503599627370494);let i=0;while(i<2){a[i]+=i;a[i]+=1;a[i]*=2;i+=1;}}", /safe range/],
+    ["loop index below zero", loop("n+=b[2-i];"), /expected uint/],
+    ["loop index past the end", loop("n+=b[i+1];"), /index out of bounds: 4/],
+    ["loop index sum beyond the safe range", loop("n+=b[top+i+1];"), /safe range/],
+    ["loop index product beyond the safe range", loop("n+=b[top*(i+2)];"), /safe range/],
+    ["loop index at the largest safe integer", loop("n+=b[top+i];"), /index out of bounds: 9007199254740991/],
+    ["loop index remainder by zero", loop("n+=b[i%(3-i)];"), /safe range/],
+    ["loop write below zero", loop("b[2-i]=i;"), /expected uint/],
+    ["loop write past the end", loop("b[i+1]=i;"), /index out of bounds: 4/],
+    ["loop write sum beyond the safe range", loop("b[top+i+1]=i;"), /safe range/],
+    ["loop write at a remainder by zero", loop("b[i%(3-i)]=i;"), /safe range/],
+    ["a bad index before a bad value", loop("b[2-i]=top-2+i;"), /expected uint/],
     ["empty snapshot inside loop", "function main(){const a:Array<int>=[];let i=0;while(i<1){i+=a[i];}}", /index out of bounds: 0/],
     ["compound overflow", "record Box(let n:int);function main(){const b=Box(9007199254740991); b.n+=1;}", /safe range/],
     ["compound unsigned underflow", "record Box(let n:uint);function main(){const b=Box(0);b.n-=1;}", /expected uint/],

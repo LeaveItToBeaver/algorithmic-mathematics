@@ -15,6 +15,17 @@ function jsView(owner): string {
     if (owner.kind == "field") { return "$view_" + owner.args[0].value + "$" + owner.value; }
     return "$view_" + owner.value;
 }
+// The index of a buffer access in a direct loop, without the checks of the sum
+// or the sign. $wordAt and $setWordAt make them when the bounds check fails,
+// which it does for every index that is not a safe, nonnegative integer.
+function jsIndex(e): string {
+    let index = e;
+    if (index.kind == "check" && index.value == "buffer index" && integer(index.args[0].ty)) { index = index.args[0]; }
+    if (index.kind == "binary" && index.ty == "Z") {
+        return jsValue(index.args[0], true) + index.value + jsValue(index.args[1], true);
+    }
+    return jsValue(index, true);
+}
 function jsValue(e, direct): string {
     const a = e.args;
     const v = e.value;
@@ -42,8 +53,12 @@ function jsValue(e, direct): string {
     }
     // In a direct loop every buffer read, write or length names a view. Other
     // uses, such as appending, still pass the buffer itself.
-    if (k == "host" && direct && v == "intAt") { return "$word(" + jsView(a[0]) + "," + jsValue(a[1], direct) + ")"; }
+    if (k == "host" && direct && v == "intAt") { return "$wordAt(" + jsView(a[0]) + "," + jsIndex(a[1]) + ")"; }
     if (k == "host" && direct && v == "setInt") {
+        // A bad index is reported before the value is evaluated.
+        if (a[2].kind == "var" || a[2].kind == "literal") {
+            return "$setWordAt(" + jsView(a[0]) + "," + jsIndex(a[1]) + "," + jsValue(a[2], direct) + ")";
+        }
         return "$setWord(" + jsView(a[0]) + "," + jsValue(a[1], direct) + "," + jsValue(a[2], direct) + ")";
     }
     if (k == "host") { return "$sys." + v + "(" + jsArgs(a, direct) + ")"; }

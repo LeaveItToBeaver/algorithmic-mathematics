@@ -42,7 +42,7 @@
 
 **The two open questions from 0.3.**
 
-- *Node ranking gap.* Frozen arrays were the main cost: V8 reads them three to four times slower. Reuse now beats handwritten JS insertion at K=10, ties on one K=50 feed and still loses the other two by 20 to 40%. See [the table](benchmarks/README.md#node-reuse-on-2026-12-22).
+- *Node ranking gap.* Frozen arrays were the main cost: V8 reads them three to four times slower. Reuse now beats handwritten JS insertion at K=10, ties on one K=50 feed and still loses the other two by 20 to 40%. See [the table](benchmarks/README.md#node-reuse-on-2026-12-22) and the [follow-up on a second CPU](#one-check-per-buffer-index-on-node--2026-12-24).
 - *Frame tails.* Four alternating runs per build showed no frame over 16.67 ms at 1,024 bodies. One unchanged Linux binary varied by up to 50% between runs, so this machine cannot settle p99. That still needs an idle, dedicated one.
 
 **Evidence.** [String tests](tests/native-text.am), [field tests](tests/native-records.am) and the fuzzer, extended with strings and with two names for one record. 10,250 programs with field writes and 10,500 with strings had no mismatch. Bugs planted in the string, field and snapshot code were caught, except three in the field code that cannot change a result.
@@ -63,13 +63,25 @@
 
 **What remains.** `p.s += c` on a record field and `s = c + s` still copy the text. A field needs a rule for pieces that call a function, since the call could write the same field. Building in a native function, `push` and comparing two strings still leave native code.
 
+### One check per buffer index on Node · 2026-12-24
+
+**Problem.** Node ranking lost to a handwritten insertion loop at K=50. The code generated for its loops made three checks on a buffer index such as `order[j - 1]`: the safe range of the difference, its sign and its bounds.
+
+**What shipped.** Loops that bind a buffer's storage make one comparison instead. The three checks still decide the message when it fails. A write whose value can fail keeps the separate checks, so the first error stays the same. The selection thresholds are unchanged.
+
+**Result.** The ranking gap from 2026-12-22 does not appear on this second CPU, a Ryzen 5 7600X, with or without the change. By the medians of `feeds.cjs`, reuse now beats handwritten insertion on all three K=50 feeds. With a longer warmup insertion still wins votes by 25 to 31 µs. The larger gains are elsewhere: checked nearby pairs take up to 62% less time and the town week 27 to 39% less. See [the measurements](benchmarks/README.md#buffer-indices-on-node).
+
+**Evidence.** Eleven failure cases in [the library tests](tests/stdlib.test.cjs) cover signs, bounds, sums and products beyond the safe range, remainders by zero and a write where index and value are both wrong. They pass on Node and with a Linux SDK. Four planted bugs in the comparison were each caught. One of them needed an extra test, because a read at NaN fails later with the same message and only a write is lost.
+
 ## Goal
 
 Make clear, familiar code useful for real programs. Let developers add explicit types, contracts and faster implementations while keeping observable results and safety checks. Keep the native compiler able to rebuild itself. [DESIGN.md](docs/DESIGN.md) defines the longer-term principles and [AGENTS.md](AGENTS.md) covers contribution and bootstrap rules.
 
 ## Active base and integration
 
-Continue from `feature/self-hosted-compiler`. [Merge aa9a635](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/aa9a635df0f34287004a0fcb428ae1bcb664acd5) integrates `feature/nearby-pairs` at 0954d16 with the compiler work through 7c5fb8b. The four commits in `cleanup/layout-on-0.1` already descended from ee871c0 and were fast-forwarded through f1ec6d4. Use the role-based [repository layout](README.md#repository-layout). The interpreter is available at [7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). Its tests belong to the historical interpreter. The active Rust code is the bootstrap seed, lexer and optional Rust-emitting tooling.
+Continue from `feature/self-hosted-compiler`. On 2026-12-24 every other branch was compared with it. All were already contained in it except `cleanup/repo-layout`, whose four commits are an earlier copy of the ones replayed as `cleanup/layout-on-0.1`. It adds nothing and can be deleted with the rest. The work of 2026-12-21 to 2026-12-24 is on `feature/native-string-building`, which continues from 36919a1 in a straight line.
+
+[Merge aa9a635](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/aa9a635df0f34287004a0fcb428ae1bcb664acd5) integrates `feature/nearby-pairs` at 0954d16 with the compiler work through 7c5fb8b. The four commits in `cleanup/layout-on-0.1` already descended from ee871c0 and were fast-forwarded through f1ec6d4. Use the role-based [repository layout](README.md#repository-layout). The interpreter is available at [7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). Its tests belong to the historical interpreter. The active Rust code is the bootstrap seed, lexer and optional Rust-emitting tooling.
 
 The reported arithmetic regression led to a dedicated [standalone benchmark](benchmarks/arithmetic.cjs) and an [integer loop fast path](docs/native.md#checked-integer-loops). Preserve every intermediate check and keep operations with externally visible effects outside speculative execution. `Text.lines` and ASCII case mapping now live entirely in AMLang above existing primitives. The original scalar change added two private Linux integer conversions. Indexed loops add one private storage view. Bounded terminal input adds one standard-library host operation, `sys.readLine`. The existing clock operation now supplies microseconds internally. Build the SDK and std together.
 
@@ -248,7 +260,7 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Finish Node selection at K=50.** Frozen-array reads are [no longer the cost](#strings-record-fields-and-node-snapshots--2026-12-22). Measure buffer writes and heap moves next with `benchmarks/feeds.cjs`. Keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints. Repeat on a second CPU before changing thresholds.
+1. **Look at compound buffer writes on Node.** `b[i] += x` still creates a closure to evaluate the buffer and the index once. The town example does this in its hot loop. Bind both to locals when neither can change, and keep the order of failures. Node selection at K=50 is [settled for now](#one-check-per-buffer-index-on-node--2026-12-24). If you return to it, keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints.
 2. **Study frame tails on a dedicated machine.** Alternate matched SDK builds with `benchmarks/collide.cjs`. Record p95, p99, maxima and every missed frame. Keep per-tick replay and the full reference. Explore optimizing the grid only after separating grid, result allocation and comparison costs.
 3. **Broaden recovery.** Today Result payloads exclude records and handles. A record payload needs module identity, field checks and a host representation. Start with an opaque checked file cursor. Existing chunk reads reopen a stable file, so concurrent edits can mix versions. Whole-stdin examples still materialize input.
 4. **Check long-lived hosts.** Profile deeply nested dynamic graphs and repeated stream batches. Typed snapshots avoid cycles by construction. Cycle checks for dynamic writes can traverse a large graph. There is no general ownership checker or resource sandbox.

@@ -79,7 +79,7 @@ Before loops with `&&` and conditional writes could run natively, this source to
 | AMLang on Node | 51.5 | 39.0 |
 | Handwritten JS | 19.9 | 21.2 |
 
-Node's compound buffer assignments still allocate a closure per operation, which explains most of the remaining Node gap. Timings vary on shared hardware and never decide success.
+Node's compound buffer assignments still allocate a closure per operation, which explains most of the remaining Node gap. A later change to [buffer indices](#buffer-indices-on-node) shortened the Node times. Timings vary on shared hardware and never decide success.
 
 ## Standalone checked arithmetic
 
@@ -258,6 +258,37 @@ node benchmarks/feeds.cjs ./sdk ./previous-sdk > comparison.json
 - A fresh Node call times snapshot validation and copying followed by `tryTop`. A fresh Linux call copies a checked IntBuffer to an immutable snapshot before selection. The native input already consists of checked integers. Reuse measures selection on one retained snapshot. The fresh reports include snapshot time as a separate median. Clock reads are included. Generation, compilation, printing and checking the output happen outside the timed interval.
 - Each method runs in a separate child process. The parent compares **every ordered index** against an independent full sort with explicit input-order tie breaks. There are 25 warmups and 51 measured calls per case. The two direct JS baselines assume valid input. They skip boundary validation. Linux peak RSS is for the whole child across all cases, including startup and output. The launcher can set a floor on small native measurements. RSS is not an allocation count.
 - CI saves `feeds.json` next to the existing ranking and collision reports. An incorrect result fails the run. Time and RSS are observations.
+
+### Buffer indices on Node
+
+In a loop that binds a buffer's storage, `b[i - 1]` used to test that the difference is a safe integer, that it is not negative and that it is in bounds. Now one comparison does all three, and a failure works out which message to give. AMD Ryzen 5 7600X, Node 24.22.3, 2026-12-24. The two compilers ran in random order.
+
+Selecting from a retained snapshot, in microseconds. Each number is the median over 60 processes of the 51-call median that `feeds.cjs` reports.
+
+| Feed, K | JS insertion | Node reuse before | Node reuse now |
+| --- | ---: | ---: | ---: |
+| Votes, 10 | 37 | 9 | 8 |
+| Votes, 50 | 40 | 33 | 31 |
+| Bursts, 10 | 40 | 78 | 43 |
+| Bursts, 50 | 95 | 73 | 54 |
+| Long tail, 10 | 37 | 53 | 50 |
+| Long tail, 50 | 46 | 37 | 32 |
+
+At K=10 on bursts and the long tail, V8 is still compiling the selector during the measured calls. In the last ten calls of the case the medians are 25 and 22 µs. The handwritten loop also gets faster when it runs for longer. In a separate comparison with a longer warmup it won votes at K=50 by 25 to 31 µs and tied the long tail at 30.
+
+Other checked Node workloads, as medians of 3 to 5 runs:
+
+| Workload | Before | Now |
+| --- | ---: | ---: |
+| `nearby.cjs`, 2,048 uniform, checked | 10,045 µs | 3,790 µs |
+| `nearby.cjs`, 4,096 clustered, checked | 20,679 µs | 14,383 µs |
+| `nearby.cjs`, 1,024 clustered, checked | 2,254 µs | 2,163 µs |
+| `collide.cjs`, 1,024 crowded, query | 2,792 µs | 2,344 µs |
+| `collide.cjs`, 1,024 crowded, contacts | 176 µs | 134 µs |
+| `town.cjs`, normal week | 20.6 ms | 15.1 ms |
+| `town.cjs`, half deliveries | 14.6 ms | 9.0 ms |
+
+No query or contact case in the full nearby and collision runs became slower. The motion phase takes a few microseconds, too little for this clock to compare.
 
 ### Node reuse on 2026-12-22
 

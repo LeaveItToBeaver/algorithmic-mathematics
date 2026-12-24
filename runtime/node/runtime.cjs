@@ -76,6 +76,21 @@ function $setWord(xs, i, value) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length) am_fail("index out of bounds: " + i);
     xs[i] = value;
 }
+// Buffer access in a loop that binds the storage. The index is a sum, product
+// or remainder of integers that nobody has checked yet. One comparison settles
+// that it is in range. Otherwise find out which check it fails.
+function $badIndex(i) {
+    $uint($int(i), "buffer index");
+    $outside(i);
+}
+function $wordAt(xs, i) {
+    if (!(i >= 0 && i < xs.length)) $badIndex(i);
+    return xs[i];
+}
+function $setWordAt(xs, i, value) {
+    if (!(i >= 0 && i < xs.length)) $badIndex(i);
+    xs[i] = value;
+}
 function $uint(value, where) {
     if (!Number.isSafeInteger(value) || value < 0) am_fail(where + " expected uint");
     return value;

@@ -4,19 +4,19 @@
 // NativeExpressions.am. Each statement commits its effect last, so a failed
 // check resumes the ordinary code at the statement that failed.
 //
-// slots describes each name: its kind (int, real, flag or unit), a use count weighted
-// by loop depth, and the register and stack word the emitter picks. appends
-// names the buffers that grow and builds the string variables that change, which
-// building says the region does itself. fields holds the record fields the
-// region reads once on entry. In a region that writes a field, mutates is set and scalar
-// fields are cells instead: the region keeps their addresses and every read
-// and write goes to memory, since two variables can name the same record.
-// cold holds statements inside if branches that only the ordinary code can
-// run. Native code leaves the region there and enters it again afterwards.
-// inlines pairs a call with the expression that replaces it. natives lists the
-// functions native code may call and refused the others that take scalars.
-// output is the result type of a native function and empty for a region, and
-// replay marks a function without effects.
+// slots describes each name: its kind (int, real, flag or unit), a use count
+// weighted by loop depth, and the register and stack word the emitter picks.
+// appends names the buffers that grow and builds the string variables that
+// change, which building says the region does itself. fields holds the record
+// fields the region reads once on entry. In a region that writes a field,
+// mutates is set and scalar fields are cells instead: the region keeps their
+// addresses and every read and write goes to memory, since two variables can
+// name the same record. cold holds statements inside if branches that only the
+// ordinary code can run. Native code leaves the region there and enters it
+// again afterwards. inlines pairs a call with the expression that replaces it.
+// natives lists the functions native code may call and refused the others that
+// take scalars. output is the result type of a native function and empty for a
+// region, and replay marks a function without effects.
 //
 // The JavaScript emitter uses a plan with wide false, which keeps to integers
 // and rejects calls and cold statements. It only decides where a loop may bind

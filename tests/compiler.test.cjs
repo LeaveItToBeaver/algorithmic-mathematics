@@ -266,7 +266,7 @@ test("a direct Node loop reads views and appends through the buffer itself", () 
         "Arrays.appendInt(out,b[j]);}j+=1;}i+=1;}print(encode(Arrays.toInts(out)));}", file => {
         const js = compile(file);
         assert.match(js, /const \$view_b=\$store\(v_b\)/);
-        assert.match(js, /am_std\$Arrays\$appendInt\(v_out,\$word\(\$view_b,/);
+        assert.match(js, /am_std\$Arrays\$appendInt\(v_out,\$wordAt\(\$view_b,/);
         assert.doesNotMatch(js, /\$view_out/);
         assert.equal(ok(node(cli,"run",file)), "[0,0,0,4,0,4,0,4,8]");
     });

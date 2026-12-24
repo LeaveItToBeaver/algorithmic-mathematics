@@ -17,6 +17,7 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 
 ### Performance
 
+- Node checks a buffer index inside a loop with one comparison instead of three. Failures and their messages are unchanged. On an AMD Ryzen 5 7600X the nearby-pairs queries take 4 to 62% less time, contact resolution in crowded scenes 12 to 33% less, the town week 27 to 39% less and selecting 50 from a retained snapshot 5 to 27% less. See [the measurements](benchmarks/README.md#buffer-indices-on-node).
 - Appending to a string on Linux no longer copies it. `s += c` grows the text in place unless something else refers to it, on the checked path too. Native loops [build strings](docs/native.md#building-strings) from characters, literals, slices and `text(x)`, read the string they are building and call `Arrays.appendString`. Escaping 80,000 characters went from 192 ms to 0.6 ms. See [the measurements](benchmarks/README.md#building-strings).
 - Native loops and functions on Linux x86-64 read strings: `s[i]`, `len(s)`, `for` over a string, `contains(s, c)` and comparisons of characters. A [tokenizer kernel](benchmarks/README.md#strings-and-record-fields) went from 196 ms to 0.8 ms.
 - Loops that write scalar record fields run natively on Linux, and Node writes a field of known type directly. A million steps of a falling body went from 623 ms to 4.9 ms on Linux and from 262 ms to 17 ms on Node.

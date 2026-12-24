@@ -76,6 +76,21 @@ function $setWord(xs, i, value) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length) am_fail("index out of bounds: " + i);
     xs[i] = value;
 }
+// Buffer access in a loop that binds the storage. The index is a sum, product
+// or remainder of integers that nobody has checked yet. One comparison settles
+// that it is in range. Otherwise find out which check it fails.
+function $badIndex(i) {
+    $uint($int(i), "buffer index");
+    $outside(i);
+}
+function $wordAt(xs, i) {
+    if (!(i >= 0 && i < xs.length)) $badIndex(i);
+    return xs[i];
+}
+function $setWordAt(xs, i, value) {
+    if (!(i >= 0 && i < xs.length)) $badIndex(i);
+    xs[i] = value;
+}
 function $uint(value, where) {
     if (!Number.isSafeInteger(value) || value < 0) am_fail(where + " expected uint");
     return value;
@@ -4126,6 +4141,19 @@ return $check($dynamic("+","$view_",$get(v_owner,"value")),"String","return");
 }
 }
 
+function am_jsIndex(v_e){
+{
+let v_index = v_e;
+if (((($get(v_index,"kind")==="check")&&($get(v_index,"value")==="buffer index"))&&am_integer($get($at($get(v_index,"args"),0),"ty")))) {
+v_index = $at($get(v_index,"args"),0);
+}
+if ((($get(v_index,"kind")==="binary")&&($get(v_index,"ty")==="Z"))) {
+return $check($dynamic("+",$dynamic("+",am_jsValue($at($get(v_index,"args"),0),true),$get(v_index,"value")),am_jsValue($at($get(v_index,"args"),1),true)),"String","return");
+}
+return am_jsValue(v_index,true);
+}
+}
+
 function am_jsValue(v_e,v_direct){
 {
 const v_a = $get(v_e,"args");
@@ -4165,9 +4193,12 @@ return (((("$uint("+am_jsValue($at(v_a,0),v_direct))+",")+am_quote($check(v_v,"S
 return (((((("$check("+am_jsValue($at(v_a,0),v_direct))+",")+am_quote($check($at(v_a,1),"String","quote.arg1")))+",")+am_quote($check(v_v,"String","quote.arg1")))+")");
 }
 if ((((v_k==="host")&&$check(v_direct,"Bool","&&"))&&(v_v==="intAt"))) {
-return (((("$word("+am_jsView($at(v_a,0)))+",")+am_jsValue($at(v_a,1),v_direct))+")");
+return (((("$wordAt("+am_jsView($at(v_a,0)))+",")+am_jsIndex($at(v_a,1)))+")");
 }
 if ((((v_k==="host")&&$check(v_direct,"Bool","&&"))&&(v_v==="setInt"))) {
+if ((($get($at(v_a,2),"kind")==="var")||($get($at(v_a,2),"kind")==="literal"))) {
+return (((((("$setWordAt("+am_jsView($at(v_a,0)))+",")+am_jsIndex($at(v_a,1)))+",")+am_jsValue($at(v_a,2),v_direct))+")");
+}
 return (((((("$setWord("+am_jsView($at(v_a,0)))+",")+am_jsValue($at(v_a,1),v_direct))+",")+am_jsValue($at(v_a,2),v_direct))+")");
 }
 if ((v_k==="host")) {
