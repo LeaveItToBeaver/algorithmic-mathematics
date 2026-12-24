@@ -97,11 +97,14 @@ function $uint(value, where) {
 }
 // A type tag alone does not establish the origin of a record or collection
 // passed into a compiled library by JavaScript.
-const $records = new WeakSet();
-function $record(value) {
-    $records.add(value);
-    Object.freeze(value.$writable);
-    return Object.keys(value.$writable).length ? Object.seal(value) : Object.freeze(value);
+// Each record type is a class of its own whose instances carry a private brand.
+class $Record {
+    #brand = true;
+    static has(value) { return value !== null && typeof value === "object" && #brand in value; }
+}
+function $define(type, name, writable) {
+    Object.defineProperty(type.prototype, "$type", { value: name });
+    Object.defineProperty(type.prototype, "$writable", { value: Object.freeze(writable) });
 }
 function $check(x, ty, where) {
     if (ty.startsWith("List:")) return $snapshot(x, ty, where);
@@ -115,7 +118,7 @@ function $check(x, ty, where) {
         case "Bool": if (typeof x === "boolean") return x; break;
         case "List": if (Array.isArray(x)) return x; break;
         case "Unit": if (x === undefined) return x; break;
-        default: if ($records.has(x) && x.$type === ty) return x;
+        default: if ($Record.has(x) && x.$type === ty) return x;
     }
     const names = { N: "uint", Z: "int", R: "number", Number: "number", Bool: "boolean",
         String: "string", List: "Array", Unit: "void" };
@@ -129,7 +132,7 @@ function $get(obj, key) {
 // Match the native reference-counted runtime on dynamic lists and records.
 // Shared children are legal. Reject only an edge back to its own owner.
 function $checkEdge(owner, value) {
-    if (!Array.isArray(value) && !$records.has(value)) return;
+    if (!Array.isArray(value) && !$Record.has(value)) return;
     const seen = new Set(), pending = [value];
     while (pending.length) {
         const next = pending.pop();
@@ -138,7 +141,7 @@ function $checkEdge(owner, value) {
         if (Array.isArray(next) && !$Typed.of(next)) {
             seen.add(next);
             for (const child of next) pending.push(child);
-        } else if ($records.has(next)) {
+        } else if ($Record.has(next)) {
             seen.add(next);
             for (const key in next) if (key.startsWith("am_")) pending.push(next[key]);
         }
@@ -246,7 +249,7 @@ function $typed(xs, ty) {
 // types and the records inside them keep their identity.
 function $leave(value) {
     if ($Typed.of(value)) return $Typed.leave(value);
-    if (!Array.isArray(value) && !$records.has(value)) return value;
+    if (!Array.isArray(value) && !$Record.has(value)) return value;
     const seen = new Set([value]), pending = [value];
     while (pending.length) {
         const next = pending.pop();
@@ -254,7 +257,7 @@ function $leave(value) {
             if (child === null || typeof child !== "object" || seen.has(child)) continue;
             seen.add(child);
             if ($Typed.of(child)) $Typed.freeze(child);
-            else if (Array.isArray(child) || $records.has(child)) pending.push(child);
+            else if (Array.isArray(child) || $Record.has(child)) pending.push(child);
         }
     }
     return value;
@@ -580,17 +583,19 @@ const $sys = {
 // Opaque handles carry no user-accessible mutable fields. The storage is a
 // private field that only this runtime can read. Only a typed immutable copy
 // crosses into array operations and adaptive algorithms.
-class $Handle {
+class $Handle extends $Record {
     #storage;
     constructor(type, storage) {
+        super();
         this.$type = type;
-        this.$writable = {};
         this.#storage = storage;
+        Object.freeze(this);
     }
     static storage(handle) { return handle.#storage; }
     static is(value) { return value !== null && typeof value === "object" && #storage in value; }
 }
-const $handle = (type, storage) => $record(new $Handle(type, storage));
+Object.defineProperty($Handle.prototype, "$writable", { value: Object.freeze({}) });
+const $handle = (type, storage) => new $Handle(type, storage);
 const $store = handle => $Handle.storage(handle);
 Object.assign($sys, {
     newMap: () => $handle("StringMap", new Map()),
@@ -633,61 +638,61 @@ Object.assign($sys, {
     }
 });
 
-function am_Token(v_raw,v_offset) {
-return $record({$type:"Token",$writable:{},am_raw:v_raw,am_offset:v_offset});
-}
+class $type_Token extends $Record {constructor(v_raw,v_offset){super();this.am_raw=v_raw;this.am_offset=v_offset;}}
+$define($type_Token,"Token",{});
+function am_Token(v_raw,v_offset){return new $type_Token(v_raw,v_offset);}
 
-function am_Expr(v_offset,v_kind,v_ty,v_value,v_args) {
-return $record({$type:"Expr",$writable:{},am_offset:v_offset,am_kind:v_kind,am_ty:v_ty,am_value:v_value,am_args:v_args});
-}
+class $type_Expr extends $Record {constructor(v_offset,v_kind,v_ty,v_value,v_args){super();this.am_offset=v_offset;this.am_kind=v_kind;this.am_ty=v_ty;this.am_value=v_value;this.am_args=v_args;}}
+$define($type_Expr,"Expr",{});
+function am_Expr(v_offset,v_kind,v_ty,v_value,v_args){return new $type_Expr(v_offset,v_kind,v_ty,v_value,v_args);}
 
-function am_Fn(v_path,v_offset,v_name,v_kind,v_params,v_ty,v_pre,v_post,v_body,v_alternatives,v_scan) {
-return $record({$type:"Fn",$writable:{},am_path:v_path,am_offset:v_offset,am_name:v_name,am_kind:v_kind,am_params:v_params,am_ty:v_ty,am_pre:v_pre,am_post:v_post,am_body:v_body,am_alternatives:v_alternatives,am_scan:v_scan});
-}
+class $type_Fn extends $Record {constructor(v_path,v_offset,v_name,v_kind,v_params,v_ty,v_pre,v_post,v_body,v_alternatives,v_scan){super();this.am_path=v_path;this.am_offset=v_offset;this.am_name=v_name;this.am_kind=v_kind;this.am_params=v_params;this.am_ty=v_ty;this.am_pre=v_pre;this.am_post=v_post;this.am_body=v_body;this.am_alternatives=v_alternatives;this.am_scan=v_scan;}}
+$define($type_Fn,"Fn",{});
+function am_Fn(v_path,v_offset,v_name,v_kind,v_params,v_ty,v_pre,v_post,v_body,v_alternatives,v_scan){return new $type_Fn(v_path,v_offset,v_name,v_kind,v_params,v_ty,v_pre,v_post,v_body,v_alternatives,v_scan);}
 
-function am_Alternative(v_name,v_guard,v_body) {
-return $record({$type:"Alternative",$writable:{},am_name:v_name,am_guard:v_guard,am_body:v_body});
-}
+class $type_Alternative extends $Record {constructor(v_name,v_guard,v_body){super();this.am_name=v_name;this.am_guard=v_guard;this.am_body=v_body;}}
+$define($type_Alternative,"Alternative",{});
+function am_Alternative(v_name,v_guard,v_body){return new $type_Alternative(v_name,v_guard,v_body);}
 
-function am_Program(v_functions,v_exports,v_entry) {
-return $record({$type:"Program",$writable:{am_entry:"String"},am_functions:v_functions,am_exports:v_exports,am_entry:v_entry});
-}
+class $type_Program extends $Record {constructor(v_functions,v_exports,v_entry){super();this.am_functions=v_functions;this.am_exports=v_exports;this.am_entry=v_entry;}}
+$define($type_Program,"Program",{am_entry:"String"});
+function am_Program(v_functions,v_exports,v_entry){return new $type_Program(v_functions,v_exports,v_entry);}
 
-function am_Binding(v_name,v_ty,v_writable) {
-return $record({$type:"Binding",$writable:{},am_name:v_name,am_ty:v_ty,am_writable:v_writable});
-}
+class $type_Binding extends $Record {constructor(v_name,v_ty,v_writable){super();this.am_name=v_name;this.am_ty=v_ty;this.am_writable=v_writable;}}
+$define($type_Binding,"Binding",{});
+function am_Binding(v_name,v_ty,v_writable){return new $type_Binding(v_name,v_ty,v_writable);}
 
-function am_Signature(v_name,v_params,v_ty,v_kind,v_origin) {
-return $record({$type:"Signature",$writable:{},am_name:v_name,am_params:v_params,am_ty:v_ty,am_kind:v_kind,am_origin:v_origin});
-}
+class $type_Signature extends $Record {constructor(v_name,v_params,v_ty,v_kind,v_origin){super();this.am_name=v_name;this.am_params=v_params;this.am_ty=v_ty;this.am_kind=v_kind;this.am_origin=v_origin;}}
+$define($type_Signature,"Signature",{});
+function am_Signature(v_name,v_params,v_ty,v_kind,v_origin){return new $type_Signature(v_name,v_params,v_ty,v_kind,v_origin);}
 
-function am_Block(v_nodes,v_returns) {
-return $record({$type:"Block",$writable:{},am_nodes:v_nodes,am_returns:v_returns});
-}
+class $type_Block extends $Record {constructor(v_nodes,v_returns){super();this.am_nodes=v_nodes;this.am_returns=v_returns;}}
+$define($type_Block,"Block",{});
+function am_Block(v_nodes,v_returns){return new $type_Block(v_nodes,v_returns);}
 
-function am_Module(v_name,v_exports,v_ready) {
-return $record({$type:"Module",$writable:{am_ready:"Bool"},am_name:v_name,am_exports:v_exports,am_ready:v_ready});
-}
+class $type_Module extends $Record {constructor(v_name,v_exports,v_ready){super();this.am_name=v_name;this.am_exports=v_exports;this.am_ready=v_ready;}}
+$define($type_Module,"Module",{am_ready:"Bool"});
+function am_Module(v_name,v_exports,v_ready){return new $type_Module(v_name,v_exports,v_ready);}
 
-function am_Link(v_name,v_target) {
-return $record({$type:"Link",$writable:{},am_name:v_name,am_target:v_target});
-}
+class $type_Link extends $Record {constructor(v_name,v_target){super();this.am_name=v_name;this.am_target=v_target;}}
+$define($type_Link,"Link",{});
+function am_Link(v_name,v_target){return new $type_Link(v_name,v_target);}
 
-function am_Source(v_path,v_text,v_tokens) {
-return $record({$type:"Source",$writable:{},am_path:v_path,am_text:v_text,am_tokens:v_tokens});
-}
+class $type_Source extends $Record {constructor(v_path,v_text,v_tokens){super();this.am_path=v_path;this.am_text=v_text;this.am_tokens=v_tokens;}}
+$define($type_Source,"Source",{});
+function am_Source(v_path,v_text,v_tokens){return new $type_Source(v_path,v_text,v_tokens);}
 
-function am_Home(v_prefix,v_defs,v_uses,v_files) {
-return $record({$type:"Home",$writable:{am_prefix:"String"},am_prefix:v_prefix,am_defs:v_defs,am_uses:v_uses,am_files:v_files});
-}
+class $type_Home extends $Record {constructor(v_prefix,v_defs,v_uses,v_files){super();this.am_prefix=v_prefix;this.am_defs=v_defs;this.am_uses=v_uses;this.am_files=v_files;}}
+$define($type_Home,"Home",{am_prefix:"String"});
+function am_Home(v_prefix,v_defs,v_uses,v_files){return new $type_Home(v_prefix,v_defs,v_uses,v_files);}
 
-function am_World(v_homes,v_types,v_root) {
-return $record({$type:"World",$writable:{},am_homes:v_homes,am_types:v_types,am_root:v_root});
-}
+class $type_World extends $Record {constructor(v_homes,v_types,v_root){super();this.am_homes=v_homes;this.am_types=v_types;this.am_root=v_root;}}
+$define($type_World,"World",{});
+function am_World(v_homes,v_types,v_root){return new $type_World(v_homes,v_types,v_root);}
 
-function am_Parser(v_path,v_source,v_tokens,v_pos,v_defs,v_locals,v_checking,v_math,v_output,v_prefix,v_uses,v_pure,v_scratch,v_world,v_home,v_file,v_loops) {
-return $record({$type:"Parser",$writable:{am_pos:"N",am_locals:"List",am_checking:"Bool",am_math:"Bool",am_output:"String",am_prefix:"String",am_pure:"Bool",am_scratch:"List",am_loops:"Z"},am_path:v_path,am_source:v_source,am_tokens:v_tokens,am_pos:v_pos,am_defs:v_defs,am_locals:v_locals,am_checking:v_checking,am_math:v_math,am_output:v_output,am_prefix:v_prefix,am_uses:v_uses,am_pure:v_pure,am_scratch:v_scratch,am_world:v_world,am_home:v_home,am_file:v_file,am_loops:v_loops});
-}
+class $type_Parser extends $Record {constructor(v_path,v_source,v_tokens,v_pos,v_defs,v_locals,v_checking,v_math,v_output,v_prefix,v_uses,v_pure,v_scratch,v_world,v_home,v_file,v_loops){super();this.am_path=v_path;this.am_source=v_source;this.am_tokens=v_tokens;this.am_pos=v_pos;this.am_defs=v_defs;this.am_locals=v_locals;this.am_checking=v_checking;this.am_math=v_math;this.am_output=v_output;this.am_prefix=v_prefix;this.am_uses=v_uses;this.am_pure=v_pure;this.am_scratch=v_scratch;this.am_world=v_world;this.am_home=v_home;this.am_file=v_file;this.am_loops=v_loops;}}
+$define($type_Parser,"Parser",{am_pos:"N",am_locals:"List",am_checking:"Bool",am_math:"Bool",am_output:"String",am_prefix:"String",am_pure:"Bool",am_scratch:"List",am_loops:"Z"});
+function am_Parser(v_path,v_source,v_tokens,v_pos,v_defs,v_locals,v_checking,v_math,v_output,v_prefix,v_uses,v_pure,v_scratch,v_world,v_home,v_file,v_loops){return new $type_Parser(v_path,v_source,v_tokens,v_pos,v_defs,v_locals,v_checking,v_math,v_output,v_prefix,v_uses,v_pure,v_scratch,v_world,v_home,v_file,v_loops);}
 
 function am_parserAt(v_world,v_home,v_file,v_start){
 {
@@ -1185,9 +1190,9 @@ return am_take(v_p);
 }
 }
 
-function am_Constant(v_home,v_file,v_start,v_target,v_value,v_busy) {
-return $record({$type:"Constant",$writable:{am_value:"Any",am_busy:"Bool"},am_home:v_home,am_file:v_file,am_start:v_start,am_target:v_target,am_value:v_value,am_busy:v_busy});
-}
+class $type_Constant extends $Record {constructor(v_home,v_file,v_start,v_target,v_value,v_busy){super();this.am_home=v_home;this.am_file=v_file;this.am_start=v_start;this.am_target=v_target;this.am_value=v_value;this.am_busy=v_busy;}}
+$define($type_Constant,"Constant",{am_value:"Any",am_busy:"Bool"});
+function am_Constant(v_home,v_file,v_start,v_target,v_value,v_busy){return new $type_Constant(v_home,v_file,v_start,v_target,v_value,v_busy);}
 
 function am_constantDef(v_p,v_program){
 {
@@ -1419,9 +1424,9 @@ am_builtin(v_defs,"sys.chunks",am_list("List:Z","N"),"List:List:Z");
 }
 }
 
-function am_TypeDef(v_name,v_kind,v_members) {
-return $record({$type:"TypeDef",$writable:{},am_name:v_name,am_kind:v_kind,am_members:v_members});
-}
+class $type_TypeDef extends $Record {constructor(v_name,v_kind,v_members){super();this.am_name=v_name;this.am_kind=v_kind;this.am_members=v_members;}}
+$define($type_TypeDef,"TypeDef",{});
+function am_TypeDef(v_name,v_kind,v_members){return new $type_TypeDef(v_name,v_kind,v_members);}
 
 function am_typedList(v_ty){
 {
@@ -2748,13 +2753,13 @@ return "firstIndex";
 }
 }
 
-function am_LoopSlot(v_id,v_kind,v_uses,v_register,v_place) {
-return $record({$type:"LoopSlot",$writable:{am_uses:"Z",am_register:"Z",am_place:"Z"},am_id:v_id,am_kind:v_kind,am_uses:v_uses,am_register:v_register,am_place:v_place});
-}
+class $type_LoopSlot extends $Record {constructor(v_id,v_kind,v_uses,v_register,v_place){super();this.am_id=v_id;this.am_kind=v_kind;this.am_uses=v_uses;this.am_register=v_register;this.am_place=v_place;}}
+$define($type_LoopSlot,"LoopSlot",{am_uses:"Z",am_register:"Z",am_place:"Z"});
+function am_LoopSlot(v_id,v_kind,v_uses,v_register,v_place){return new $type_LoopSlot(v_id,v_kind,v_uses,v_register,v_place);}
 
-function am_IntegerLoop(v_names,v_slots,v_locals,v_writes,v_views,v_places,v_appends,v_builds,v_fields,v_cells,v_cold,v_inlines,v_units,v_natives,v_refused,v_wide,v_output,v_replay,v_weight,v_calls,v_depth,v_words,v_failed,v_exit,v_signs,v_mutates,v_building,v_nodes,v_reason,v_coldReason,v_exits) {
-return $record({$type:"IntegerLoop",$writable:{am_replay:"Bool",am_weight:"Z",am_calls:"Bool",am_depth:"Z",am_words:"Z",am_failed:"String",am_exit:"String",am_mutates:"Bool",am_building:"Bool",am_nodes:"Z",am_reason:"String",am_coldReason:"String"},am_names:v_names,am_slots:v_slots,am_locals:v_locals,am_writes:v_writes,am_views:v_views,am_places:v_places,am_appends:v_appends,am_builds:v_builds,am_fields:v_fields,am_cells:v_cells,am_cold:v_cold,am_inlines:v_inlines,am_units:v_units,am_natives:v_natives,am_refused:v_refused,am_wide:v_wide,am_output:v_output,am_replay:v_replay,am_weight:v_weight,am_calls:v_calls,am_depth:v_depth,am_words:v_words,am_failed:v_failed,am_exit:v_exit,am_signs:v_signs,am_mutates:v_mutates,am_building:v_building,am_nodes:v_nodes,am_reason:v_reason,am_coldReason:v_coldReason,am_exits:v_exits});
-}
+class $type_IntegerLoop extends $Record {constructor(v_names,v_slots,v_locals,v_writes,v_views,v_places,v_appends,v_builds,v_fields,v_cells,v_cold,v_inlines,v_units,v_natives,v_refused,v_wide,v_output,v_replay,v_weight,v_calls,v_depth,v_words,v_failed,v_exit,v_signs,v_mutates,v_building,v_nodes,v_reason,v_coldReason,v_exits){super();this.am_names=v_names;this.am_slots=v_slots;this.am_locals=v_locals;this.am_writes=v_writes;this.am_views=v_views;this.am_places=v_places;this.am_appends=v_appends;this.am_builds=v_builds;this.am_fields=v_fields;this.am_cells=v_cells;this.am_cold=v_cold;this.am_inlines=v_inlines;this.am_units=v_units;this.am_natives=v_natives;this.am_refused=v_refused;this.am_wide=v_wide;this.am_output=v_output;this.am_replay=v_replay;this.am_weight=v_weight;this.am_calls=v_calls;this.am_depth=v_depth;this.am_words=v_words;this.am_failed=v_failed;this.am_exit=v_exit;this.am_signs=v_signs;this.am_mutates=v_mutates;this.am_building=v_building;this.am_nodes=v_nodes;this.am_reason=v_reason;this.am_coldReason=v_coldReason;this.am_exits=v_exits;}}
+$define($type_IntegerLoop,"IntegerLoop",{am_replay:"Bool",am_weight:"Z",am_calls:"Bool",am_depth:"Z",am_words:"Z",am_failed:"String",am_exit:"String",am_mutates:"Bool",am_building:"Bool",am_nodes:"Z",am_reason:"String",am_coldReason:"String"});
+function am_IntegerLoop(v_names,v_slots,v_locals,v_writes,v_views,v_places,v_appends,v_builds,v_fields,v_cells,v_cold,v_inlines,v_units,v_natives,v_refused,v_wide,v_output,v_replay,v_weight,v_calls,v_depth,v_words,v_failed,v_exit,v_signs,v_mutates,v_building,v_nodes,v_reason,v_coldReason,v_exits){return new $type_IntegerLoop(v_names,v_slots,v_locals,v_writes,v_views,v_places,v_appends,v_builds,v_fields,v_cells,v_cold,v_inlines,v_units,v_natives,v_refused,v_wide,v_output,v_replay,v_weight,v_calls,v_depth,v_words,v_failed,v_exit,v_signs,v_mutates,v_building,v_nodes,v_reason,v_coldReason,v_exits);}
 
 function am_innerBlocks(v_line){
 {
@@ -3620,9 +3625,9 @@ return ((am_loopView(v_plan,$at($get(v_e,"args"),0))&&am_loopOperand(v_plan,$at(
 }
 }
 
-function am_NativeFunction(v_name,v_fn,v_writes,v_inlineOnly,v_reason) {
-return $record({$type:"NativeFunction",$writable:{am_inlineOnly:"Bool",am_reason:"String"},am_name:v_name,am_fn:v_fn,am_writes:v_writes,am_inlineOnly:v_inlineOnly,am_reason:v_reason});
-}
+class $type_NativeFunction extends $Record {constructor(v_name,v_fn,v_writes,v_inlineOnly,v_reason){super();this.am_name=v_name;this.am_fn=v_fn;this.am_writes=v_writes;this.am_inlineOnly=v_inlineOnly;this.am_reason=v_reason;}}
+$define($type_NativeFunction,"NativeFunction",{am_inlineOnly:"Bool",am_reason:"String"});
+function am_NativeFunction(v_name,v_fn,v_writes,v_inlineOnly,v_reason){return new $type_NativeFunction(v_name,v_fn,v_writes,v_inlineOnly,v_reason);}
 
 function am_nativeKind(v_ty){
 {
@@ -5171,7 +5176,7 @@ const v_key = $dynamic("+","am_",$get(v_param,"name"));
 const v_argName = $dynamic("+","v_",$get(v_param,"name"));
 am_push(v_params,v_argName);
 am_push(v_inputs,am_quote($check($get(v_param,"ty"),"String","quote.arg1")));
-am_push(v_fields,$dynamic("+",$dynamic("+",v_key,":"),v_argName));
+am_push(v_fields,$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+","this.",v_key),"="),v_argName),";"));
 if ($check($get(v_param,"writable"),"Bool","if")) {
 am_push(v_types,$dynamic("+",$dynamic("+",v_key,":"),am_quote($check($get(v_param,"ty"),"String","quote.arg1"))));
 }
@@ -5180,7 +5185,8 @@ v_i = $int((v_i+1));
 const v_args = (("("+am_join(v_params,","))+")");
 const v_head = $dynamic("+",$dynamic("+","function am_",$get(v_f,"name")),v_args);
 if (($get(v_f,"kind")==="record")) {
-return $check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_head," {\nreturn $record({$type:"),am_quote($check($get(v_f,"name"),"String","quote.arg1"))),",$writable:{"),am_join(v_types,",")),"},"),am_join(v_fields,",")),"});\n}\n"),"String","return");
+const v_kind = $dynamic("+","$type_",$get(v_f,"name"));
+return $check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+","class ",v_kind)," extends $Record {constructor"),v_args),"{super();"),am_join(v_fields,"")),"}}\n"),"$define("),v_kind),","),am_quote($check($get(v_f,"name"),"String","quote.arg1"))),",{"),am_join(v_types,",")),"});\n"),v_head),"{return new "),v_kind),v_args),";}\n"),"String","return");
 }
 if (($get(v_f,"kind")==="constant")) {
 const v_kept = $dynamic("+","$constant_",$get(v_f,"name"));
@@ -5250,9 +5256,9 @@ return (("module.exports = {"+am_join(v_names,","))+"};");
 }
 }
 
-function am_XCode(v_lines,v_slots,v_functions,v_resumes,v_natives,v_loops,v_exits,v_serial) {
-return $record({$type:"XCode",$writable:{am_serial:"Z"},am_lines:v_lines,am_slots:v_slots,am_functions:v_functions,am_resumes:v_resumes,am_natives:v_natives,am_loops:v_loops,am_exits:v_exits,am_serial:v_serial});
-}
+class $type_XCode extends $Record {constructor(v_lines,v_slots,v_functions,v_resumes,v_natives,v_loops,v_exits,v_serial){super();this.am_lines=v_lines;this.am_slots=v_slots;this.am_functions=v_functions;this.am_resumes=v_resumes;this.am_natives=v_natives;this.am_loops=v_loops;this.am_exits=v_exits;this.am_serial=v_serial;}}
+$define($type_XCode,"XCode",{am_serial:"Z"});
+function am_XCode(v_lines,v_slots,v_functions,v_resumes,v_natives,v_loops,v_exits,v_serial){return new $type_XCode(v_lines,v_slots,v_functions,v_resumes,v_natives,v_loops,v_exits,v_serial);}
 
 function am_xLabel(v_c){
 {
@@ -8072,6 +8078,25 @@ am_push($check($get(v_c,"lines"),"List","push.arg1"),"5dc3");
 }
 }
 
+function am_xRecord(v_c,v_f){
+{
+let v_layout = $get(v_f,"name");
+let v_i = 0;
+while ((v_i<am_len($get(v_f,"params")))) {
+const v_field = $at($get(v_f,"params"),v_i);
+v_layout = $dynamic("+",$dynamic("+",$dynamic("+",v_layout,"\t"),$get(v_field,"name"))," ");
+if ($check($get(v_field,"writable"),"Bool","if")) {
+v_layout = $dynamic("+",v_layout,$get(v_field,"ty"));
+}
+v_i = $int((v_i+1));
+}
+am_xMark(v_c,$dynamic("+","fn_",$get(v_f,"name")));
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"55");
+am_xString(v_c,"record",v_layout);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"5dc3");
+}
+}
+
 function am_xFunction(v_c,v_f){
 {
 while ((am_len($get(v_c,"slots"))>0)) {
@@ -8082,6 +8107,10 @@ am_pop($check($get(v_c,"resumes"),"List","pop.arg1"));
 }
 if (($get(v_f,"kind")==="constant")) {
 am_xConstant(v_c,v_f);
+return undefined;
+}
+if (($get(v_f,"kind")==="record")) {
+am_xRecord(v_c,v_f);
 return undefined;
 }
 const v_native = am_find($get(v_c,"natives"),$get(v_f,"name"));
@@ -8100,22 +8129,7 @@ while ((v_i>0)) {
 v_i = $uint($int((v_i-1)),"i");
 am_xSlot(v_c,"store",$get($at($get(v_f,"params"),v_i),"name"));
 }
-if (($get(v_f,"kind")==="record")) {
-am_xString(v_c,"record",$get(v_f,"name"));
-while ((v_i<am_len($get(v_f,"params")))) {
-const v_field = $at($get(v_f,"params"),v_i);
-am_xSlot(v_c,"load",$get(v_field,"name"));
-let v_ty = $get(v_field,"ty");
-if ((!$check($get(v_field,"writable"),"Bool","!"))) {
-v_ty = "";
-}
-am_xString(v_c,"define",$dynamic("+",$dynamic("+",$get(v_field,"name")," "),v_ty));
-v_i = $uint($int((v_i+1)),"i");
-}
-}
-else {
 am_xAlgorithm(v_c,v_f);
-}
 am_xOp(v_c,"leave");
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"5dc3");
 }

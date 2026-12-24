@@ -5,6 +5,7 @@
 #include <cstring>
 #include <sys/resource.h>
 using namespace am;
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 // Checked code between native frames does not count them, so also bound the
@@ -185,7 +186,7 @@ static void checkEdge(const void* owner,const Value& value) {
         } else if (auto o=get_if<Object>(item)) {
             if (o->get()==owner) fail("cyclic reference");
             if (seen.insert(o->get()).second)
-                for (auto& child:(*o)->fields) work.push_back(&child.value);
+                for (auto& child:(*o)->values) work.push_back(&child);
         }
     }
 }
@@ -196,10 +197,21 @@ static String character(char16_t unit) {
     if (!common[unit]) common[unit]=str(Text(1,unit));
     return common[unit];
 }
-static Field& field(const Object& o,const char* key) {
-    for (auto& item:o->fields) if (item.key==key) return item;
+// The position of a field. Each use of a field passes the same address for
+// its name, so remember where it was found last.
+static size_t fieldAt(const Object& o,const char* key) {
+    struct Entry { const Layout* layout; const char* key; size_t index; };
+    static Entry known[256];
+    Entry& entry=known[(reinterpret_cast<uintptr_t>(key)*31+reinterpret_cast<uintptr_t>(o->layout)/16)%256];
+    if (entry.layout==o->layout && entry.key==key) return entry.index;
+    const auto& keys=o->layout->keys;
+    for (size_t i=0;i<keys.size();++i) if (keys[i]==key) {
+        entry={o->layout,key,i};
+        return i;
+    }
     fail(string("unknown field ")+key);
 }
+static Value& field(const Object& o,const char* key) { return o->values[fieldAt(o,key)]; }
 
 static Value& local(unsigned slot) {
     const size_t i=frames.back()+slot;
@@ -434,32 +446,50 @@ void rt_check(const char* type) {
     if (auto xs=get_if<List>(&v); xs && (*xs)->type==type) return;
     give(check(take(),type));
 }
-void rt_record(const char* name) { give(make_shared<Record>(Record{name,{}})); }
-void rt_define(const char* desc) {
-    auto v=take();
-    string spec(desc);
-    auto i=spec.find(' ');
-    recordOf(stack.back())->fields.push_back({spec.substr(0,i),spec.substr(i+1),move(v)});
+// Make a record from the values on the stack. The description has the type
+// first, then an entry per field after a tab: its name, a space and its type if it
+// can be assigned.
+void rt_record(const char* desc) {
+    static unordered_map<const char*,Layout*> known;
+    Layout*& layout=known[desc];
+    if (!layout) {
+        layout=new Layout;
+        istringstream lines(desc);
+        string line;
+        getline(lines,layout->type,'\t');
+        while (getline(lines,line,'\t')) {
+            const auto space=line.find(' ');
+            layout->keys.push_back(line.substr(0,space));
+            layout->writable.push_back(line.substr(space+1));
+        }
+    }
+    const size_t count=layout->keys.size();
+    if (stack.size()<count) fail("empty operand stack");
+    const auto first=stack.end()-ptrdiff_t(count);
+    auto made=make_shared<Record>(Record{layout,vector<Value>(make_move_iterator(first),make_move_iterator(stack.end()))});
+    stack.erase(first,stack.end());
+    give(move(made));
 }
 void rt_field(const char* key) {
     Value& owner=top();
-    Value value=field(recordOf(owner),key).value;
+    Value value=field(recordOf(owner),key);
     owner=move(value);
 }
 void rt_set(const char* key) {
     auto v=take();
     auto o=recordOf(take());
-    auto& f=field(o,key);
-    if (f.writable.empty()) fail(string("read-only field ")+key);
-    auto next=check(v,f.writable);
+    const size_t i=fieldAt(o,key);
+    const string& type=o->layout->writable[i];
+    if (type.empty()) fail(string("read-only field ")+key);
+    auto next=check(v,type);
     checkEdge(o.get(),next);
-    f.value=move(next);
+    o->values[i]=move(next);
 }
 // The storage of a writable scalar field for a native region. Kinds are those
 // of rt_return_native. A read-only field is fine to read and never written,
 // because the front end rejects that.
 void* rt_cell(const char* key, unsigned kind) {
-    auto& value=field(recordOf(take()),key).value;
+    auto& value=field(recordOf(take()),key);
     if (kind==2) return get_if<bool>(&value);
     return get_if<double>(&value);
 }

@@ -97,11 +97,14 @@ function $uint(value, where) {
 }
 // A type tag alone does not establish the origin of a record or collection
 // passed into a compiled library by JavaScript.
-const $records = new WeakSet();
-function $record(value) {
-    $records.add(value);
-    Object.freeze(value.$writable);
-    return Object.keys(value.$writable).length ? Object.seal(value) : Object.freeze(value);
+// Each record type is a class of its own whose instances carry a private brand.
+class $Record {
+    #brand = true;
+    static has(value) { return value !== null && typeof value === "object" && #brand in value; }
+}
+function $define(type, name, writable) {
+    Object.defineProperty(type.prototype, "$type", { value: name });
+    Object.defineProperty(type.prototype, "$writable", { value: Object.freeze(writable) });
 }
 function $check(x, ty, where) {
     if (ty.startsWith("List:")) return $snapshot(x, ty, where);
@@ -115,7 +118,7 @@ function $check(x, ty, where) {
         case "Bool": if (typeof x === "boolean") return x; break;
         case "List": if (Array.isArray(x)) return x; break;
         case "Unit": if (x === undefined) return x; break;
-        default: if ($records.has(x) && x.$type === ty) return x;
+        default: if ($Record.has(x) && x.$type === ty) return x;
     }
     const names = { N: "uint", Z: "int", R: "number", Number: "number", Bool: "boolean",
         String: "string", List: "Array", Unit: "void" };
@@ -129,7 +132,7 @@ function $get(obj, key) {
 // Match the native reference-counted runtime on dynamic lists and records.
 // Shared children are legal. Reject only an edge back to its own owner.
 function $checkEdge(owner, value) {
-    if (!Array.isArray(value) && !$records.has(value)) return;
+    if (!Array.isArray(value) && !$Record.has(value)) return;
     const seen = new Set(), pending = [value];
     while (pending.length) {
         const next = pending.pop();
@@ -138,7 +141,7 @@ function $checkEdge(owner, value) {
         if (Array.isArray(next) && !$Typed.of(next)) {
             seen.add(next);
             for (const child of next) pending.push(child);
-        } else if ($records.has(next)) {
+        } else if ($Record.has(next)) {
             seen.add(next);
             for (const key in next) if (key.startsWith("am_")) pending.push(next[key]);
         }
@@ -246,7 +249,7 @@ function $typed(xs, ty) {
 // types and the records inside them keep their identity.
 function $leave(value) {
     if ($Typed.of(value)) return $Typed.leave(value);
-    if (!Array.isArray(value) && !$records.has(value)) return value;
+    if (!Array.isArray(value) && !$Record.has(value)) return value;
     const seen = new Set([value]), pending = [value];
     while (pending.length) {
         const next = pending.pop();
@@ -254,7 +257,7 @@ function $leave(value) {
             if (child === null || typeof child !== "object" || seen.has(child)) continue;
             seen.add(child);
             if ($Typed.of(child)) $Typed.freeze(child);
-            else if (Array.isArray(child) || $records.has(child)) pending.push(child);
+            else if (Array.isArray(child) || $Record.has(child)) pending.push(child);
         }
     }
     return value;

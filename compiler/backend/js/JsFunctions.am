@@ -11,7 +11,7 @@ function jsFunction(f, mode): string {
         const argName = "v_" + param.name;
         push(params, argName);
         push(inputs, quote(param.ty));
-        push(fields, key + ":" + argName);
+        push(fields, "this." + key + "=" + argName + ";");
         if (param.writable) {
             push(types, key + ":" + quote(param.ty));
         }
@@ -20,8 +20,10 @@ function jsFunction(f, mode): string {
     const args = "(" + join(params, ",") + ")";
     const head = "function am_" + f.name + args;
     if (f.kind == "record") {
-        return head + " {\nreturn $record({$type:" + quote(f.name)
-            + ",$writable:{" + join(types, ",") + "}," + join(fields, ",") + "});\n}\n";
+        const kind = "$type_" + f.name;
+        return "class " + kind + " extends $Record {constructor" + args + "{super();" + join(fields, "") + "}}\n"
+            + "$define(" + kind + "," + quote(f.name) + ",{" + join(types, ",") + "});\n"
+            + head + "{return new " + kind + args + ";}\n";
     }
     if (f.kind == "constant") {
         const kept = "$constant_" + f.name;

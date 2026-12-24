@@ -49,8 +49,10 @@ struct Array : enable_shared_from_this<Array> {
     size_t size() const { return words.size()+items.size(); }
     Value at(size_t i) const { return words.empty() ? items.at(i) : Value(unpack(words.at(i))); }
 };
-struct Field { string key, writable; Value value; };
-struct Record { string type; vector<Field> fields; };
+// What the records made by one constructor have in common. writable holds the
+// type of each field that can be assigned and is empty for the others.
+struct Layout { string type; vector<string> keys, writable; };
+struct Record { const Layout* layout; vector<Value> values; };
 
 [[noreturn]] inline void fail(const string& message) {
     cerr << message << '\n';
@@ -136,7 +138,7 @@ inline Value check(Value v, const string& type) {
         }
     } else if (auto h=get_if<Handle>(&v)) {
         if ((*h)->type!=type) fail("expected " + type);
-    } else if (recordOf(v)->type != type) fail("expected " + type);
+    } else if (recordOf(v)->layout->type != type) fail("expected " + type);
     return v;
 }
 inline string quoteText(const Text& s) {
@@ -207,10 +209,11 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
             out += formatValue(xs->at(i),true,seen);
         }
     } else {
-        for (auto& field:recordOf(v)->fields) {
-            if (field.value.index()==0) continue;
+        const auto o=recordOf(v);
+        for (size_t i=0;i<o->values.size();++i) {
+            if (o->values[i].index()==0) continue;
             if (out.size()>1) out += ',';
-            out += "\"" + field.key + "\":" + formatValue(field.value,true,seen);
+            out += "\"" + o->layout->keys[i] + "\":" + formatValue(o->values[i],true,seen);
         }
     }
     seen.erase(id);

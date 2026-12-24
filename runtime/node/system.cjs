@@ -134,17 +134,19 @@ const $sys = {
 // Opaque handles carry no user-accessible mutable fields. The storage is a
 // private field that only this runtime can read. Only a typed immutable copy
 // crosses into array operations and adaptive algorithms.
-class $Handle {
+class $Handle extends $Record {
     #storage;
     constructor(type, storage) {
+        super();
         this.$type = type;
-        this.$writable = {};
         this.#storage = storage;
+        Object.freeze(this);
     }
     static storage(handle) { return handle.#storage; }
     static is(value) { return value !== null && typeof value === "object" && #storage in value; }
 }
-const $handle = (type, storage) => $record(new $Handle(type, storage));
+Object.defineProperty($Handle.prototype, "$writable", { value: Object.freeze({}) });
+const $handle = (type, storage) => new $Handle(type, storage);
 const $store = handle => $Handle.storage(handle);
 Object.assign($sys, {
     newMap: () => $handle("StringMap", new Map()),

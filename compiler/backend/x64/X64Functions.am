@@ -57,10 +57,26 @@ function xConstant(c, f) {
     xMark(c, known);
     push(c.lines, "5dc3"); // pop rbp, ret
 }
+// The arguments of a constructor are on the stack in order.
+function xRecord(c, f) {
+    let layout = f.name;
+    let i = 0;
+    while (i < len(f.params)) {
+        const field = f.params[i];
+        layout = layout + "\t" + field.name + " ";
+        if (field.writable) { layout = layout + field.ty; }
+        i = i + 1;
+    }
+    xMark(c, "fn_" + f.name);
+    push(c.lines, "55"); // push rbp
+    xString(c, "record", layout);
+    push(c.lines, "5dc3"); // pop rbp, ret
+}
 function xFunction(c, f) {
     while (len(c.slots) > 0) { pop(c.slots); }
     while (len(c.resumes) > 0) { pop(c.resumes); }
     if (f.kind == "constant") { xConstant(c, f); return; }
+    if (f.kind == "record") { xRecord(c, f); return; }
     const native = find(c.natives, f.name);
     const compiled = native != false && !native.inlineOnly;
     if (compiled) { xNativeFunction(c, native); }
@@ -73,17 +89,7 @@ function xFunction(c, f) {
         i = i - 1;
         xSlot(c, "store", f.params[i].name);
     }
-    if (f.kind == "record") {
-        xString(c, "record", f.name);
-        while (i < len(f.params)) {
-            const field = f.params[i];
-            xSlot(c, "load", field.name);
-            let ty = field.ty;
-            if (!field.writable) { ty = ""; }
-            xString(c, "define", field.name + " " + ty);
-            i = i + 1;
-        }
-    } else { xAlgorithm(c, f); }
+    xAlgorithm(c, f);
     xOp(c, "leave");
     push(c.lines, "5dc3"); // pop rbp, ret
 }
