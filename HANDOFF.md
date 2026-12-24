@@ -89,7 +89,7 @@ Make clear, familiar code useful for real programs. Let developers add explicit 
 
 ## Active base and integration
 
-Continue from `feature/self-hosted-compiler`. On 2026-12-24 every other branch was compared with it. All were already contained in it except `cleanup/repo-layout`, whose four commits are an earlier copy of the ones replayed as `cleanup/layout-on-0.1`. It adds nothing and can be deleted with the rest. The work of 2026-12-21 to 2026-12-24 is on `feature/native-string-building`, which continues from 36919a1 in a straight line.
+Continue from `feature/self-hosted-compiler`. On 2026-12-24 every other branch was compared with it. All were already contained in it except `cleanup/repo-layout`, whose four commits are an earlier copy of the ones replayed as `cleanup/layout-on-0.1`. It added nothing. The merged branches were then deleted on GitHub, which keeps `main` and `feature/self-hosted-compiler`.
 
 [Merge aa9a635](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/aa9a635df0f34287004a0fcb428ae1bcb664acd5) integrates `feature/nearby-pairs` at 0954d16 with the compiler work through 7c5fb8b. The four commits in `cleanup/layout-on-0.1` already descended from ee871c0 and were fast-forwarded through f1ec6d4. Use the role-based [repository layout](README.md#repository-layout). The interpreter is available at [7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). Its tests belong to the historical interpreter. The active Rust code is the bootstrap seed, lexer and optional Rust-emitting tooling.
 
@@ -221,7 +221,9 @@ The register and packed-comparison experiments are now implemented on Linux. Nod
 
 ### Verification
 
-**Local check of 63d09ed on 2026-12-24.** `tests/ci.sh` passed with packaging in clean clones, in a container with Ubuntu 24.04 and no network, on Node 22 and on Node 24. Each run passed 266 compiler tests and 98 SDK integration tests with no skips. Another 6,000 fuzzed programs (seeds 2000 to 2239) had no mismatch. GitHub Actions has not run these commits yet.
+**Local checks on 2026-12-24.** At 22efcc9, `tests/ci.sh` passed as described below on Node 22 and on Node 24, with 274 compiler tests, 105 SDK integration tests and no skips. Another 4,000 fuzzed programs (seeds 4000 to 4159) had no mismatch.
+
+At 63d09ed, `tests/ci.sh` passed with packaging in clean clones, in a container with Ubuntu 24.04 and no network, on Node 22 and on Node 24. Each run passed 266 compiler tests and 98 SDK integration tests with no skips. Another 6,000 fuzzed programs (seeds 2000 to 2239) had no mismatch. These are local results. Check GitHub Actions for each push separately.
 
 **v0.1.0 release check.** [GitHub Actions](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/runs/50820984032) passed on Node 22 and 24. The local run passed 207 compiler tests and 61 SDK integration tests with no skips. The release ZIP's SHA-256 matched the CI artifact. From that archive, both checksum lists passed, `REVISION` matched the tag, all 16 standard tests passed and a rebuilt native compiler matched the bundled `amc` byte for byte.
 
