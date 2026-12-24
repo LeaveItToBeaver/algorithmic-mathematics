@@ -55,7 +55,18 @@ static double power(double x,double y) {
     if (isnan(y) || (abs(x)==1 && isinf(y))) return numeric_limits<double>::quiet_NaN();
     return pow(x,y);
 }
+// The bits of an int in two's complement. A 64-bit word holds every result.
+static double bits(char op, double x, double y) {
+    const auto a=static_cast<int64_t>(integer(x)), b=static_cast<int64_t>(integer(y));
+    if (op=='&') return double(a&b);
+    if (op=='|') return integer(double(a|b));
+    if (op=='x') return integer(double(a^b));
+    if (b<0 || b>63) fail("shift count must be 0 to 63");
+    if (op=='>') return double(a>>b);
+    return integer(ldexp(double(a),int(b)));
+}
 static Value binary(string_view op, const Value& a, const Value& b, bool checked) {
+    if (op=="&" || op=="|" || op=="xor" || op=="<<" || op==">>") return bits(op[0],num(a),num(b));
     if (op=="==") return equal(a,b);
     if (op=="!=") return !equal(a,b);
     if (holds_alternative<String>(a)) {
@@ -115,6 +126,7 @@ static bool numbers(const char* op, bool checked) {
     if (!a || !b) return false;
     const double x=*a, y=*b;
     Value result;
+    if (*op!='=' && op[0]==op[1]) return false; // << and >>
     switch (*op) {
     case '<': result=op[1] ? x<=y : x<y; break;
     case '>': result=op[1] ? x>=y : x>y; break;
@@ -359,6 +371,15 @@ void rt_literal(const char* raw) {
     if (it==cache.end()) it=cache.emplace(raw,literal(raw)).first;
     give(it->second);
 }
+// Constants outside functions, by the address of their names.
+static unordered_map<const char*,Value> constants;
+int rt_constant(const char* name) {
+    auto it=constants.find(name);
+    if (it==constants.end()) return 0;
+    give(it->second);
+    return 1;
+}
+void rt_keep(const char* name) { constants.emplace(name,top()); }
 void rt_binary(const char* op) {
     if (numbers(op,false) || strings(op)) return;
     auto b=take(), a=take(); give(binary(op,a,b,false));
@@ -396,6 +417,7 @@ void rt_checked(const char* op) {
 }
 void rt_unary(const char* op) {
     if (*op=='!') give(!boolean(take()));
+    else if (*op=='~') give(integer(-1-integer(num(take()))));
     else give(-num(take()));
 }
 void rt_check(const char* type) {

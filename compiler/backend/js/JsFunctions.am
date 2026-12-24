@@ -26,6 +26,10 @@ function jsFunction(f, mode): string {
         return head + " {\nreturn $record({$type:" + quote(f.name)
             + ",$writable:{" + join(types, ",") + "}," + join(fields, ",") + "});\n}\n";
     }
+    if (f.kind == "constant") {
+        const kept = "$constant_" + f.name;
+        return "let " + kept + ";\n" + head + "{ return " + kept + " ??= " + js(f.body[0].args[0]) + "; }\n";
+    }
     let scan = f.scan;
     if (mode == "probe") { scan = ""; }
     if (f.kind != "algorithm") { return head + jsBody(f, f.body, scan); }
@@ -49,22 +53,27 @@ function jsFunction(f, mode): string {
         + ",variants:[" + join(variants, ",") + "]});\n"
         + dispatch;
 }
+// An exported function checks what JavaScript passes to it.
+function jsExternal(f, id): string {
+    const args = list();
+    let j = 0;
+    while (j < len(f.params)) {
+        push(args, quote(f.params[j].ty));
+        j = j + 1;
+    }
+    let options = "";
+    if (fallible(f.ty)) { options = ",\"result\""; }
+    else if (!primitive(f.ty)) { options = ",true"; }
+    return "$external(am_" + id + ",[" + join(args, ",") + "]" + options + ")";
+}
 function jsLibrary(program): string {
     const names = list();
     let i = 0;
     while (i < len(program.exports)) {
         const id = program.exports[i];
         const f = find(program.functions, id);
-        const args = list();
-        let j = 0;
-        while (j < len(f.params)) {
-            push(args, quote(f.params[j].ty));
-            j = j + 1;
-        }
-        let options = "";
-        if (fallible(f.ty)) { options = ",\"result\""; }
-        else if (!primitive(f.ty)) { options = ",true"; }
-        push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "]" + options + ")");
+        if (f.kind == "constant") { push(names, "[" + quote(id) + "]:$leave(am_" + id + "())"); }
+        else { push(names, "[" + quote(id) + "]:" + jsExternal(f, id)); }
         i = i + 1;
     }
     return "module.exports = {" + join(names, ",") + "};";

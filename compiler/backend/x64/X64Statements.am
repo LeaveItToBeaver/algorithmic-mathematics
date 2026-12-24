@@ -47,7 +47,7 @@ function xFor(c, item, exitLabel) {
     let enter = "";
     if (forLoopEligible(item)) {
         shape = forLoopShape(item, forLoopData(item, data), index);
-        enter = xIntegerLoop(c, shape[0], shape[1], start, end);
+        enter = xIntegerLoop(c, shape[0], shape[1], shape[2], start, end);
     }
     xMark(c, start);
     xSlot(c, "load", index);
@@ -60,14 +60,28 @@ function xFor(c, item, exitLabel) {
     xSlot(c, "load", index);
     xOp(c, "at");
     xSlot(c, "store", item.value);
-    xBlock(c, item.args[1], exitLabel);
-    if (len(shape) > 0) { xResumeHere(c, shape[1][len(shape[1]) - 1]); }
+    const next = xLabel(c);
+    xLoopBody(c, item.args[1], exitLabel, end, next);
+    xMark(c, next);
+    if (len(shape) > 0) { xResumeHere(c, shape[2][0]); }
     xSlot(c, "load", index);
     xInt(c, "box_i64", 1);
     xString(c, "checked", "+");
     xSlot(c, "store", index);
     xLoopAgain(c, enter, start);
     xMark(c, end);
+}
+// The labels where a break and a continue of the innermost loop go.
+function xExit(exits, kind): string {
+    if (kind == "break") { return exits[len(exits) - 2]; }
+    return exits[len(exits) - 1];
+}
+function xLoopBody(c, body, exitLabel, end, next) {
+    push(c.exits, end);
+    push(c.exits, next);
+    xBlock(c, body, exitLabel);
+    pop(c.exits);
+    pop(c.exits);
 }
 function xStatement(c, item, exitLabel) {
     const k = item.kind;
@@ -87,13 +101,20 @@ function xStatement(c, item, exitLabel) {
         let start = xFindResume(c, item);
         if (start == "") { start = xLabel(c); }
         const end = xLabel(c);
-        const enter = xIntegerLoop(c, a[0], a[1], start, end);
+        const enter = xIntegerLoop(c, a[0], a[1], a[2], start, end);
+        const next = xLabel(c);
         xMark(c, start);
         xExpr(c, a[0]);
         xBranch(c, end, false);
-        xBlock(c, a[1], exitLabel);
+        xLoopBody(c, a[1], exitLabel, end, next);
+        xMark(c, next);
+        xBlock(c, a[2], exitLabel);
         xLoopAgain(c, enter, start);
         xMark(c, end);
+    } else if (k == "scope") {
+        xBlock(c, a[0], exitLabel);
+    } else if (k == "break" || k == "continue") {
+        xJump(c, "e9", xExit(c.exits, k));
     } else if (k == "for") {
         xFor(c, item, exitLabel);
     } else if (k == "set") {

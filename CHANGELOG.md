@@ -4,6 +4,15 @@
 
 The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the compiler branch. The current published preview is still v0.1.0.
 
+### Toward a game engine (0.4)
+
+- [The roadmap](docs/ROADMAP.md) lists everything a game engine needs. All of it is to be written in AMLang, down to the kernel.
+- `break`, `continue`, counting loops, bare blocks and `test ? yes : no`. All of them run in native loops on Linux.
+- `&`, `|`, `xor`, `~`, `<<` and `>>` on every `int`. A shift that leaves the range fails instead of wrapping.
+- Hexadecimal and binary literals, `1_000_000`, `1e-3` and text with values in it, `` `score ${n}` ``.
+- Constants outside functions, which modules can export.
+- `import game.world.Map` finds modules in folders.
+
 ### Safer libraries (0.2)
 
 - Ordinary functions can return `Result<T, E>` using `Ok` and `Err`. Callers must match both outcomes or forward the same type. Numbers, Fs and Ranking have tagged interfaces alongside the earlier record APIs. Node receives a frozen object containing only the active payload.

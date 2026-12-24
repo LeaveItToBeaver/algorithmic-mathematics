@@ -6,7 +6,8 @@
 // checked code, for the current function.
 // natives lists the functions with native code. loops pairs the entry label of
 // each region with the number the runtime knows it by.
-record XCode(lines: Array, slots: Array, functions: Array, resumes: Array, natives: Array, loops: Array, let serial: int);
+// exits holds the labels a break and a continue jump to, innermost last.
+record XCode(lines: Array, slots: Array, functions: Array, resumes: Array, natives: Array, loops: Array, exits: Array, let serial: int);
 
 function xLabel(c): string { c.serial = c.serial + 1; return "." + text(c.serial); }
 function xMark(c, label) { push(c.lines, ":" + label); }

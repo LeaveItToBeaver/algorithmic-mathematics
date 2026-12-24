@@ -4,6 +4,20 @@
 
 ## Active milestone
 
+**0.4, the language feels complete, is in progress on `feature/language-core`.** The owner decided on 2026-12-24 that everything above the kernel is written in AMLang: no C++, and no graphics, sound or engine library that is not ours. [The roadmap](docs/ROADMAP.md) lists everything that takes, with an order of work. Continue from the first unmarked step there.
+
+### Control flow, bits, literals and constants · 2026-12-24
+
+**Problem.** Every search loop in the examples carried a flag instead of a `break`. Masks, hashes and colors had to be written with `%` and `/`. A named number had to be a function call or be repeated.
+
+**What shipped.** [Control flow](docs/compiler.md#bindings-and-control-flow), [bits and literals](docs/compiler.md#bits-and-literals), [constants outside functions](docs/compiler.md#constants-outside-functions) and [modules in folders](docs/compiler.md#modules). All of it runs on Node, on Linux and in the Rust emitter. Counting loops, `break`, `continue`, `? :` and bits stay in native loops.
+
+**Evidence.** [language.am](tests/language.am) runs each construct next to a twin that hides its types. [language.test.cjs](tests/language.test.cjs) checks what is refused and what fails, on both targets. The fuzzer now writes all of it, and 7,250 programs had no mismatch. It missed two planted bugs, a shift that loses bits without leaving the range and `xor` below the least int. Both now have tests of their own.
+
+**Limits.** The compiler's own sources cannot use any of this until the Rust seed is replaced.
+
+### 0.2 and 0.3
+
 **0.2 and 0.3 are complete as development milestones on `feature/self-hosted-compiler`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
 
 ### 0.2 evidence

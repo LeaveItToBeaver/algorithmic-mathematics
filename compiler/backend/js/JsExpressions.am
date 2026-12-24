@@ -92,7 +92,14 @@ function jsValue(e, direct): string {
         }
         return code + jsValue(a[i], direct) + ")";
     }
+    if (k == "unary" && v == "~") { return "$int(-1-" + jsValue(a[0], direct) + ")"; }
     if (k == "unary") { return "(" + v + jsValue(a[0], direct) + ")"; }
+    if (k == "binary" && bitwise(v)) {
+        const names = list("&", "$and", "|", "$or", "xor", "$xor", "<<", "$shl", ">>", "$shr");
+        let n = 0;
+        while (names[n] != v) { n = n + 2; }
+        return names[n + 1] + "(" + jsArgs(a, direct) + ")";
+    }
     if (k == "binary") {
         let op = v;
         if (v == "==" || v == "!=") { op = v + "="; }

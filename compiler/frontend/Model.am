@@ -5,14 +5,27 @@ record Fn(path: string, offset: uint, name: string, kind: string, params: Array,
 record Alternative(name: string, guard: Expr, body: Array);
 record Program(functions: Array, exports: Array, let entry: string);
 record Binding(name: string, ty: string, writable: boolean);
-record Signature(name: string, params: Array, ty: string, kind: string);
+// origin says where a constant was declared and is false for everything else.
+record Signature(name: string, params: Array, ty: string, kind: string, origin: Any);
 record Block(nodes: Array, returns: boolean);
 record Module(name: string, exports: Array, let ready: boolean);
 record Link(name: string, target: string);
 // scratch holds the bindings an algorithm body allocated itself, by identity.
+// A module's declarations and files, so that a declaration can be read again
+// from anywhere. Nothing here refers back to a parser or to the world itself.
+record Source(path: string, text: string, tokens: Array);
+record Home(let prefix: string, defs: Array, uses: Array, files: Array);
+// root is the path of the program. Modules in folders are found from there.
+record World(homes: Array, root: string);
 record Parser(
     path: string, source: string, tokens: Array, let pos: uint,
     defs: Array, let locals: Array, let checking: boolean, let math: boolean,
     let output: string, let prefix: string, uses: Array, let pure: boolean,
-    let scratch: Array
+    let scratch: Array, world: World, home: int, file: int, let loops: int
 );
+function parserAt(world, home, file, start): Parser {
+    const owner = world.homes[home];
+    const input = owner.files[file];
+    return Parser(input.path, input.text, input.tokens, start, owner.defs, list(),
+        true, false, "Any", owner.prefix, owner.uses, false, list(), world, home, file, 0);
+}

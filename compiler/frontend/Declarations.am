@@ -24,7 +24,7 @@ function recordDef(p): Fn {
     expect(p, "(");
     const fields = parameters(p, true);
     expect(p, ";");
-    declare(p, Signature(id, fields, id, "struct"));
+    declare(p, Signature(id, fields, id, "struct", false));
     return Fn(p.path, start, p.prefix + id, "record", fields, id, list(), list(), list(), list(), "");
 }
 
@@ -61,8 +61,9 @@ function functionDef(p): Fn {
     const start = position(p);
     if (eat(p, "test")) {
         const testName = name(p);
-        declare(p, Signature(testName, list(), "Unit", "test"));
+        declare(p, Signature(testName, list(), "Unit", "test", false));
         p.output = "Unit";
+        p.loops = 0;
         p.math = false;
         return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list(), "");
     }
@@ -80,7 +81,7 @@ function functionDef(p): Fn {
     }
     let callable = "fn";
     if (adaptive) { callable = "algorithm"; }
-    declare(p, Signature(id, params, ty, callable));
+    declare(p, Signature(id, params, ty, callable, false));
     let kind = "function";
     if (adaptive) {
         kind = "algorithm";
@@ -100,6 +101,7 @@ function functionDef(p): Fn {
         i = i + 1;
     }
     p.output = ty;
+    p.loops = 0;
     p.math = math;
     p.pure = adaptive;
     const before = contracts(p, "requires");

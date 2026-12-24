@@ -2,8 +2,17 @@
 function pass(p, program) {
     while (peek(p) != "") {
         if (eat(p, "record")) { push(program.functions, recordDef(p)); }
+        else if (eat(p, "const")) { constantDef(p, program); }
         else { push(program.functions, functionDef(p)); }
     }
+}
+// Tokenize a file of a module and start reading it.
+function addFile(world, home, path, contents): Parser {
+    const files = world.homes[home].files;
+    push(files, Source(path, contents, lex(path, contents)));
+    const p = parserAt(world, home, len(files) - 1, 0);
+    p.checking = false;
+    return p;
 }
 // A part has its own source locations and cursor. All parts of one module
 // share declarations, imports and the module prefix, including forward calls.
@@ -24,8 +33,7 @@ function checkParts(root, program) {
         expect(root, ";");
         const file = sibling(root.path, relative + ".am");
         const contents = read(file);
-        const child = Parser(file, contents, lex(file, contents), 0, root.defs, list(),
-            false, false, "Any", root.prefix, root.uses, false, list());
+        const child = addFile(root.world, root.home, file, contents);
         if (contains(list("module", "part", "import", "use", "export"), peek(child))) {
             error(child, "put the module header and part declarations in the root file");
         }
@@ -48,19 +56,37 @@ function checkParts(root, program) {
     }
 }
 
-// Modules are sibling files. Resolve each once per build, before the two passes.
-// A module's private declarations get a prefix containing '$', outside source syntax.
-function dependency(path, id, modules, program) {
+// import Motion finds Motion.am next to the importing file. import game.Map as M
+// finds game/Map.am from the folder of the program, wherever it is imported.
+// Either way a module has one identity, its folders and name joined by '$',
+// which is outside source syntax and prefixes its declarations.
+function spelled(id, mark): string {
+    let out = "";
+    let i = 0;
+    while (i < len(id)) {
+        if (id[i] == "$") { out = out + mark; }
+        else { out = out + id[i]; }
+        i = i + 1;
+    }
+    return out;
+}
+// The folders of an identity, with the '$' that ends them.
+function folderOf(id): string {
+    let i = len(id);
+    while (i > 0 && id[i - 1] != "$") { i = i - 1; }
+    return slice(id, 0, i);
+}
+function dependency(world, path, id, modules, program) {
     const known = find(modules, id);
     if (known != false) {
-        if (!known.ready) { fail(path + ": circular import of " + id); }
+        if (!known.ready) { fail(path + ": circular import of " + spelled(id, ".")); }
         return known;
     }
-    let file = sibling(path, id + ".am");
+    let file = sibling(world.root, spelled(id, "/") + ".am");
     if (slice(id, 0, 4) == "std$") {
         file = sibling(arg(2), slice(id, 4, len(id)) + ".am");
     }
-    return unit(file, read(file), id, modules, program);
+    return unit(world, file, read(file), id, modules, program);
 }
 
 function header(p, modules, program) {
@@ -68,15 +94,16 @@ function header(p, modules, program) {
     const exports = list();
     while (contains(list("import", "use", "export"), peek(p))) {
         if (eat(p, "import")) {
-            let id = name(p);
-            let alias = id;
-            if (id == "std" && eat(p, ".")) {
+            let alias = name(p);
+            let id = folderOf(slice(p.prefix, 0, len(p.prefix) - 1)) + alias;
+            if (peek(p) == ".") { id = alias; }
+            while (eat(p, ".")) {
                 alias = name(p);
-                id = "std$" + alias;
+                id = id + "$" + alias;
             }
             if (eat(p, "as")) { alias = name(p); }
             if (find(imports, alias) != false) { error(p, "duplicate import " + alias); }
-            const dep = dependency(p.path, id, modules, program);
+            const dep = dependency(p.world, p.path, id, modules, program);
             let index = 0;
             while (index < len(dep.exports)) {
                 const member = dep.exports[index];
@@ -112,14 +139,21 @@ function header(p, modules, program) {
     }
     return exports;
 }
-function unit(path, source, requested, modules, program) {
-    const p = Parser(path, source, lex(path, source), 0, builtins(), list(), false, false, "Any", "", list(), false, list());
+function unit(world, path, source, requested, modules, program) {
+    push(world.homes, Home("", builtins(), list(), list()));
+    const p = addFile(world, len(world.homes) - 1, path, source);
     let id = "";
-    if (eat(p, "module")) { id = name(p); eat(p, ";"); }
+    if (eat(p, "module")) {
+        id = name(p);
+        while (eat(p, ".")) { id = id + "$" + name(p); }
+        eat(p, ";");
+    }
     if (requested != "") {
         if (slice(requested, 0, 4) == "std$") { id = "std$" + id; }
-        if (id != requested) { error(p, "expected module " + requested); }
+        if (id != requested) { error(p, "expected module " + spelled(requested, ".")); }
         p.prefix = id + "$";
+        const owner = world.homes[p.home];
+        owner.prefix = p.prefix;
     }
     if (slice(id, 0, 4) == "std$" || (id != "" && arg(2) != ""
         && sibling(path, id + ".am") == sibling(arg(2), id + ".am"))) {

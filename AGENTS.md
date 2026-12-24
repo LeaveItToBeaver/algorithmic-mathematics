@@ -10,6 +10,7 @@ These are the owner's decisions. Weigh proposals against them.
 
 - AMLang should eventually build and bootstrap itself with no other language in the stack. Retire dependencies in this order: replace the Rust seed with a committed AMLang stage0; port the Node tooling in tools/ to AMLang; replace the C++ runtime in runtime/linux with AMLang, which requires a low-level tier (bytes, system calls, unboxed numbers, explicit memory). JavaScript can remain an output target after Node stops being a build dependency. Keep Node in CI as a cross-checking oracle until the AMLang replacements have their own coverage.
 - Keep the host-primitive layer (compiler/frontend/System.am, runtime/node/system.cjs, runtime/linux/*.hpp) as small as possible, because every primitive is implemented twice and must eventually be rewritten in AMLang. Put policy, parsing and validation in std/*.am.
+- No C++ in the finished stack, and no third-party graphics, sound or engine library. The window client, rasterizer, decoders, mixer and engine are written in AMLang. The kernel's system calls and the processor are the only boundaries. If something is missing, build it. [The roadmap](docs/ROADMAP.md) lists all of it. Mark items there as they land.
 - A game engine is the long-term workload that drives features and performance work. Start small (a terminal game), then a headless simulation, then a window.
 - Every significant language feature should solve a problem hit while writing real AMLang. Record the problem in the commit or handoff.
 
@@ -88,6 +89,14 @@ Keep public policy in std/*.am. When adding a host primitive, update compiler/fr
 - On Node, typed snapshots stay unfrozen inside AMLang, because V8 reads frozen arrays several times slower. Every value leaving a library must pass through `$leave`, which freezes it or hands out a frozen copy. Tests in tests/stdlib.test.cjs check each kind of result.
 - The ranking selector is in std/Ranking.am and std/RankingHeap.am. Keep new input distributions in benchmarks/ranking.cjs and benchmark against the specialized baseline as well as full sorting.
 
+
+## Language core handoff
+
+- The compiler's own sources stay in the seed subset: no `for`, `break`, `continue`, `? :`, bit operators, `+=`, constants outside functions or backquoted text. `node am.cjs bootstrap` tells you.
+- A `while` node has three arguments: condition, body and steps. The steps of a counting loop run after the body and after `continue`. Every walk over statements must visit all three, and `scope`, whose only argument is a list.
+- A bitwise result is exact on 53 bits. `xor` with a small literal can still reach -2^53, so its range check stays. Shifts fail outside 0 to 63.
+- A constant is read again from its own file when something first needs it. `World`, `Home` and `Source` hold what that takes. Never let them refer to a parser or a declaration, because the Linux runtime rejects a cycle.
+- Extend [language.am](tests/language.am) with each construct and a checked twin, and [language.test.cjs](tests/language.test.cjs) with what must be refused. Set `AMLANG_SDK` to run both on Linux. Teach [the fuzzer](tests/fuzz-regions.py) anything a native loop can contain.
 
 ## Game and simulation handoff
 

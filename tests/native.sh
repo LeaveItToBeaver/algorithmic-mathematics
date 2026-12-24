@@ -103,6 +103,12 @@ am test "$root/tests/native-functions.am"
 am test "$root/tests/native-text.am"
 am test "$root/tests/native-records.am"
 am test "$root/tests/native-build.am"
+am test "$root/tests/language.am"
+# Counting loops with break, continue and bits are native. Only the twins that
+# hide their types stay checked.
+am loops "$root/tests/language.am" > language.loops
+start=$(grep -n '^function churn(' "$root/tests/language.am" | cut -d: -f1)
+[ "$(awk -F: -v a="$start" '$2>a && $2<a+13 && /: native integer loop$/' language.loops | wc -l)" = 2 ]
 # Operators on values whose types are only known at run time.
 if command -v node >/dev/null 2>&1; then
     am run "$root/tests/operators.am" > operators.native

@@ -7,7 +7,7 @@ import random, subprocess, sys, os, collections, concurrent.futures as cf
 SDK=sys.argv[1]; AM=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','am.cjs'); OUT=sys.argv[4]
 M=9007199254740991
 class G:
-    def __init__(s,r): s.r=r; s.n=0; s.ctr=[]; s.depth=0; s.calls=[]; s.writers=[]; s.reals=[]; s.flags=[]; s.bufs=['a','b','p.f']; s.pure=False; s.texts=['s0','s1']
+    def __init__(s,r): s.r=r; s.n=0; s.ctr=[]; s.depth=0; s.calls=[]; s.writers=[]; s.reals=[]; s.flags=[]; s.bufs=['a','b','p.f']; s.pure=False; s.texts=['s0','s1']; s.jumps=[]
     def lit(s):
         r=s.r
         return str(r.choice([0,1,2,3,5,7,10,64]) if r.random()<.93 else r.choice([97,1000003,4294967295,2147483648,1073741824,9007199254740991]))
@@ -32,8 +32,18 @@ class G:
         if k<.30: return '(-%s)'%s.ex(d+1)
         if k<.35: return 'whole(%s(%s, %s))'%(r.choice(['min','max']),s.ex(d+1),s.ex(d+1)) if s.calls else s.rd()
         if k<.41 and s.calls: return s.call(d+1)
+        if k<.44: return '(%s ? %s : %s)'%(s.cond(1),s.ex(d+1),s.ex(d+1))
+        if k<.51: return s.bits(d)
         if k<.55: return '(%s %% %s)'%(s.ex(d+1), r.choice(['2','8','7','1000003','97','(%s + 11)'%s.rd(),'(-5)']))
         return '((%s %s %s) %% %s)'%(s.ex(d+1),r.choice('++--*'),s.ex(d+1),r.choice(['97','1009'])) if r.random()<.85 else '(%s %s %s)'%(s.ex(d+1),r.choice('++--*'),s.ex(d+1))
+    # A shift is checked like a product, and its count is sometimes out of range.
+    def bits(s,d):
+        r=s.r; k=r.random(); n=r.choice(['1','2','3','7','20','40','63']) if r.random()<.93 else r.choice(['64','(-1)','(%s %% 9)'%s.rd(),s.rd()])
+        if k<.1: return '~%s'%s.ex(d+1)
+        if k<.35: return '(%s >> %s)'%(s.ex(d+1),n)
+        if k<.5: return '((%s & %s) << %s)'%(s.ex(d+1),r.choice(['7','255','65535']),r.choice(['0','1','3','8','30','36']))
+        if k<.52: return '(%s << %s)'%(s.ex(d+1),n)
+        return '(%s %s %s)'%(s.ex(d+1),r.choice(['&','&','|','xor']),s.ex(d+1))
     # Helpers take (int, int), (IntBuffer, int), (number) or (boolean, int).
     def call(s,d,want='int'):
         r=s.r; fs=[f for f in s.calls if f[2]==want]
@@ -54,6 +64,7 @@ class G:
         if k<.62: return '%s(%s, %s)'%(r.choice(['min','max']),s.re(d+1),s.re(d+1))
         if k<.68: return '(-%s)'%s.re(d+1)
         if k<.75 and s.calls: return s.call(d+1,'number')
+        if k<.79: return '(%s ? %s : %s)'%(s.cond(1),s.re(d+1),s.re(d+1))
         return '(%s %s %s)'%(s.re(d+1),r.choice('+-*/%'),s.re(d+1))
     # A helper of each shape: one expression, branches, a loop, recursion.
     def helper(s,k):
@@ -197,6 +208,9 @@ class G:
     def st(s,ind):
         r=s.r;k=r.random();p='    '*ind
         if s.pure and .36<=k<.64: k*=.5
+        # continue would skip the last line of a while loop, which counts.
+        if s.jumps and r.random()<.07: return ['%sif (%s) { %s%s; }'%(p,s.cond(),'%s = %s; '%(r.choice(s.outer),s.ex(1)) if r.random()<.4 else '',r.choice(['break']+(['continue']*2 if s.jumps[-1] else [])))]
+        if r.random()<.03: return [p+'{']+s.block(ind+1,2)+[p+'}']
         if not s.pure and r.random()<.14: return [p+s.write()]
         if not s.pure and r.random()<.12:
             a=r.choice(['m','n'])
@@ -242,12 +256,21 @@ class G:
             out=['%sfor (const c%d of %s) {'%(p,s.n,s.r.choice(s.texts)),'%s    if (c%d %s %s) { y += 1; }'%(p,s.n,s.r.choice(['==','<','!=']),s.unit()),'%s    %s = c%d;'%(p,s.r.choice(['c','d']),s.n)]+s.block(ind+1,s.r.randint(1,3))+[p+'}']
         elif s.r.random()<.2 and not nested and not s.pure:
             v=s.fresh(); s.vars.append(v)
+            s.jumps.append(True)
             out=['%sfor (const %s of xs) {'%(p,v)]+s.block(ind+1,s.r.randint(1,4))+[p+'}']
+            s.jumps.pop()
             s.vars.remove(v)
         else:
             s.ctr.append(c)
             lim=s.r.choice(['4','6','4' if s.pure else 'len(xs)','4','5'])
-            out=['%slet %s = 0;'%(p,c),'%swhile (%s < %s) {'%(p,c,lim)]+s.block(ind+1,s.r.randint(1,4))+['%s    %s += 1;'%(p,c),p+'}']
+            if s.r.random()<.5:
+                s.jumps.append(True); head='let %s = 0'%c; step='%s += 1'%c
+                if s.r.random()<.3: step+=', %s += %s'%(s.outer[0],s.ex(1))
+                out=['%sfor (%s; %s < %s; %s) {'%(p,head,c,lim,step)]+s.block(ind+1,s.r.randint(1,4))+[p+'}']
+            else:
+                s.jumps.append(False)
+                out=['%slet %s = 0;'%(p,c),'%swhile (%s < %s) {'%(p,c,lim)]+s.block(ind+1,s.r.randint(1,4))+['%s    %s += 1;'%(p,c),p+'}']
+            s.jumps.pop()
             s.ctr.remove(c)
         s.depth-=1
         return out

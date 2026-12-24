@@ -1,10 +1,10 @@
 // Emit statements and preserve contracts around each body.
 // Only bind backing arrays inside loops which cannot expose a handle,
 // resize it or change its identity. Preserve all bounds and value checks.
-function jsWhile(condition, body): string {
+function jsWhile(condition, body, steps): string {
     const plan = newIntegerLoop();
     let bindings = "";
-    if (integerLoop(plan, condition, body)) {
+    if (integerLoop(plan, condition, body, steps)) {
         let i = 0;
         while (i < len(plan.views)) {
             const view = plan.views[i];
@@ -15,7 +15,17 @@ function jsWhile(condition, body): string {
         }
     }
     const direct = bindings != "";
-    const loop = "while (" + jsValue(condition, direct) + ") " + jsLines(body, direct);
+    let head = "while (" + jsValue(condition, direct) + ") ";
+    if (len(steps) > 0) {
+        const parts = list();
+        let k = 0;
+        while (k < len(steps)) {
+            push(parts, jsChange(steps[k], direct));
+            k = k + 1;
+        }
+        head = "for (;" + jsValue(condition, direct) + ";" + join(parts, ",") + ") ";
+    }
+    const loop = head + jsLines(body, direct);
     if (direct) { return "{" + bindings + loop + "}"; }
     return loop;
 }
@@ -27,6 +37,18 @@ function jsCompound(index, write, direct): string {
     if (direct) { once = jsIndex(index); }
     return "{const v_$index = " + once + ";" + jsValue(write, direct) + ";}\n";
 }
+// Assign to a variable or a record field, as a JavaScript expression.
+function jsChange(item, direct): string {
+    const a = item.args;
+    const id = "v_" + item.value;
+    if (item.kind == "assign") { return id + " = " + jsValue(a[0], direct); }
+    // The front end resolved the record type, found the field writable and
+    // checked the value. A scalar cannot create a cycle.
+    if (contains(list("Z", "N", "R", "Number", "Bool", "String"), item.ty)) {
+        return id + ".am_" + a[0] + " = " + js(a[1]);
+    }
+    return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ")";
+}
 function jsLine(item, direct): string {
     const a = item.args;
     const k = item.kind;
@@ -36,26 +58,22 @@ function jsLine(item, direct): string {
         if (len(a[2]) > 0) { line = line + "else " + jsLines(a[2], direct); }
         return line;
     }
-    if (k == "while") { return jsWhile(a[0], a[1]); }
+    if (k == "while") { return jsWhile(a[0], a[1], a[2]); }
+    if (k == "scope") { return jsLines(a[0], direct); }
+    if (k == "break" || k == "continue") { return k + ";\n"; }
     if (k == "for" && typedList(a[0].ty)) {
         // Snapshot length is stable. Evaluate the collection once, including in nested loops.
         return "for (let $xs=" + js(a[0]) + ",$i=0;$i<$xs.length;$i++){const " + id
             + "=$xs[$i];" + jsBlock(a[1]) + "}\n";
     }
     if (k == "for") { return "for (const " + id + " of $seq(" + js(a[0]) + ")) " + jsBlock(a[1]); }
-    // The front end resolved the record type, found the field writable and
-    // checked the value. A scalar cannot create a cycle.
-    if (k == "set" && contains(list("Z", "N", "R", "Number", "Bool", "String"), item.ty)) {
-        return id + ".am_" + a[0] + " = " + js(a[1]) + ";\n";
-    }
-    if (k == "set") { return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ");\n"; }
+    if (k == "set" || k == "assign") { return jsChange(item, direct) + ";\n"; }
     if (k == "eval" && a[0].kind == "letIn" && a[0].value == "$index") {
         return jsCompound(a[0].args[0], a[0].args[1], direct);
     }
     const rhs = jsValue(a[0], direct) + ";\n";
     if (k == "return") { return "return " + rhs; }
     if (k == "eval") { return rhs; }
-    if (k == "assign") { return id + " = " + rhs; }
     return k + " " + id + " = " + rhs;
 }
 function jsBlock(nodes): string { return jsLines(nodes, false); }

@@ -66,8 +66,31 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 
 - Define `function main() { ... }` as the entry point. Use `const` for a fixed binding and `let` for a variable you need to reassign. Initialize both when declaring them. Active bindings cannot be shadowed.
 - Write `if (condition) { ... } else { ... }`, `while (condition) { ... }`, and `for (const item of items) { ... }`. End simple statements with semicolons. Return values explicitly. Calls support recursion and forward references.
-- Conditions must be booleans. Logical operators short-circuit. Both `==` and `===` compare without coercion. Use `=` to assign. Local variables support `+=`, `-=`, `*=`, `/=` and `%=`. Use `^` for right-associative powers and `%` for remainder.
+- Count with `for (let i = 0; i < n; i += 1) { ... }`. The first part declares one or more variables that live in the loop, as in `let i = 0, j = 9`. The last part is one or more assignments separated by commas.
+- `break` leaves the innermost loop. `continue` starts its next pass, after the steps of a counting loop. A statement after either one is an error, because it could never run.
+- `{ ... }` on its own is a block with its own names. `let` and `const` can declare several names, separated by commas.
+- Conditions must be booleans. Logical operators short-circuit. Both `==` and `===` compare without coercion. `test ? yes : no` evaluates one side, and both sides need one type. Use `=` to assign.
+- Local variables support `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `<<=` and `>>=`. Use `^` for right-associative powers and `%` for remainder.
 - Source identifiers are ASCII. Strings support Unicode and the escapes `\n`, `\t`, `\r`, `\"` and `\\`. Indices, lengths and source columns count UTF-16 code units. A string loop iterates code points. Use `//` or nested `/* ... */` comments.
+- Backquotes make text with values in it: `` `score ${points * 2} for ${name}` ``. Each `${...}` holds an expression, which `text` turns into characters. Such text can span lines. Write `` \` `` and `\$` for the characters themselves.
+
+### Bits and literals
+
+- Write numbers as `1_000_000`, `0xff`, `0b1010`, `2.5` or `1e-3`. A literal without a point or an exponent is an `int`.
+- `a & b`, `a | b`, `a xor b` and `~a` work on every `int`, not only on 32 bits. Negative numbers act as two's complement with as many leading ones as needed, so `-1 & 0xff` is 255.
+- `a << n` multiplies by 2^n and fails if the result leaves the range of `int`. `a >> n` divides by 2^n and rounds down. The count must be 0 to 63. Mask before a shift to drop high bits, as in `(x & 0xffff) << 16`.
+- From loosest to tightest: `? :`, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `xor`, `&`, `<< >>`, `+ -`, `* / %`, unary `- ! ~`, `^`. Unlike in C, a comparison is looser than a mask, so `flags & 1 == 0` tests the bit.
+
+### Constants outside functions
+
+```am
+const WIDTH = 640;
+const HEIGHT: uint = WIDTH / 2 + 40;
+const TITLE = "Lantern Run";
+const PRIMES: Array<int> = [2, 3, 5, 7];
+```
+
+A constant holds a scalar or a typed array. Its value can use other constants, including later ones, and the calls allowed in [algorithms](adaptive.md#define-the-domain). Constants that depend on each other in a circle are an error. A scalar is copied to where it is used, so a named number costs nothing in a native loop. An array is built once, when something first reads it. List a constant after `export` to share it. Importers write `Config.WIDTH`, or `WIDTH` after `use Config.WIDTH`.
 
 ### Types and safety boundaries
 
@@ -184,6 +207,8 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.sum, Stats.maximum, Stats.countEqual` for unqualified calls. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](../examples/stats.am). The [adaptive guide](adaptive.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](adaptive.md#when-a-loop-becomes-an-index).
 
+`import Motion` reads `Motion.am` in the folder of the importing file. `import game.world.Map` reads `game/world/Map.am` starting from the folder of the program, wherever the import is written, and names it `Map`. That file starts with `module game.world.Map`.
+
 A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records may contain only read-only scalar and typed-array fields. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/notation/Main.am).
 
 ### Splitting a module across files
@@ -225,6 +250,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Builtins and private standard-library signatures | [Builtins.am](../compiler/frontend/Builtins.am), [System.am](../compiler/frontend/System.am) |
 | Shared strict type checks and module interfaces | [Strict.am](../compiler/analysis/Strict.am), [Interfaces.am](../compiler/frontend/Interfaces.am) |
 | Public modules and host primitives | [std](../std/README.md), [system.cjs](../runtime/node/system.cjs), [system.hpp](../runtime/linux/system.hpp), [collections.hpp](../runtime/linux/collections.hpp), [process.hpp](../runtime/linux/process.hpp) |
+| Number literals, text with values, constants outside functions | [Literals.am](../compiler/frontend/Literals.am), [Constants.am](../compiler/frontend/Constants.am) |
 | Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
 | Operator precedence, calls and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
 | Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |
@@ -260,10 +286,10 @@ A compiler rebuild reuses the SDK's native runtime and linker. Rebuilding those 
 
 ### Changing the compiler
 
-Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep the root and its parts in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
+Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep the root and its parts in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. It has no `for`, `break`, `continue`, `? :`, bit operators, compound assignment, constants outside functions or text with values, so the compiler's own sources cannot use them yet. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
 
 ```sh
 node am.cjs test
 ```
 
-This bootstraps from Rust and runs [the compiler suite](../tests/compiler.test.cjs) with [multi-file and distribution tests](../tests/parts.test.cjs) and [standard library checks](../tests/stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). See [build targets](targets.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
+This bootstraps from Rust and runs [the compiler suite](../tests/compiler.test.cjs) and [the language rules](../tests/language.test.cjs) with [multi-file and distribution tests](../tests/parts.test.cjs) and [standard library checks](../tests/stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). See [build targets](targets.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.

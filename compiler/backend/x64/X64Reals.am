@@ -20,6 +20,8 @@ function xLoopReal(c, plan, e, slow) {
     else if (e.kind == "check") {
         xLoopReal(c, plan, e.args[0], slow);
         if (e.ty == "R" && e.args[0].ty != "R") { xCheckFinite(c, slow); }
+    } else if (e.kind == "cases") {
+        xLoopChoice(c, plan, e, "real", slow, true);
     } else if (e.kind == "unary") {
         xLoopReal(c, plan, e.args[0], slow);
         push(c.lines, "66480f7ec0480fbaf83f66480f6ec0"); // movq rax,xmm0 / btc rax,63 / movq xmm0,rax

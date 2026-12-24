@@ -1,0 +1,117 @@
+// Number tokens and text with values in it, both turned into plain tokens, so
+// that nothing after the lexer needs to know about them.
+function digitValue(c: string): int {
+    const digits = "0123456789abcdefABCDEF";
+    let i = 0;
+    while (i < len(digits) && digits[i] != c) { i = i + 1; }
+    if (i == len(digits)) { return 99; }
+    if (i > 15) { return i - 6; }
+    return i;
+}
+function zeros(count): string {
+    let out = "";
+    let i = 0;
+    while (i < count) {
+        out = out + "0";
+        i = i + 1;
+    }
+    return out;
+}
+// Digits from i on, without the underscores that separate them.
+function digitRun(src, i): Array {
+    let out = "";
+    let at = i;
+    while (at < len(src) && (digit(src[at]) || (src[at] == "_" && at > i && at + 1 < len(src) && digit(src[at + 1])))) {
+        if (src[at] != "_") { out = out + src[at]; }
+        at = at + 1;
+    }
+    return list(out, at);
+}
+function radixToken(path, src, start, base): Array {
+    let i = start + 2;
+    let value = 0;
+    while (i < len(src) && (letter(src[i]) || digit(src[i]))) {
+        if (src[i] != "_") {
+            const d = digitValue(src[i]);
+            if (d >= base) { diagnostic(path, src, i, "invalid digit " + src[i] + " in base " + text(base)); }
+            if (value > (9007199254740991 - d) / base) { diagnostic(path, src, start, "literal is beyond the largest int"); }
+            value = value * base + d;
+        }
+        i = i + 1;
+    }
+    if (i == start + 2) { diagnostic(path, src, start, "expected digits"); }
+    return list(text(value), i);
+}
+// The number in plain decimal and where its token ends. A number with a point
+// or an exponent keeps a point, which marks its type.
+function numberToken(path, src, start): Array {
+    const prefix = slice(src, start, start + 2);
+    if (prefix == "0x") { return radixToken(path, src, start, 16); }
+    if (prefix == "0b") { return radixToken(path, src, start, 2); }
+    const whole = digitRun(src, start);
+    let i = whole[1];
+    if (src[start] == "0" && len(whole[0]) > 1) { diagnostic(path, src, start, "leading zero"); }
+    let fraction = "";
+    if (i + 1 < len(src) && src[i] == "." && digit(src[i + 1])) {
+        const run = digitRun(src, i + 1);
+        fraction = run[0];
+        i = run[1];
+    }
+    let power = i + 1;
+    let negative = false;
+    if (i + 1 < len(src) && (src[i + 1] == "-" || src[i + 1] == "+")) {
+        negative = src[i + 1] == "-";
+        power = i + 2;
+    }
+    if (i >= len(src) || (src[i] != "e" && src[i] != "E") || power >= len(src) || !digit(src[power])) {
+        if (fraction == "") { return list(whole[0], i); }
+        return list(whole[0] + "." + fraction, i);
+    }
+    const run = digitRun(src, power);
+    let exponent = 0;
+    let k = 0;
+    while (k < len(run[0]) && exponent < 1000) {
+        exponent = exponent * 10 + digitValue(run[0][k]);
+        k = k + 1;
+    }
+    if (exponent > 400) { diagnostic(path, src, start, "exponent is out of range"); }
+    if (negative) { exponent = -exponent; }
+    return list(shiftPoint(whole[0] + fraction, len(whole[0]) + exponent), run[1]);
+}
+function shiftPoint(digits, point): string {
+    if (point <= 0) { return "0." + zeros(-point) + digits; }
+    let shown = digits;
+    if (point >= len(digits)) { shown = digits + zeros(point - len(digits)) + ".0"; }
+    else { shown = slice(digits, 0, point) + "." + slice(digits, point, len(digits)); }
+    let i = 0;
+    while (shown[i] == "0" && shown[i + 1] != ".") { i = i + 1; }
+    return slice(shown, i, len(shown));
+}
+// The text of `score ${n}` from i to the next ${ or the closing quote. A hole
+// becomes + text(...) + between ordinary strings. Returns where to continue.
+function templateText(path, src, start, tokens): uint {
+    let i = start;
+    let out = "\"";
+    while (i < len(src) && src[i] != "`" && slice(src, i, i + 2) != "${") {
+        const c = src[i];
+        if (c == "\\") {
+            i = i + 1;
+            if (i == len(src) || !contains("\"\\nrt`$", src[i])) { diagnostic(path, src, i - 1, "unsupported escape"); }
+            if (src[i] == "`" || src[i] == "$") { out = out + src[i]; }
+            else { out = out + "\\" + src[i]; }
+        } else if (c == "\"") { out = out + "\\\""; }
+        else if (c == "\n") { out = out + "\\n"; }
+        else if (c != "\r") { out = out + c; }
+        i = i + 1;
+    }
+    if (i == len(src)) { diagnostic(path, src, start - 1, "unclosed text"); }
+    push(tokens, Token(out + "\"", start - 1));
+    if (src[i] == "`") {
+        push(tokens, Token(")", i));
+        return i + 1;
+    }
+    push(tokens, Token("+", i));
+    push(tokens, Token("text", i));
+    push(tokens, Token("(", i));
+    return i + 2;
+}

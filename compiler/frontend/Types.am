@@ -71,7 +71,7 @@ function runtimeType(p, ty): string {
     return p.prefix + ty;
 }
 function checked(p, value, target, where): Expr {
-    if (target == "Any" || value.ty == target) { return value; }
+    if (target == "Any" || value.ty == target || (target == "Z" && value.ty == "N")) { return value; }
     if (target == "List" && typedList(value.ty)) { return value; }
     if (typedList(target) && value.kind == "array") {
         const items = list();
@@ -99,6 +99,7 @@ function lookup(p, id) {
 }
 
 function integer(ty): boolean { return ty == "Z" || ty == "N"; }
+function bitwise(op): boolean { return contains(list("&", "|", "xor", "<<", ">>"), op); }
 function binary(p, left, op, right): Expr {
     if (op == "=" || op == "==" || op == "!=") {
         let compared = "==";
@@ -107,6 +108,10 @@ function binary(p, left, op, right): Expr {
     }
     if (op == "&&" || op == "||") {
         return Expr(left.offset, "binary", "Bool", op, list(checked(p, left, "Bool", op), checked(p, right, "Bool", op)));
+    }
+    if (bitwise(op)) {
+        const bits = list(checked(p, left, "Z", op), checked(p, right, "Z", op));
+        return Expr(left.offset, "binary", "Z", op, bits);
     }
     if (op == "+" && (left.ty == "Any" || right.ty == "Any")) {
         return Expr(left.offset, "binary", "Any", op, list(left, right));

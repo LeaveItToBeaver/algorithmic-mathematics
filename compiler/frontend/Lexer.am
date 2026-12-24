@@ -29,7 +29,10 @@ function letter(c: string): boolean {
 
 function lex(path: string, src: string): Array {
     const tokens = list();
-    const pairs = list("+=", "-=", "*=", "/=", "%=", "->", ":=", "==", "!=", "<=", ">=", "&&", "||");
+    const pairs = list("+=", "-=", "*=", "/=", "%=", "->", ":=", "==", "!=", "<=", ">=", "&&", "||",
+        "=>", "<<", "&=", "|=");
+    // The depth of braces inside each open ${ of a text.
+    const holes = list();
     let i = 0;
     const n = len(src);
     while (i < n) {
@@ -57,12 +60,22 @@ function lex(path: string, src: string): Array {
         } else if (letter(c)) {
             while (i < n && (letter(src[i]) || digit(src[i]))) { i = i + 1; }
         } else if (digit(c)) {
-            while (i < n && digit(src[i])) { i = i + 1; }
-            if (c == "0" && i > start + 1) { diagnostic(path, src, start, "leading zero"); }
-            if (i + 1 < n && src[i] == "." && digit(src[i + 1])) {
-                i = i + 1;
-                while (i < n && digit(src[i])) { i = i + 1; }
-            }
+            const number = numberToken(path, src, start);
+            push(tokens, Token(number[0], start));
+            emit = false;
+            i = number[1];
+        } else if (c == "`") {
+            push(tokens, Token("(", start));
+            i = templateText(path, src, i, tokens);
+            if (src[i - 1] != "`") { push(holes, 0); }
+            emit = false;
+        } else if (c == "}" && len(holes) > 0 && holes[len(holes) - 1] == 0) {
+            pop(holes);
+            push(tokens, Token(")", start));
+            push(tokens, Token("+", start));
+            i = templateText(path, src, i, tokens);
+            if (src[i - 1] != "`") { push(holes, 0); }
+            emit = false;
         } else if (c == "\"") {
             while (i < n && src[i] != "\"") {
                 if (src[i] == "\\") {
@@ -88,9 +101,11 @@ function lex(path: string, src: string): Array {
             emit = false;
         } else if (contains(pairs, pair)) {
             i = i + 1;
-        } else if (!contains("@(){}[],;.:+-*/%^!=<>", c)) {
+            if (pair == "<<" && i < n && src[i] == "=") { i = i + 1; }
+        } else if (!contains("@(){}[],;.:+-*/%^!=<>&|~?", c)) {
             diagnostic(path, src, start, "unexpected character " + c);
-        }
+        } else if (len(holes) > 0 && c == "{") { push(holes, pop(holes) + 1); }
+        else if (len(holes) > 0 && c == "}") { push(holes, pop(holes) - 1); }
         if (emit) { push(tokens, Token(slice(src, start, i), start)); }
     }
     push(tokens, Token("", n));
@@ -117,10 +132,35 @@ function eat(p, word): boolean {
 function expect(p, word) {
     if (!eat(p, word)) { error(p, "expected '" + word + "'"); }
 }
+// Two adjacent > close nested type arguments or shift to the right, so the
+// lexer leaves them apart.
+function shiftsRight(p, at): boolean {
+    return p.tokens[at].raw == ">" && p.tokens[at + 1].raw == ">"
+        && p.tokens[at + 1].offset == p.tokens[at].offset + 1;
+}
+function operatorAt(p): string {
+    if (shiftsRight(p, p.pos)) { return ">>"; }
+    return peek(p);
+}
+// The assignment operator at a token, or an empty string.
+function assignmentAt(p, at): string {
+    if (at >= len(p.tokens)) { return ""; }
+    const raw = p.tokens[at].raw;
+    if (contains(list("=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "<<="), raw)) { return raw; }
+    if (raw == ">" && shiftsRight(p, at) && p.tokens[at + 2].raw == "="
+        && p.tokens[at + 2].offset == p.tokens[at].offset + 2) { return ">>="; }
+    return "";
+}
+function takeAssignment(p): string {
+    const op = assignmentAt(p, p.pos);
+    if (op == ">>=") { p.pos = p.pos + 2; }
+    take(p);
+    return op;
+}
 function name(p): string {
     const word = peek(p);
     const reserved = list("function", "record", "const", "let", "of", "return", "if", "else",
-        "while", "for", "true", "false", "requires", "ensures", "mod", "in");
+        "while", "for", "true", "false", "requires", "ensures", "mod", "in", "xor", "break", "continue");
     if (word == "" || !letter(word[0]) || contains(reserved, word)) {
         error(p, "expected an identifier");
     }

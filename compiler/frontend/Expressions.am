@@ -5,22 +5,54 @@ function precedence(op, math): number {
     if (op == "&&") { return 2; }
     if (op == "==" || op == "!=" || (math && op == "=")) { return 3; }
     if (contains(list("<", ">", "<=", ">="), op)) { return 4; }
-    if (op == "+" || op == "-") { return 5; }
-    if (op == "*" || op == "/" || op == "%" || op == "mod") { return 6; }
-    if (op == "^") { return 8; }
+    // Unlike in C, a & 1 == 0 compares the masked value.
+    if (op == "|") { return 5; }
+    if (op == "xor") { return 6; }
+    if (op == "&") { return 7; }
+    if (op == "<<" || op == ">>") { return 8; }
+    if (op == "+" || op == "-") { return 9; }
+    if (op == "*" || op == "/" || op == "%" || op == "mod") { return 10; }
+    if (op == "^") { return 12; }
     return 0;
 }
 
 function expression(p, minimum): Expr {
     let left = atom(p);
-    while (precedence(peek(p), p.math) >= minimum) {
-        const op = take(p);
+    while (precedence(operatorAt(p), p.math) >= minimum) {
+        const op = operatorAt(p);
+        if (op == ">>") { take(p); }
+        take(p);
         let next = precedence(op, p.math) + 1;
         if (op == "^") { next = next - 1; }
         const right = expression(p, next);
         left = binary(p, left, op, right);
     }
+    if (minimum == 1 && eat(p, "?")) {
+        const test = checked(p, left, "Bool", "?");
+        const yes = expression(p, 1);
+        expect(p, ":");
+        return choice(p, test, yes, expression(p, 1));
+    }
     return left;
+}
+// test ? yes : no. Both sides have one type. Two integers of different kinds
+// make an int, and an integer beside a number makes a number.
+function choice(p, test, yes, no): Expr {
+    let ty = yes.ty;
+    if (yes.ty != no.ty) {
+        if (integer(yes.ty) && integer(no.ty)) { ty = "Z"; }
+        else if (numeric(yes.ty) && numeric(no.ty)) { ty = "Number"; }
+        else if (typedList(no.ty) && yes.kind == "array") { ty = no.ty; }
+        else if (!(typedList(yes.ty) && no.kind == "array")) {
+            if (p.checking && yes.ty != "Any" && no.ty != "Any") {
+                diagnostic(p.path, p.source, no.offset,
+                    "both sides of ? : need one type, got " + typeName(yes.ty) + " and " + typeName(no.ty));
+            }
+            ty = "Any";
+        }
+    }
+    if (ty == "Z") { return Expr(test.offset, "cases", ty, "", list(test, yes, no)); }
+    return Expr(test.offset, "cases", ty, "", list(test, checked(p, yes, ty, "?"), checked(p, no, ty, "?")));
 }
 
 // Algorithms, guards and contracts may call these and other algorithms, whose
@@ -124,10 +156,13 @@ function primary(p): Expr {
     }
     if (eat(p, "[")) { return bracket(p); }
     if (eat(p, "!")) {
-        return Expr(start, "unary", "Bool", "!", list(checked(p, expression(p, 7), "Bool", "!")));
+        return Expr(start, "unary", "Bool", "!", list(checked(p, expression(p, 11), "Bool", "!")));
+    }
+    if (eat(p, "~")) {
+        return Expr(start, "unary", "Z", "~", list(checked(p, expression(p, 11), "Z", "~")));
     }
     if (eat(p, "-")) {
-        const operand = expression(p, 7);
+        const operand = expression(p, 11);
         if (integer(operand.ty)) { return Expr(start, "unary", "Z", "-", list(operand)); }
         return Expr(start, "unary", "Number", "-", list(checked(p, operand, "Number", "-")));
     }
@@ -149,15 +184,23 @@ function primary(p): Expr {
         pop(p.locals);
         return Expr(start, "letIn", body.ty, id, list(value, body));
     }
-    const id = name(p);
+    let id = name(p);
     if (peek(p) == "(") { return call(p, id); }
     if (peek(p) == "." && p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "(") {
         take(p);
         return call(p, id + "." + name(p));
     }
     const local = find(p.locals, id);
+    if (local == false && peek(p) == "." && find(p.defs, id + "." + p.tokens[p.pos + 1].raw) != false) {
+        take(p);
+        id = id + "." + name(p);
+    }
     if (local != false) { return Expr(start, "var", local.ty, id, list()); }
     if (contains(list("pi", "inf", "NaN"), id)) { return Expr(start, "constant", "Number", id, list()); }
+    const outer = find(p.defs, id);
+    if (outer != false && outer.kind == "const") { return constantValue(p, outer, start); }
+    // The first pass has not seen later declarations or other files.
+    if (!p.checking) { return Expr(start, "empty", "Any", "", list()); }
     diagnostic(p.path, p.source, start, "unknown binding " + id);
     return Expr(start, "empty", "Unit", "", list());
 }

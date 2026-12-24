@@ -23,6 +23,16 @@ const MAX: i64 = 9_007_199_254_740_991;
     assert!(b != 0, "invalid integer operation");
     a % b
 }
+fn shift(n: i64) -> u32 {
+    assert!((0..=63).contains(&n), "shift count must be 0 to 63");
+    n as u32
+}
+fn shl(a: i64, n: i64) -> i64 {
+    let n = shift(n);
+    assert!((a << n) >> n == a, "integer outside the safe range");
+    integer(a << n)
+}
+fn shr(a: i64, n: i64) -> i64 { a >> shift(n) }
 // Dense tables store one-based positions so zero represents a miss.
 // Both endpoints are safe integers, so their difference fits i64.
 enum Index {
@@ -152,7 +162,13 @@ function lower(program, trust = false, abi = null) {
         if (k === "field") return "(" + arg(0) + ")." + variable(v);
         if (k === "unary") {
             if (!int(ty) && ty !== "Bool") unsupported("unsupported unary operand");
+            if (v === "~") return "integer(!" + arg(0) + ")";
             return "(" + v + arg(0) + ")";
+        }
+        if (k === "cases" && scalar.has(ty)) {
+            let code = "";
+            for (let i = 0; i + 1 < a.length; i += 2) code += "if " + arg(i) + " {" + arg(i + 1) + "} else ";
+            return "(" + code + "{" + arg(a.length - 1) + "})";
         }
         if (k === "binary") {
             const l = operand(a[0]).ty, r = operand(a[1]).ty;
@@ -167,6 +183,8 @@ function lower(program, trust = false, abi = null) {
                 if (v === "%") return "rem(" + x + "," + y + ")";
                 return "integer(" + x + v + y + ")";
             }
+            if (["&","|","xor"].includes(v)) return "integer(" + x + (v === "xor" ? "^" : v) + y + ")";
+            if (v === "<<" || v === ">>") return (v === "<<" ? "shl(" : "shr(") + x + "," + y + ")";
             if (["<","<=",">",">="].includes(v) && !numeric) unsupported("ordering requires integers");
             if (!["==","!=","<","<=",">",">=","&&","||"].includes(v)) unsupported("unsupported operator " + v);
             return "(" + x + " " + v + " " + y + ")";
@@ -194,11 +212,30 @@ function lower(program, trust = false, abi = null) {
         }
         unsupported("unsupported expression " + k);
     }
+    // Every loop has a label of its own. The steps of a counting loop follow a
+    // labeled block, which continue leaves.
+    const loops = [];
+    let labels = 0;
+    function loop(head, items, steps) {
+        const label = "'l" + labels++;
+        const pass = steps.length > 0 && "'p" + labels++;
+        loops.push([label, pass]);
+        const body = block(items);
+        loops.pop();
+        if (!pass) return label + ": " + head + body;
+        return label + ": " + head + "{" + pass + ": " + body + block(steps).trim().slice(1, -1) + "}";
+    }
     function block(items) {
         return "{\n" + items.map(s => {
             const {kind:k, args:a, value:v} = s;
             const id = variable(v);
             if (k === "set") unsupported("native records are immutable");
+            if (k === "scope") return block(a[0]);
+            if (k === "break") return "break " + loops.at(-1)[0] + ";";
+            if (k === "continue") {
+                const [label, pass] = loops.at(-1);
+                return pass ? "break " + pass + ";" : "continue " + label + ";";
+            }
             const x = expression(a[0]);
             switch(k) {
                 case "const": case "let":
@@ -207,10 +244,10 @@ function lower(program, trust = false, abi = null) {
                 case "eval": return x + ";";
                 case "return": return "return " + x + ";";
                 case "if": return "if (" + x + ")" + block(a[1]) + (a[2].length ? "else " + block(a[2]) : "");
-                case "while": return "while (" + x + ")" + block(a[1]);
+                case "while": return loop("while (" + x + ")", a[1], a[2]);
                 case "for":
                     if (a[0].ty !== "List:Z") unsupported("for expects Array<int>");
-                    return "for " + id + " in (" + x + ").0.values.iter().copied() " + block(a[1]);
+                    return loop("for " + id + " in (" + x + ").0.values.iter().copied() ", a[1], []);
                 default: unsupported("unsupported statement " + k);
             }
         }).join("\n") + "\n}\n";
@@ -225,6 +262,9 @@ function lower(program, trust = false, abi = null) {
         if (f.kind === "record") {
             if (f.params.some(p => p.writable)) unsupported("native records are immutable");
             return "#[derive(Clone)] struct " + name + "{" + params + "}";
+        }
+        if (f.kind === "constant") {
+            return "fn " + name + "()->" + type(f.ty) + "{" + expression(f.body[0].args[0]) + "}";
         }
         const output = f.ty === "Any" && f.name === program.entry ? "()" : type(f.ty);
         // Candidate and reference are compared with ==, defined here for scalars only.
@@ -249,7 +289,8 @@ function lower(program, trust = false, abi = null) {
         code += "{" + (trust && f.alternatives.length ? reference : "reference") + "};\n";
         return code + contracts(f.post, "ensures") + "v_result\n}";
     }
-    const functions = program.functions.filter(f => f.kind !== "test").map(emit);
+    const functions = program.functions
+        .filter(f => f.kind !== "test" && (f.kind !== "constant" || f.ty === "List:Z")).map(emit);
     if (abi) {
         if (!program.exports.length) throw new Error("library needs an export declaration");
         // Rust requires a link-name attribute for the external ABI. Deny unsafe

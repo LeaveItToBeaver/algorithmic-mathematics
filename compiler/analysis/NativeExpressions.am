@@ -157,13 +157,23 @@ function loopOperand(plan, e): boolean {
         if (plan.wide || wordLiteral(e)) { return true; }
         return loopReject(plan, "uses the literal " + e.value + ", which is larger than 4294967295");
     }
-    if (e.kind == "unary" && e.value == "-") { return loopOperand(plan, e.args[0]); }
-    if (e.kind == "binary" && contains(list("+", "-", "*", "%"), e.value)) {
+    if (e.kind == "unary") { return loopOperand(plan, e.args[0]); }
+    if (e.kind == "cases") { return loopChoice(plan, e, "int"); }
+    if (e.kind == "binary" && (bitwise(e.value) || contains(list("+", "-", "*", "%"), e.value))) {
         return loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
     }
     if (plan.wide && e.kind == "letIn") { return loopLet(plan, e, "int"); }
     if (plan.wide && e.kind == "call") { return loopCall(plan, e, "int"); }
     return loopRefuse(plan, e);
+}
+// a ? b : c, or the longer form of the old notation.
+function loopChoice(plan, e, kind): boolean {
+    let i = 0;
+    while (i + 1 < len(e.args)) {
+        if (!loopCondition(plan, e.args[i]) || !loopScalar(plan, e.args[i + 1], kind)) { return false; }
+        i = i + 2;
+    }
+    return loopScalar(plan, e.args[i], kind);
 }
 function loopReal(plan, e): boolean {
     if (loopWhole(plan, e)) { return loopOperand(plan, e); }
@@ -172,6 +182,7 @@ function loopReal(plan, e): boolean {
     if (e.kind == "check") { return loopReal(plan, e.args[0]); }
     if (loopNamed(e)) { return loopRead(plan, e, "real"); }
     if (e.kind == "literal" || e.kind == "constant") { return true; }
+    if (e.kind == "cases") { return loopChoice(plan, e, "real"); }
     if (e.kind == "unary") { return loopReal(plan, e.args[0]); }
     if (e.kind == "binary" && contains(list("+", "-", "*", "/", "%"), e.value)) {
         return loopReal(plan, e.args[0]) && loopReal(plan, e.args[1]);
@@ -202,6 +213,7 @@ function loopCondition(plan, condition): boolean {
     }
     if (plan.wide && condition.ty == "Bool") {
         if (condition.kind == "literal") { return true; }
+        if (condition.kind == "cases") { return loopChoice(plan, condition, "flag"); }
         if (textMember(condition)) { return loopMember(plan, condition); }
         if (loopNamed(condition)) { return loopRead(plan, condition, "flag"); }
         if (condition.kind == "letIn") { return loopLet(plan, condition, "flag"); }

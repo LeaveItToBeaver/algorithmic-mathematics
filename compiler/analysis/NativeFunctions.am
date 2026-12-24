@@ -65,10 +65,13 @@ function nativeWrites(body, writers): boolean {
     while (i < len(body)) {
         const line = body[i];
         if (line.kind == "set") { return true; }
-        if (line.kind == "if" && (nativeWrites(line.args[1], writers) || nativeWrites(line.args[2], writers))) { return true; }
-        if ((line.kind == "while" || line.kind == "for") && nativeWrites(line.args[1], writers)) { return true; }
-        if (line.kind != "if" && line.kind != "while" && line.kind != "for"
-            && len(line.args) > 0 && nativeStores(line.args[0], writers)) { return true; }
+        const inner = innerBlocks(line);
+        let k = 0;
+        while (k < len(inner)) {
+            if (nativeWrites(inner[k], writers)) { return true; }
+            k = k + 1;
+        }
+        if (len(inner) == 0 && len(line.args) > 0 && nativeStores(line.args[0], writers)) { return true; }
         i = i + 1;
     }
     return false;

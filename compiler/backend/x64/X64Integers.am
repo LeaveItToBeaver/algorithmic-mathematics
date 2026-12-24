@@ -102,14 +102,70 @@ function xLoopInteger(c, plan, e, slow, exact) {
         if (loopWhole(plan, e.args[0])) { xLoopInteger(c, plan, e.args[0], slow, exact); }
         else { xLoopIntegral(c, plan, e.args[0], slow, exact); }
         xCheckKind(c, e.ty, slow);
+    } else if (e.kind == "cases") { xLoopChoice(c, plan, e, "int", slow, exact); }
+    else if (e.kind == "unary" && op == "~") {
+        xLoopInteger(c, plan, e.args[0], slow, false);
+        push(c.lines, "48f7d0"); // not rax
+        xCheckMagnitude(c, slow);
     } else if (e.kind == "unary") {
         xLoopInteger(c, plan, e.args[0], slow, exact);
         push(c.lines, "48f7d8"); // neg rax
         if (exact) { xJump(c, "0f84", slow); } // negative zero
     } else { xLoopBinary(c, plan, e, slow, exact); }
 }
+// Evaluate the first value whose test holds, or the last one.
+function xLoopChoice(c, plan, e, kind, slow, exact) {
+    const done = xLabel(c);
+    let i = 0;
+    while (i < len(e.args)) {
+        const next = xLabel(c);
+        const last = i + 1 == len(e.args);
+        let value = e.args[i];
+        if (!last) {
+            xLoopGuard(c, plan, e.args[i], slow, next);
+            value = e.args[i + 1];
+        }
+        if (kind == "int") { xLoopInteger(c, plan, value, slow, exact); }
+        else if (kind == "real") { xLoopReal(c, plan, value, slow); }
+        else { xLoopFlag(c, plan, value, slow); }
+        if (!last) { xJump(c, "e9", done); }
+        xMark(c, next);
+        i = i + 2;
+    }
+    xMark(c, done);
+}
+// The bits of a safe integer in 64-bit two's complement. No result has a sign
+// of zero, so none of the operands needs one.
+function xLoopBits(c, plan, e, slow) {
+    const op = e.value;
+    const rhs = xPlain(e.args[1]);
+    const small = wordLiteral(rhs) && len(rhs.value) < 10;
+    if (small && (op == "&" || op == "|" || op == "xor")) {
+        xLoopInteger(c, plan, e.args[0], slow, false);
+        if (op == "&") { push(c.lines, "4825"); } // and rax,imm32
+        else if (op == "|") { push(c.lines, "480d"); } // or rax,imm32
+        else { push(c.lines, "4835"); } // xor rax,imm32
+        push(c.lines, "#" + rhs.value);
+        // Only flipping the lowest bit of the least int leaves the range.
+        if (op == "xor") { xCheckMagnitude(c, slow); }
+        return;
+    }
+    xLoopPair(c, plan, e.args, slow, false, false);
+    if (op == "&") { push(c.lines, "4821c8"); } // and rax,rcx
+    else if (op == "|") { push(c.lines, "4809c8"); } // or rax,rcx
+    else if (op == "xor") { push(c.lines, "4831c8"); } // xor rax,rcx
+    else {
+        push(c.lines, "4883f93f"); // cmp rcx,63
+        xJump(c, "0f87", slow);
+        if (op == ">>") { push(c.lines, "48d3f8"); return; } // sar rax,cl
+        push(c.lines, "4889c248d3e04889c648d3fe4839d6"); // rdx = rax / shl rax,cl / rsi = rax / sar rsi,cl / cmp rsi,rdx
+        xJump(c, "0f85", slow);
+    }
+    xCheckMagnitude(c, slow);
+}
 function xLoopBinary(c, plan, e, slow, exact) {
     const op = e.value;
+    if (bitwise(op)) { xLoopBits(c, plan, e, slow); return 0; }
     if (op == "%") { xLoopRemainder(c, plan, e.args, slow, exact); return 0; }
     if (op == "*") {
         xLoopPair(c, plan, e.args, slow, exact, exact);

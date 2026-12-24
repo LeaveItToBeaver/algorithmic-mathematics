@@ -7,7 +7,7 @@ function builtin(defs, id, args, ty) {
         push(params, Binding("arg" + text(i + 1), args[i], false));
         i = i + 1;
     }
-    push(defs, Signature(id, params, ty, "builtin"));
+    push(defs, Signature(id, params, ty, "builtin", false));
 }
 function builtins(): Array {
     const defs = list();

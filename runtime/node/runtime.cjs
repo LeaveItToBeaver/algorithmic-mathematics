@@ -159,6 +159,31 @@ function $int(value) {
     return value;
 }
 
+// Bits of an int are those of its two's complement, with as many sign bits as
+// anyone looks at. JavaScript's own operators do 32 of them. An operand of
+// negative zero counts as zero.
+function $and(a, b) {
+    if ((a | 0) === a && (b | 0) === b) return a & b;
+    return $int(Number(BigInt(a) & BigInt(b)));
+}
+function $or(a, b) {
+    if ((a | 0) === a && (b | 0) === b) return a | b;
+    return $int(Number(BigInt(a) | BigInt(b)));
+}
+function $xor(a, b) {
+    if ((a | 0) === a && (b | 0) === b) return a ^ b;
+    return $int(Number(BigInt(a) ^ BigInt(b)));
+}
+function $count(n) { if (!(n >= 0 && n <= 63)) am_fail("shift count must be 0 to 63"); }
+function $shl(a, n) {
+    $count(n);
+    return $int((a + 0) * 2 ** n);
+}
+function $shr(a, n) {
+    $count(n);
+    return Math.floor((a + 0) / 2 ** n);
+}
+
 // Dynamic and typed operands must agree on integer range enforcement.
 function $dynamic(op, a, b) {
     if (op === "+" && typeof a === "string" && typeof b === "string") return a + b;

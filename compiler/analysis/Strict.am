@@ -15,8 +15,8 @@ function inspectNode(f, node) {
     if (kind == "if" || kind == "while" || kind == "for") {
         inspectNode(f, children[0]);
         inspectNodes(f, children[1]);
-        if (kind == "if") { inspectNodes(f, children[2]); }
-    } else if (kind == "set") { inspectNode(f, children[1]); }
+        if (kind != "for") { inspectNodes(f, children[2]); }
+    } else if (kind == "scope") { inspectNodes(f, children[0]); } else if (kind == "set") { inspectNode(f, children[1]); }
     else if (kind == "check") { inspectNode(f, children[0]); }
     else { inspectNodes(f, children); }
 }

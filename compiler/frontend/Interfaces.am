@@ -13,17 +13,18 @@ function importMember(p, dep, sig, key) {
         i = i + 1;
     }
     const ty = memberType(dep, sig.ty);
-    declare(p, Signature(key, params, ty, sig.kind));
+    declare(p, Signature(key, params, ty, sig.kind, sig.origin));
     push(p.uses, Link(key, dep.name + "$" + sig.name));
     if (sig.kind == "struct" && find(p.defs, ty) == false) {
         // Field lookup uses the canonical type even through an import alias.
-        declare(p, Signature(ty, params, ty, sig.kind));
+        declare(p, Signature(ty, params, ty, sig.kind, false));
     }
 }
 function checkExport(p, exports, sig, key) {
-    if (sig == false || !contains(list("fn", "algorithm", "struct"), sig.kind) || find(p.uses, key) != false) {
+    if (sig == false || !contains(list("fn", "algorithm", "struct", "const"), sig.kind) || find(p.uses, key) != false) {
         error(p, "expected a local function to export: " + key);
     }
+    if (sig.kind == "const") { return; }
     if (!primitive(sig.ty) && !contains(exports, sig.ty)) { error(p, "cannot export a local record type"); }
     let i = 0;
     while (i < len(sig.params)) {
