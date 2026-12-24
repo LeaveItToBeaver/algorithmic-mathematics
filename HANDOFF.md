@@ -211,6 +211,8 @@ The register and packed-comparison experiments are now implemented on Linux. Nod
 
 ### Verification
 
+**Local check of 63d09ed on 2026-12-24.** `tests/ci.sh` passed with packaging in clean clones, in a container with Ubuntu 24.04 and no network, on Node 22 and on Node 24. Each run passed 266 compiler tests and 98 SDK integration tests with no skips. Another 6,000 fuzzed programs (seeds 2000 to 2239) had no mismatch. GitHub Actions has not run these commits yet.
+
 **v0.1.0 release check.** [GitHub Actions](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/runs/50820984032) passed on Node 22 and 24. The local run passed 207 compiler tests and 61 SDK integration tests with no skips. The release ZIP's SHA-256 matched the CI artifact. From that archive, both checksum lists passed, `REVISION` matched the tag, all 16 standard tests passed and a rebuilt native compiler matched the bundled `amc` byte for byte.
 
 The local release run used `AMLANG_REQUIRE_OPTIONAL=1` on Linux x86-64 with Node 24.24.0, Rust 1.90.0, Wasm and Python. The independent Rust build matched the bundled compiler, AMLang rebuilds converged and native stages 2 and 3 matched. Keep the compiler and SDK counts separate because the suites overlap.
