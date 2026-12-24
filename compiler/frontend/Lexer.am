@@ -22,8 +22,8 @@ function diagnostic(path, source, offset, message) {
         + "\n" + slice(source, start, i) + "\n" + pad + "^");
 }
 
-function digit(c): boolean { return c >= "0" && c <= "9"; }
-function letter(c): boolean {
+function digit(c: string): boolean { return c >= "0" && c <= "9"; }
+function letter(c: string): boolean {
     return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_";
 }
 

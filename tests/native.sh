@@ -77,6 +77,10 @@ echo 'function main(){let x=1;while(x>0){x=42+(x%0);}}' > invalid.am
 reject 'safe range' run invalid.am
 echo 'function main(){let x:uint=1;while(x>0){x-=2;}}' > invalid.am
 reject 'expected uint' run invalid.am
+echo 'record P(let u:uint);function main(){const p=P(3);let i=0;while(i<9){p.u-=1;i+=1;}}' > invalid.am
+reject 'expected uint' run invalid.am
+echo 'record P(let n:int);function main(){const p=P(9007199254740990);let i=0;while(i<9){p.n+=1;i+=1;}}' > invalid.am
+reject 'safe range' run invalid.am
 # A native region resumes the checked code at the failed statement, which
 # reports the checked path's failure: inexact and zero divisors, unsigned
 # quotients, and overflow or bounds inside a nested loop. Unlike Node, the
@@ -96,6 +100,14 @@ echo 'import std.Arrays function main(){const b=Arrays.filled(3,7);let i=0;while
 reject 'index out of bounds: 3' run invalid.am
 am test "$root/tests/native-regions.am"
 am test "$root/tests/native-functions.am"
+am test "$root/tests/native-text.am"
+am test "$root/tests/native-records.am"
+# Operators on values whose types are only known at run time.
+if command -v node >/dev/null 2>&1; then
+    am run "$root/tests/operators.am" > operators.native
+    node "$root/am.cjs" run "$root/tests/operators.am" > operators.node
+    cmp operators.native operators.node
+fi
 # A helper is as native as the loop that calls it. Its failures come from the
 # checked code: after the first write, before it, and at the recursion limit.
 echo 'function mix(x:int,i:int):int{return (x*31+i)%1009;}function main(){let x=1;let i=0;while(i<9){x=mix(x,i);i+=1;}print(x);}' > helper.am

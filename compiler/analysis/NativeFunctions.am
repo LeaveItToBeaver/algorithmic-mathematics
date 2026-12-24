@@ -10,9 +10,10 @@
 // hands the result to its native caller. writes marks these functions. Their
 // calls must be whole statements, so that no later check can repeat them.
 //
-// inlineOnly marks a function with a record parameter. Native code has no
-// form for a record, but a small body can replace the call.
-record NativeFunction(name: string, fn: Fn, writes: boolean, inlineOnly: boolean, let reason: string);
+// inlineOnly marks a function that cannot be called natively, for example
+// because it takes a record or returns a string. A small body can still
+// replace the call.
+record NativeFunction(name: string, fn: Fn, writes: boolean, let inlineOnly: boolean, let reason: string);
 
 function nativeKind(ty): string {
     if (integer(ty)) { return "int"; }
@@ -63,9 +64,10 @@ function nativeWrites(body, writers): boolean {
     let i = 0;
     while (i < len(body)) {
         const line = body[i];
+        if (line.kind == "set") { return true; }
         if (line.kind == "if" && (nativeWrites(line.args[1], writers) || nativeWrites(line.args[2], writers))) { return true; }
         if ((line.kind == "while" || line.kind == "for") && nativeWrites(line.args[1], writers)) { return true; }
-        if (line.kind != "if" && line.kind != "while" && line.kind != "for" && line.kind != "set"
+        if (line.kind != "if" && line.kind != "while" && line.kind != "for"
             && len(line.args) > 0 && nativeStores(line.args[0], writers)) { return true; }
         i = i + 1;
     }
@@ -105,7 +107,9 @@ function nativeFunctions(functions, refused): Array {
     while (i < len(functions)) {
         const f = functions[i];
         const writes = contains(writers, f.name);
-        if ((f.kind == "function" || f.kind == "algorithm") && (nativeScalar(f.ty) || (f.ty == "Unit" && writes))) {
+        if (f.kind == "function" && f.ty == "String" && inlineBodyFits(f)) {
+            push(natives, NativeFunction(f.name, f, false, true, "returns a string"));
+        } else if ((f.kind == "function" || f.kind == "algorithm") && (nativeScalar(f.ty) || (f.ty == "Unit" && writes))) {
             const reason = nativeReason(f, writes);
             const small = reason != "" && slice(reason, 0, 5) == "takes" && inlineBodyFits(f);
             const item = NativeFunction(f.name, f, writes, small, reason);
@@ -124,6 +128,11 @@ function nativeFunctions(functions, refused): Array {
             if (!item.inlineOnly) {
                 const plan = nativePlan(item, natives, refused);
                 item.reason = plan.reason;
+                // The body may still qualify with the arguments of a call.
+                if (item.reason != "" && inlineBodyFits(item.fn)) {
+                    item.inlineOnly = true;
+                    settled = false;
+                }
             }
             if (item.inlineOnly || item.reason == "") { push(kept, item); }
             else {
@@ -152,8 +161,13 @@ function loopCall(plan, e, kind): boolean {
     const inlined = loopReplace(plan, e, target);
     if (inlined != e) {
         plan.depth = plan.depth + 1;
+        const before = plan.reason;
         const ok = loopScalar(plan, inlined, kind);
         plan.depth = plan.depth - 1;
+        // Blame the function that holds the construct, not the loop.
+        if (before == "" && plan.reason != "" && target.inlineOnly) {
+            plan.reason = "calls " + loopCallee(e) + ", which " + plan.reason;
+        }
         return ok;
     }
     return loopArguments(plan, e, target);
@@ -164,7 +178,9 @@ function loopArguments(plan, e, target): boolean {
     let i = 0;
     while (i < len(e.args)) {
         const param = target.fn.params[i];
-        if (loopViewed(param.ty)) {
+        if (param.ty == "String" && loopIsUnit(plan, e.args[i])) {
+            if (!loopUnit(plan, e.args[i])) { return false; }
+        } else if (loopViewed(param.ty)) {
             if (!loopView(plan, e.args[i])) { return false; }
         } else if (!loopScalar(plan, e.args[i], loopKind(plan, param.ty))) { return false; }
         i = i + 1;
@@ -195,7 +211,8 @@ function inlineBodyFits(f): boolean {
         let e = line.args[0];
         if (matchesNode(e, "letIn", "$index")) { e = e.args[1]; }
         if (!matchesNode(e, "host", "setInt") && !loopCalls(e, "std$Arrays$swap")) { return false; }
-    } else if (line.kind != "return") { return false; }
+    } else if (line.kind == "set") { return inlineSize(line.args[1], f.name) <= 40; }
+    else if (line.kind != "return") { return false; }
     return inlineSize(line.args[0], f.name) <= 40;
 }
 function nativeInline(plan, target): boolean {
@@ -222,7 +239,7 @@ function inlineCall(plan, e, f): Expr {
     while (i < len(e.args)) {
         const param = f.params[i];
         let value = e.args[i];
-        if (nativeScalar(param.ty) && value.kind != "var" && value.kind != "literal") {
+        if ((nativeScalar(param.ty) || (param.ty == "String" && value.kind != "field")) && value.kind != "var" && value.kind != "literal") {
             plan.nodes = plan.nodes + 1;
             const id = "$" + text(plan.nodes);
             push(bound, Expr(value.offset, "letIn", f.ty, id, list(value)));
@@ -232,7 +249,9 @@ function inlineCall(plan, e, f): Expr {
         push(values, value);
         i = i + 1;
     }
-    let result = inlineBody(plan, f.body[0].args[0], ids, values);
+    let body = f.body[0];
+    if (body.kind != "set") { body = body.args[0]; }
+    let result = inlineBody(plan, body, ids, values);
     while (len(bound) > 0) {
         const outer = pop(bound);
         push(outer.args, result);
@@ -248,6 +267,15 @@ function inlineBody(plan, e, ids, values): Expr {
             if (ids[i] == e.value) { return values[i]; }
         }
         return e;
+    }
+    if (e.kind == "set") {
+        let i = 0;
+        while (ids[i] != e.value) { i = i + 1; }
+        // Only a variable can stand for the record. Keep any other argument
+        // as a name that cannot resolve, so that the loop stays checked.
+        let owner = "";
+        if (values[i].kind == "var") { owner = values[i].value; }
+        return Expr(e.offset, "set", e.ty, owner, list(e.args[0], inlineBody(plan, e.args[1], ids, values)));
     }
     if (e.kind == "check") { return Expr(e.offset, "check", e.ty, e.value, list(inlineBody(plan, e.args[0], ids, values), e.args[1])); }
     if (e.kind == "letIn") {

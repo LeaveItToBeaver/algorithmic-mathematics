@@ -15,7 +15,8 @@ class G:
         r=s.r; k=r.random()
         if k<.55: return r.choice(s.vars)
         if k<.7: return r.choice(s.ctr) if s.ctr else r.choice(s.vars)
-        if k<.76: return s.lit() if s.pure else 'p.w'
+        if not s.pure and k<.76: return r.choice(['p.w','m.h','n.h','m.u','n.k','both(n, x)'])
+        if k<.76: return s.lit()
         if not s.bufs: return s.lit()
         if s.pure: return 'len(%s)'%r.choice(s.bufs) if k<.82 else '%s[%s]'%(r.choice(s.bufs),s.idx())
         if k<.82: return 'len(%s)'%r.choice(['a','b','xs','p.f'])
@@ -92,6 +93,24 @@ class G:
         o+=['    return %s;'%value(),'}']
         s.calls=saved+[(n,ps,out)]; s.pure=False
         return '\n'.join(o)
+    # Strings: s0 and s1 are texts, c and d hold one character most of the time.
+    def lit1(s): return s.r.choice(['"a"','"b"','"z"','"0"','"9"','" "','"\\n"','"\\""','"\\\\"','"_"'])
+    def unit(s):
+        r=s.r;k=r.random()
+        if k<.55: return '%s[%s]'%(r.choice(['s0','s1']),s.idx() if r.random()<.6 else '(%s) %% 5'%s.ex(2))
+        if k<.75: return r.choice(['c','d'])
+        if k<.85: return 'pick(%s, %s)'%(r.choice(['s0','s1']),s.idx())
+        return s.lit1()
+    def textual(s):
+        r=s.r;k=r.random(); op=r.choice(['==','!=','==','!=','<','<=','>','>='])
+        if k<.35: return '%s %s %s'%(s.unit(),op,s.unit())
+        if k<.5: return 'contains(%s, %s)'%(r.choice(['"abz"','" \\t\\n"','""','"0123456789"']),s.unit())
+        if k<.6: return '%s(%s)'%(r.choice(['small','vowel']),s.unit())
+        if k<.7: return '%s %s %s'%(r.choice(['s0','s1']),r.choice(['==','!=']),r.choice(['"abz"','""','"ab"','"a"','"0"']))
+        if k<.78: return '%s %s %s'%(r.choice(['s0','s1']),op,r.choice([s.lit1(),'c','""']))
+        if k<.86: return '%s %s %s'%(s.lit1(),op,r.choice(['s0','c','s1[0]']))
+        if k<.93: return 'Text.codeUnit(%s, abs(%s)) > %d'%(r.choice(['s0','s1']),s.idx(),r.choice([48,97,300]))
+        return 'grade(%s) > %d'%(r.choice([s.unit(),'s0','s1']),r.randint(0,4))
     # Helpers that write, and helpers that take a record. A failed check inside
     # a writer must not repeat or lose a write.
     def writer(s,k):
@@ -146,8 +165,9 @@ class G:
         r=s.r;k=r.random()
         if d<2 and k<.3: return '(%s %s %s)'%(s.cond(d+1),r.choice(['&&','||']),s.cond(d+1))
         if d<2 and k<.4: return '!(%s)'%s.cond(d+1)
+        if not s.pure and r.random()<.2: return s.textual()
         if r.random()<.12 and s.calls: return s.call(1,'boolean')
-        if r.random()<.1 and s.flags: return r.choice(s.flags)
+        if r.random()<.1 and s.flags: return r.choice(s.flags+([] if s.pure else ['m.b','n.b']))
         if r.random()<.12: return '%s %s %s'%(s.re(1),r.choice(['<','<=','>','>=','==','!=']),s.re(1))
         a,b=s.ex(1),s.ex(1)
         if r.random()<.2: a='abs(%s)'%a
@@ -157,10 +177,16 @@ class G:
         r=s.r;k=r.random();p='    '*ind
         if s.pure and .36<=k<.64: k*=.5
         if not s.pure and r.random()<.14: return [p+s.write()]
+        if not s.pure and r.random()<.12:
+            a=r.choice(['m','n'])
+            return [p+r.choice(['%s.h = %s;'%(a,s.ex(1)),'%s.h += %s;'%(a,s.ex(1)),'%s.r = %s;'%(a,s.re(1)),'%s.r -= %s;'%(a,s.re(1)),'%s.b = %s;'%(a,s.cond(1)),'%s.u = abs(%s);'%(a,s.ex(1)),'hit(%s, %s);'%(a,s.ex(1)),'%s.h = %s * 0;'%(a,s.rd())])]
+        if not s.pure and r.random()<.04:
+            return ['%sx = %s;'%(p,r.choice(['grade(%s)'%s.unit(),'Text.codeUnit(s0, 0)','len(s1)','mark(a, %s, s0)'%s.unit(),'mark(b, s1, %s)'%s.unit()]))]
         if not s.pure and r.random()<.1:
             j=r.random()
             if j<.5: return ['%sz = %s;'%(p,s.re())]
-            if j<.75: return ['%sg = %s;'%(p,s.cond())]
+            if j<.62: return ['%sg = %s;'%(p,s.cond())]
+            if j<.75: return ['%s%s = %s;'%(p,r.choice(['c','d']),s.unit())]
             if ind>2 and s.colds>0:
                 s.colds-=1
                 return ['%s%s'%(p,r.choice(['print("cold");','Arrays.appendInt(a, 5);','print(text(x) + "!");','if (x % 3 != 1) { return; }'] ))]
@@ -190,7 +216,9 @@ class G:
         return out
     def loop(s,ind,nested):
         p='    '*ind; s.n+=1; c='i%d'%s.n; s.depth+=1
-        if s.r.random()<.2 and not nested and not s.pure:
+        if s.r.random()<.12 and not nested and not s.pure:
+            out=['%sfor (const c%d of %s) {'%(p,s.n,s.r.choice(['s0','s1'])),'%s    if (c%d %s %s) { y += 1; }'%(p,s.n,s.r.choice(['==','<','!=']),s.unit()),'%s    %s = c%d;'%(p,s.r.choice(['c','d']),s.n)]+s.block(ind+1,s.r.randint(1,3))+[p+'}']
+        elif s.r.random()<.2 and not nested and not s.pure:
             v=s.fresh(); s.vars.append(v)
             out=['%sfor (const %s of xs) {'%(p,v)]+s.block(ind+1,s.r.randint(1,4))+[p+'}']
             s.vars.remove(v)
@@ -202,22 +230,44 @@ class G:
         s.depth-=1
         return out
     def fn(s,k):
-        s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2
+        s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z','m.r','n.r']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2
         r=s.r
         val=(lambda: r.randint(-9,30)) if r.random()<.8 else lambda: r.choice([0,1,-1,2,-3,7,12,-40,M,-M,M-1,3037000499,-94906267,1<<31])
         vals=lambda n:'['+', '.join(str(val()) for _ in range(n))+']'
-        o=['function f%d(): void {'%k,'    let x: int = %d; let y: int = %d; let u: int = %d; let z: number = %s; let g = %s;'%(val(),val(),val(),r.choice(['0.5','-2.25','1.0','100.0']),r.choice(['true','false']))]
+        o=['function f%d(): void {'%k,'    let x: int = %d; let y: int = %d; let u: int = %d; let z: number = %s; let g = %s; const s0 = %s; const s1 = %s; let c = %s; let d = %s;'%(val(),val(),val(),r.choice(['0.5','-2.25','1.0','100.0']),r.choice(['true','false']),r.choice(['"abz 09_"','"abz 09_"','"_9zab"','"abz"','"é€b\\t"','"a"','""']),r.choice(['"zz9\\"\\\\n"','"0123"','"ab" + text(x)']),r.choice(['"a"','""','"long"','s1[0]']),r.choice(['"b"','"9"']))]
         o+=['    const a = Arrays.ints(); for (const q of [%s]) { Arrays.appendInt(a, q); }'%vals(4)[1:-1]]
         o+=['    const b = %s;'%r.choice(['a','Arrays.filled(5, 1)','Arrays.filled(4, -2)']),'    const o = Arrays.ints();','    const al = %s;'%r.choice(['a','b','o','Arrays.ints()'])]
+        o+=['    const m = Body(%d, %s, true, 3, 5); const n = %s;'%(val(),r.choice(['0.5','-4.0']),r.choice(['m','Body(2, 0.25, false, 0, 7)']))]
         o+=['    const p = P(%s, %d);'%(r.choice(['a','b','Arrays.filled(4, 3)']),val()),'    const xs: Array<int> = %s;'%vals(r.choice([3,4,5]))]
         for _ in range(r.randint(1,2)): o+=s.loop(1,False)
-        o+=['    print(x); print(1 / x); print(y); print(1 / y); print(u); print(1 / u); print(z); print(1 / z); print(g);']
+        o+=['    print(x); print(1 / x); print(y); print(1 / y); print(u); print(1 / u); print(z); print(1 / z); print(g); print(quote(c)); print(quote(d));','    for (const e of list(m, n)) { print(e.h); print(1 / e.h); print(e.r); print(e.b); print(e.u); }']
         for b in ['a','b','o','p.f']: 
             o+=['    { ' if 0 else '    show(%s);'%b]
         return '\n'.join(o+['}'])
+TEXT='''function pick(s: string, i: uint): string { return s[i]; }
+function small(c: string): boolean { return c >= "a" && c <= "z"; }
+function vowel(c: string): boolean { if (c == "a") { return true; } return contains("eiou", c[0]); }
+function grade(s: string): int {
+    if (s == "") { return 0; }
+    if (s == "abz") { return 1; }
+    if (s <= "9") { return 2; }
+    let n = 0;
+    for (const c of s) { if (c == "z" || small(c)) { n += 1; } }
+    return n + 2;
+}
+function mark(b: IntBuffer, s: string, t: string): int {
+    b[0] += 1;
+    b[len(s) % 3] = -len(t) * 0;
+    if (t <= "c" && s != "zz") { b[1] += Text.codeUnit(s, 0); }
+    return b[0] * 0;
+}
+'''
+FIELDS='''function hit(m: Body, by: int): void { m.h += by; }
+function both(m: Body, i: int): int { return m.h * 2 - m.k + i; }
+'''
 def prog(seed,n):
     r=random.Random(seed); g=G(r)
-    s='import std.Arrays\nrecord P(f: IntBuffer, w: int);\nfunction show(z: IntBuffer): void { print(encode(Arrays.toInts(z))); for (const q of Arrays.toInts(z)) { if (q == 0) { print(1 / q); } } }\n'
+    s='import std.Arrays\nimport std.Text\n'+TEXT+FIELDS+'record P(f: IntBuffer, w: int);\nrecord Body(let h: int, let r: number, let b: boolean, let u: uint, k: int);\nfunction show(z: IntBuffer): void { print(encode(Arrays.toInts(z))); for (const q of Arrays.toInts(z)) { if (q == 0) { print(1 / q); } } }\n'
     s+='function whole(v: number): int { return v; }\n'
     s+='\n'.join(g.helper(k) for k in range(7))+'\n'
     s+='\n'.join(g.writer(k) for k in range(6))+'\n'

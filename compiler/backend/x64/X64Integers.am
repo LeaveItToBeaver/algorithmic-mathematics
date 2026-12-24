@@ -31,13 +31,13 @@ function xPlain(e): Expr {
     while ((value.kind == "check" && value.ty == "Number") || loopCalls(value, "floor")) { value = value.args[0]; }
     return value;
 }
-function xNamedWord(e): boolean { return integer(e.ty) && loopNamed(e); }
+function xNamedWord(plan, e): boolean { return integer(e.ty) && loopNamed(e) && !loopCell(plan, e); }
 // Left operand in rax and right operand in rcx.
 function xLoopPair(c, plan, args, slow, exactLeft, exactRight) {
     xLoopInteger(c, plan, args[0], slow, exactLeft);
     // A simple right operand can go directly to rcx without spilling rax.
     const rhs = xPlain(args[1]);
-    if (xNamedWord(rhs)) { xGetRight(c, plan, loopOwner(rhs)); return 0; }
+    if (xNamedWord(plan, rhs)) { xGetRight(c, plan, loopOwner(rhs)); return 0; }
     if (wordLiteral(rhs)) {
         push(c.lines, "b9"); // mov ecx,imm32 (zero extends)
         push(c.lines, "#" + rhs.value);
@@ -55,7 +55,15 @@ function xLoopPair(c, plan, args, slow, exactLeft, exactRight) {
 function xLoopValue(c, plan, e, slow) { xLoopInteger(c, plan, e, slow, true); }
 function xLoopInteger(c, plan, e, slow, exact) {
     const op = e.value;
-    if (loopNamed(e)) { xGet(c, plan, loopOwner(e)); }
+    if (loopCell(plan, e)) {
+        xGet(c, plan, "&" + loopOwner(e));
+        push(c.lines, "488b00"); // mov rax,[rax]
+        if (exact) {
+            push(c.lines, "4883f801"); // cmp rax,1 overflows only for the bits of negative zero
+            xJump(c, "0f80", slow);
+        }
+        push(c.lines, "66480f6ec0f2480f2cc0"); // movq xmm0,rax / cvttsd2si rax,xmm0
+    } else if (loopNamed(e)) { xGet(c, plan, loopOwner(e)); }
     else if (e.kind == "letIn") {
         xLoopLet(c, plan, e, slow);
         xLoopInteger(c, plan, e.args[1], slow, exact);
@@ -74,7 +82,10 @@ function xLoopInteger(c, plan, e, slow, exact) {
         if (op == "min") { push(c.lines, "480f4cc1"); } // cmovl rax,rcx
         else { push(c.lines, "480f4fc1"); } // cmovg rax,rcx
     } else if (e.kind == "call") { xLoopCall(c, plan, e, "int", slow, exact); }
-    else if (e.kind == "at" || e.kind == "host") { xReadWord(c, plan, e.args, slow); }
+    else if (matchesNode(e, "host", "codeUnit")) {
+        xCheckedIndex(c, plan, e.args, slow);
+        push(c.lines, "0fb70441"); // movzx eax,word [rcx+rax*2]
+    } else if (e.kind == "at" || e.kind == "host") { xReadWord(c, plan, e.args, slow); }
     else if (e.kind == "literal") {
         if (wordLiteral(e)) {
             push(c.lines, "b8"); // mov eax,imm32
@@ -119,7 +130,7 @@ function xLoopBinary(c, plan, e, slow, exact) {
         else { push(c.lines, "482d"); } // sub rax,imm32
         push(c.lines, "#" + rhs.value);
     } else {
-        xLoopPair(c, plan, e.args, slow, exact && (op == "-" || !xNamedWord(rhs)), false);
+        xLoopPair(c, plan, e.args, slow, exact && (op == "-" || !xNamedWord(plan, rhs)), false);
         if (op == "+") { push(c.lines, "4801c8"); }
         else { push(c.lines, "4829c8"); }
     }

@@ -29,6 +29,7 @@ function am_push(xs, x) {
 }
 function am_pop(xs) {
     if (!$check(xs, "List", "pop").length) am_fail("cannot pop an empty list");
+    if ($Typed.of(xs)) am_fail("cannot mutate typed array");
     return xs.pop();
 }
 function am_slice(xs, start, end) {
@@ -58,14 +59,17 @@ function $index(xs, i) {
         am_fail("index out of bounds: " + i);
     return xs[i];
 }
+// A typed snapshot cannot hold undefined, so reading it means the index was
+// negative, fractional or past the end. The same test on buffer storage made
+// the sparse collision query slower, so $word keeps the explicit comparison.
+function $outside(i) { am_fail("index out of bounds: " + i); }
 function $item(xs, i) {
-    if (!Number.isInteger(i) || i < 0 || i >= xs.length)
-        am_fail("index out of bounds: " + i);
-    return xs[i];
+    const value = xs[i];
+    if (value === undefined) $outside(i);
+    return value;
 }
 function $word(xs, i) {
-    if (!Number.isInteger(i) || i < 0 || i >= xs.length)
-        am_fail("index out of bounds: " + i);
+    if (!Number.isInteger(i) || i < 0 || i >= xs.length) $outside(i);
     return xs[i];
 }
 function $setWord(xs, i, value) {
@@ -133,8 +137,10 @@ function $set(obj, key, value) {
     obj["am_" + key] = next;
 }
 function am_sibling(path, file) { return require("node:path").resolve(require("node:path").dirname(path), file); }
+// The message stays out of $int, which V8 then inlines at more call sites.
+function $unsafe() { am_fail("integer outside the safe range or invalid integer operation"); }
 function $int(value) {
-    if (!Number.isSafeInteger(value)) am_fail("integer outside the safe range or invalid integer operation");
+    if (!Number.isSafeInteger(value)) $unsafe();
     return value;
 }
 
@@ -163,17 +169,59 @@ function am_half(x) { return Math.floor(x / 2); }
 class $Stamp { constructor(target) { return target; } }
 class $Typed extends $Stamp {
     #type;
+    #left = false;
+    #inner;
+    #outer;
     constructor(target, type) { super(target); this.#type = type; }
     static of(xs) { return xs !== null && typeof xs === "object" && #type in xs ? xs.#type : undefined; }
+    // Compiled code cannot write to a typed snapshot, but JavaScript can, so
+    // a snapshot must be frozen when it leaves the library. V8 reads frozen
+    // arrays several times slower. A large snapshot therefore leaves as a
+    // frozen copy, and enter finds the original again when it comes back.
+    // Compiled code never sees the copy and callers never see the original.
+    static leave(xs) {
+        if (xs.#outer) return xs.#outer;
+        if (xs.#left || xs.length < 64 || $nested(xs.#type)) return $Typed.freeze(xs);
+        const copy = xs.slice();
+        new $Typed(copy, xs.#type);
+        copy.#inner = xs;
+        xs.#outer = copy;
+        return $Typed.freeze(copy);
+    }
+    static enter(xs) { return xs.#inner ?? xs; }
+    static freeze(xs) {
+        if (xs.#left) return xs;
+        if ($nested(xs.#type)) for (const item of xs) $Typed.freeze(item);
+        xs.#left = true;
+        return Object.freeze(xs);
+    }
 }
-// Stamp, then freeze, an array this runtime built from checked elements.
+function $nested(ty) { return ty.startsWith("List:List:"); }
+// Stamp an array this runtime built from checked elements.
 function $typed(xs, ty) {
     new $Typed(xs, ty);
-    return Object.freeze(xs);
+    return xs;
+}
+// Every value a library returns passes through here. Lists without element
+// types and the records inside them keep their identity.
+function $leave(value) {
+    if ($Typed.of(value)) return $Typed.leave(value);
+    if (!Array.isArray(value) && !$records.has(value)) return value;
+    const seen = new Set([value]), pending = [value];
+    while (pending.length) {
+        const next = pending.pop();
+        for (const child of Array.isArray(next) ? next : Object.values(next)) {
+            if (child === null || typeof child !== "object" || seen.has(child)) continue;
+            seen.add(child);
+            if ($Typed.of(child)) $Typed.freeze(child);
+            else if (Array.isArray(child) || $records.has(child)) pending.push(child);
+        }
+    }
+    return value;
 }
 const $sorted = new WeakMap();
 function $snapshot(xs, ty, where = "array") {
-    if ($Typed.of(xs) === ty) return xs;
+    if ($Typed.of(xs) === ty) return $Typed.enter(xs);
     $check(xs, "List", where);
     // Read each element once. The common integer path avoids formatting a
     // diagnostic for every successful check and never trusts an external array.
@@ -242,11 +290,11 @@ function $external(fn, types, returnsRecord = false) {
     return (...args) => {
         const inputs = args.map(item => $publicRecords.get(item) ?? item);
         const result = fn(...$prepare(types, inputs));
-        if (!returnsRecord) return result;
+        if (!returnsRecord) return $leave(result);
         if (returnsRecord === "result") return Object.freeze(result[0]
-            ? {ok:true, value:result[1]} : {ok:false, error:result[1]});
+            ? {ok:true, value:$leave(result[1])} : {ok:false, error:$leave(result[1])});
         const view = Object.freeze(Object.fromEntries(Object.keys(result)
-            .filter(key => key.startsWith("am_")).map(key => [key.slice(3), result[key]])));
+            .filter(key => key.startsWith("am_")).map(key => [key.slice(3), $leave(result[key])])));
         $publicRecords.set(view, result);
         return view;
     };

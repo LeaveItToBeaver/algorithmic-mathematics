@@ -1,0 +1,157 @@
+// Strings in native loops and functions. Each result is compared with a twin
+// that an untyped call keeps on the checked path, or with a known value.
+import std.Arrays
+import std.Text
+
+function same(x) { return x; }
+function digit(c: string): boolean { return c >= "0" && c <= "9"; }
+function pick(s: string, i: uint): string { return s[i]; }
+function value(c: string): int {
+    if (c == "I") { return 1; }
+    if (c == "V") { return 5; }
+    if (c == "") { return 0; }
+    return -1;
+}
+
+test charactersAndMembership {
+    const s = "a1 \tZ\"\\9\n~";
+    let digits = 0; let spaces = 0; let marks = 0; let i = 0;
+    while (i < len(s)) {
+        if (digit(s[i])) { digits += 1; }
+        if (contains(" \t\n", s[i])) { spaces += 1; }
+        if (s[i] == "\"" || s[i] == "\\" || pick(s, i) == "~") { marks += 1; }
+        i += 1;
+    }
+    assert(digits == 2 && spaces == 3 && marks == 3);
+}
+
+// Every operator on empty, short, equal and longer strings, both ways round.
+function order(s: string): int {
+    let bits = 0;
+    if (s < "b") { bits += 1; }
+    if (s <= "b") { bits += 2; }
+    if (s > "b") { bits += 4; }
+    if (s >= "b") { bits += 8; }
+    if (s == "b") { bits += 16; }
+    if (s != "b") { bits += 32; }
+    if ("b" < s) { bits += 64; }
+    if ("b" >= s) { bits += 128; }
+    if (s == "") { bits += 256; }
+    if (s == "ba") { bits += 512; }
+    if (s != "bab") { bits += 1024; }
+    if (s > "") { bits += 2048; }
+    return bits;
+}
+// The list keeps this function, and so every comparison in it, checked.
+function orderTwin(x: string): int {
+    const held = list(x); const b: string = same("b"); const none: string = same(""); let bits = 0;
+    if (x < b) { bits += 1; }
+    if (x <= b) { bits += 2; }
+    if (x > b) { bits += 4; }
+    if (x >= b) { bits += 8; }
+    if (x == b) { bits += 16; }
+    if (x != b) { bits += 32; }
+    if (b < x) { bits += 64; }
+    if (b >= x) { bits += 128; }
+    if (x == none) { bits += 256; }
+    if (x == join(["b", "a"], "")) { bits += 512; }
+    if (x != join(["ba", "b"], "")) { bits += 1024; }
+    if (x > none) { bits += 2048; }
+    return bits;
+}
+test comparisonsOfStringsAndCharacters {
+    const samples: Array<string> = ["", "a", "b", "c", "ab", "ba", "bb", "bab", "baba", "B", "é", "€", "😀"];
+    for (const s of samples) {
+        assert(order(s) == orderTwin(s));
+        let i = 0; let a = 0; let b = 0;
+        while (i < len(s)) { a += order(s[i]); i += 1; }
+        i = 0;
+        while (i < len(s)) { b += orderTwin(s[i]); i += 1; }
+        assert(a == b);
+    }
+}
+
+// A character variable starts empty, so the first iteration runs checked.
+test characterVariables {
+    let last = ""; let changes = 0; let kept = "?";
+    for (const c of "aabbbc") {
+        if (c != last) { changes += 1; }
+        if (c == "b") { kept = c; }
+        last = c;
+    }
+    assert(changes == 3 && last == "c" && kept == "b");
+    let first = "long"; let i = 0;
+    while (i < 3) { if (i == 5) { first = "x"; } i += 1; }
+    assert(first == "long");
+}
+test unitsBeyondAscii {
+    const s = "é€😀a"; let sum = 0; let i = 0; let high = 0;
+    while (i < len(s)) {
+        sum += Text.codeUnit(s, i);
+        if (s[i] > "~") { high += 1; }
+        i += 1;
+    }
+    assert(len(s) == 5 && high == 4 && sum == 233 + 8364 + 55357 + 56832 + 97);
+    let last = "";
+    for (const c of s) { last = c; }
+    assert(last == "a");
+}
+
+// A rare branch may build strings and change the text being scanned.
+test coldBranchReplacesTheText {
+    let s = "ab-cd"; let i = 0; let seen = 0;
+    while (i < len(s)) {
+        if (s[i] == "-") { s = slice(s, 0, i) + "xyz"; }
+        if (s[i] == "x" || s[i] == "z") { seen += 1; }
+        i += 1;
+    }
+    assert(s == "abxyz" && seen == 2);
+}
+record Source(text: string, let at: int);
+test textInARecord {
+    const r = Source("one two", 0); let i = r.at; let words = 1;
+    while (i < len(r.text)) { if (r.text[i] == " ") { words += 1; } i += 1; }
+    assert(words == 2);
+}
+
+function total(s: string): int {
+    let n = 0;
+    for (const c of s) { n += value(c); }
+    return n + value(s) + value("V") + value("");
+}
+// The write happens before a check fails, so the function continues checked
+// and needs its string parameters there.
+function tally(counts: IntBuffer, s: string, c: string): int {
+    counts[0] += 1;
+    counts[1] = -len(s) * 0;
+    if (s[len(s) - 1] == c) { counts[2] += 1; }
+    return Text.codeUnit(s, 0) * 0;
+}
+test stringArguments {
+    assert(total("IVI") == 7 - 1 + 5 && total("V") == 5 + 5 + 5);
+    const counts = Arrays.filled(3, 0); let i = 0; let last = 1; const s = "xyx"; const word = "word";
+    while (i < 3) { last = tally(counts, word, "d"); last = tally(counts, s, s[i]); i += 1; }
+    assert(counts[0] == 6 && counts[2] == 5 && last == 0);
+}
+
+// A variable cannot be both the text being read and a character.
+test textThatIsReassigned {
+    const t = "xyz"; let s = "abc"; let i = 0; let n = 0;
+    while (i < 3) { if (len(s) > i) { n += 1; } s = t[i]; i += 1; }
+    assert(n == 1 && s == "z");
+    s = "abc"; i = 0; n = 0;
+    while (i < 3) { s = t[i]; if (len(s) > i) { n += 1; } i += 1; }
+    assert(n == 1 && s == "z");
+    // The length is right either way here, so the content has to be too.
+    s = "x"; i = 0; n = 0;
+    while (i < 3) { if (s[0] == "x") { n += 1; } s = t[i]; i += 1; }
+    assert(n == 2);
+    s = "x"; i = 0; n = 0;
+    while (i < 3) { s = t[i]; if (s[0] == "x") { n += 1; } i += 1; }
+    assert(n == 1);
+}
+test literalsBeyondAscii {
+    const s = " é ü"; let found = 0; let i = 0;
+    while (i < len(s)) { if (s[i] == "é") { found += 1; } if (contains("üö", s[i])) { found += 10; } i += 1; }
+    assert(found == 11);
+}

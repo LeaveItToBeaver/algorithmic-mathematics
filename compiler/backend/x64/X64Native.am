@@ -11,13 +11,15 @@ function xLoopCall(c, plan, e, kind, slow, exact) {
     const inlined = loopInlined(plan, e);
     if (inlined != e) {
         if (kind == "int") { xLoopInteger(c, plan, inlined, slow, exact); }
+        else if (kind == "unit") { xLoopUnit(c, plan, inlined, slow); }
         else { xLoopReal(c, plan, inlined, slow); }
         return 0;
     }
     const params = find(plan.natives, e.value).fn.params;
     let i = 0;
     while (i < len(params)) {
-        if (loopViewed(params[i].ty)) {
+        if (params[i].ty == "String") { xTextArgument(c, plan, e.args[i], slow); }
+        else if (loopViewed(params[i].ty)) {
             const slot = xViewSlot(plan, e.args[i]);
             xWord(c, "ffb5", slot + 2); // push [rbp+address]
             xWord(c, "ffb5", slot + 1); // push [rbp+count]
@@ -113,9 +115,15 @@ function xContinueFunction(c, plan, id) {
     let i = 0;
     while (i < len(plan.views)) {
         const view = plan.views[i];
-        xWord(c, "488bbd", plan.places[i] + 2); // mov rdi,[rbp+address]
-        if (view.ty == "IntBuffer") { xOp(c, "box_buffer"); }
-        else { xOp(c, "box_list"); }
+        if (view.ty == "String") {
+            xWord(c, "488bbd", plan.places[i]);     // mov rdi,[rbp+base]
+            xWord(c, "488bb5", plan.places[i] + 1); // mov rsi,[rbp+count]
+            xOp(c, "box_text");
+        } else {
+            xWord(c, "488bbd", plan.places[i] + 2); // mov rdi,[rbp+address]
+            if (view.ty == "IntBuffer") { xOp(c, "box_buffer"); }
+            else { xOp(c, "box_list"); }
+        }
         xSlot(c, "store", view.value);
         i = i + 1;
     }
@@ -150,6 +158,7 @@ function xNativeEntry(c, item) {
     while (i < len(f.params)) {
         const ty = f.params[i].ty;
         if (ty == "IntBuffer") { kinds = kinds + "b"; }
+        else if (ty == "String") { kinds = kinds + "s"; }
         else if (loopViewed(ty)) { kinds = kinds + "l"; }
         else { kinds = kinds + nativeKind(ty)[0]; }
         i = i + 1;

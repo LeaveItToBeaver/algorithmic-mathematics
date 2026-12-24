@@ -4,10 +4,12 @@
 // NativeExpressions.am. Each statement commits its effect last, so a failed
 // check resumes the ordinary code at the statement that failed.
 //
-// slots describes each name: its kind (int, real or flag), a use count weighted
+// slots describes each name: its kind (int, real, flag or unit), a use count weighted
 // by loop depth, and the register and stack word the emitter picks. appends
 // names the buffers that grow. fields holds the record fields the region reads
-// once on entry. It cannot change one, because it runs no field writes.
+// once on entry. In a region that writes a field, mutates is set and scalar
+// fields are cells instead: the region keeps their addresses and every read
+// and write goes to memory, since two variables can name the same record.
 // cold holds statements inside if branches that only the ordinary code can
 // run. Native code leaves the region there and enters it again afterwards.
 // inlines pairs a call with the expression that replaces it. natives lists the
@@ -21,15 +23,15 @@
 record LoopSlot(id: string, kind: string, let uses: int, let register: int, let place: int);
 record IntegerLoop(
     names: Array, slots: Array, locals: Array, writes: Array, views: Array, places: Array,
-    appends: Array, fields: Array, cold: Array, inlines: Array, natives: Array, refused: Array,
+    appends: Array, fields: Array, cells: Array, cold: Array, inlines: Array, units: Array, natives: Array, refused: Array,
     wide: boolean, output: string, let replay: boolean, let weight: int, let calls: boolean, let depth: int,
     let words: int, let failed: string, let exit: string, signs: Array,
-    let nodes: int, let reason: string, let coldReason: string
+    let mutates: boolean, let nodes: int, let reason: string, let coldReason: string
 );
 function newPlan(natives, refused, wide, output): IntegerLoop {
     return IntegerLoop(list(), list(), list(), list(), list(), list(),
-        list(), list(), list(), list(), natives, refused,
-        wide, output, false, 1, false, 0, 0, "", "", list(), 0, "", "");
+        list(), list(), list(), list(), list(), list(), natives, refused,
+        wide, output, false, 1, false, 0, 0, "", "", list(), false, 0, "", "");
 }
 function newIntegerLoop(): IntegerLoop { return newPlan(list(), list(), false, ""); }
 
@@ -82,10 +84,12 @@ function loopAssign(plan, line): boolean {
     const kind = loopKind(plan, line.ty);
     if (kind == "") { return loopReject(plan, "stores " + loopTyped(line.ty) + " in " + line.value); }
     const value = line.args[0];
+    if (kind == "unit" && !loopIsUnit(plan, value)) { return loopReject(plan, "stores a string in " + line.value); }
     if (loopWriter(plan, value)) {
         if (!loopArguments(plan, value, find(plan.natives, value.value))) { return false; }
     } else if (!loopScalar(plan, value, kind)) { return false; }
     const id = line.value;
+    if (loopViews(plan, id)) { return loopReject(plan, "stores a string in " + id + " while reading it"); }
     if (!loopName(plan, id, kind)) { return false; }
     if (line.kind != "assign") { push(plan.locals, id); }
     if (!contains(plan.locals, id) && !contains(plan.writes, id)) { push(plan.writes, id); }
@@ -105,6 +109,7 @@ function loopStatement(plan, line): boolean {
     }
     if (line.kind == "while") { return loopNested(plan, line.args[0], line.args[1]); }
     if (line.kind == "eval") { return loopStore(plan, line.args[0]); }
+    if (line.kind == "set") { return loopStore(plan, line); }
     if (line.kind == "let" || line.kind == "const" || line.kind == "assign") { return loopAssign(plan, line); }
     // Only a native function has nothing to resume, so it can return and hide
     // the position of a nested for loop in a slot of its own.
@@ -148,7 +153,7 @@ function loopStatements(plan, body, branch): boolean {
 function loopFails(line): boolean { return line.kind == "eval" && loopCalls(line.args[0], "fail"); }
 // Forget the names and views of a statement that turned out to be cold.
 function loopLists(plan): Array {
-    return list(plan.names, plan.slots, plan.locals, plan.writes, plan.views, plan.appends, plan.fields);
+    return list(plan.names, plan.slots, plan.locals, plan.writes, plan.views, plan.appends, plan.fields, plan.cells);
 }
 function loopSizes(plan): Array {
     const sizes = list(plan.weight);
@@ -169,13 +174,33 @@ function loopRewind(plan, sizes) {
     }
     plan.weight = sizes[0];
 }
+// Whether a body writes a record field itself or through a small function.
+function loopMutates(plan, body): boolean {
+    let i = 0;
+    while (i < len(body)) {
+        const line = body[i];
+        if (line.kind == "set") { return true; }
+        if (line.kind == "if" && (loopMutates(plan, line.args[1]) || loopMutates(plan, line.args[2]))) { return true; }
+        if ((line.kind == "while" || line.kind == "for") && loopMutates(plan, line.args[1])) { return true; }
+        if (line.kind == "eval" && line.args[0].kind == "call") {
+            const target = find(plan.natives, line.args[0].value);
+            if (target != false && loopMutates(plan, target.fn.body)) { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
 function integerLoop(plan, condition, body): boolean {
+    if (plan.wide) {
+        loopFindUnits(plan, body);
+        plan.mutates = loopMutates(plan, body);
+    }
     if (!loopCondition(plan, condition) || !loopStatements(plan, body, false)) { return false; }
-    if (len(plan.writes) == 0) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
+    if (len(plan.writes) == 0 && !plan.mutates) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
     return true;
 }
 
-// A for loop over an integer list is analyzed and compiled as this while
+// A for loop over an integer list or a string is analyzed and compiled as this while
 // loop. xs names the evaluated list and index the hidden slot that already
 // holds the next position.
 function forLoopData(item, data): Expr { return Expr(item.offset, "var", item.args[0].ty, data, list()); }
@@ -197,5 +222,7 @@ function forLoopShape(item, xs, index): Array {
     push(body, Expr(here, "assign", "Z", index, list(next)));
     return list(condition, body);
 }
-// Whether the native backend tries the integer path for a for statement.
-function forLoopEligible(item): boolean { return typedList(item.args[0].ty) && integer(item.ty); }
+// Whether the native backend tries its own path for a for statement.
+function forLoopEligible(item): boolean {
+    return (typedList(item.args[0].ty) && integer(item.ty)) || (item.args[0].ty == "String" && item.ty == "String");
+}

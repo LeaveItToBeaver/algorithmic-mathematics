@@ -1,0 +1,33 @@
+// Update the fields of one record a million times, as a game does each tick.
+import std.Time
+
+record Body(let x: number, let y: number, let vx: number, let vy: number, let hits: int);
+record Tally(let count: int, let sum: int);
+
+function fall(b: Body, n: int): void {
+    let i = 0;
+    while (i < n) {
+        b.x += b.vx;
+        b.y += b.vy;
+        b.vy -= 0.01;
+        if (b.y < 0.0) { b.y = 0.0; b.vy = 1.0; b.hits += 1; }
+        i += 1;
+    }
+}
+function tally(t: Tally, n: int): void {
+    let i = 0;
+    while (i < n) { t.count += 1; t.sum = (t.sum + i) % 1009; i += 1; }
+}
+function report(name: string, start: int, result: int): void {
+    print(name + " " + text(Time.monotonicMicros() - start) + " us, result " + text(result));
+}
+function main(): void {
+    const b = Body(0.0, 0.0, 0.5, 1.0, 0);
+    let start = Time.monotonicMicros();
+    fall(b, 1000000);
+    report("fall", start, b.hits);
+    const t = Tally(0, 0);
+    start = Time.monotonicMicros();
+    tally(t, 1000000);
+    report("tally", start, t.count + t.sum);
+}

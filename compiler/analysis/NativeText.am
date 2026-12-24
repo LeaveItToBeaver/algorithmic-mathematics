@@ -1,0 +1,111 @@
+// Strings in native code. A string the region only reads is a view, a base
+// address and a count of UTF-16 units. A one-character string, such as s[i],
+// is a unit: its code in a register. Nothing native builds a longer string.
+//
+// A string variable that the region assigns a unit to is a unit itself. Any
+// other one is a view. If a unit variable starts out with a longer or empty
+// string, the region leaves the first iterations to the ordinary code.
+function loopUnit(plan, e): boolean {
+    if (!loopCount(plan)) { return false; }
+    if (e.kind == "literal") { return true; }
+    if (e.kind == "at") { return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]); }
+    if (e.kind == "var") { return loopName(plan, e.value, "unit"); }
+    if (e.kind == "letIn") { return loopLet(plan, e, "unit"); }
+    return loopCall(plan, e, "unit");
+}
+// Whether e can only be a one-character string if it has a native form.
+function loopIsUnit(plan, e): boolean {
+    if (e.ty != "String") { return false; }
+    if (e.kind == "literal") { return len(textCodes(e)) == 1; }
+    if (e.kind == "var") { return contains(plan.names, e.value) || contains(plan.units, e.value); }
+    if (e.kind == "letIn") { return loopIsUnit(plan, e.args[1]) || e.args[1].kind == "var"; }
+    return e.kind == "at" || e.kind == "call";
+}
+// Collect the outer string variables that the body assigns one character to.
+function loopFindUnits(plan, body) {
+    let i = 0;
+    while (i < len(body)) {
+        const line = body[i];
+        if (line.kind == "if") {
+            loopFindUnits(plan, line.args[1]);
+            loopFindUnits(plan, line.args[2]);
+        } else if (line.kind == "while" || line.kind == "for") { loopFindUnits(plan, line.args[1]); }
+        else if (line.kind == "assign" && line.ty == "String") {
+            const value = line.args[0];
+            if (value.kind == "at" || value.kind == "var" || (value.kind == "literal" && len(textCodes(value)) == 1)) {
+                push(plan.units, line.value);
+            }
+        }
+        i = i + 1;
+    }
+}
+// The character codes of a literal in printable ASCII, tab, newline and
+// return. Anything else gives an empty list with one negative entry.
+function textCodes(e): Array {
+    const table = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+    const codes = list();
+    const raw = e.value;
+    let i = 1;
+    while (i < len(raw) - 1) {
+        let c = raw[i];
+        let code = 0;
+        if (c == "\\") {
+            i = i + 1;
+            c = raw[i];
+            if (c == "n") { code = 10; }
+            else if (c == "t") { code = 9; }
+            else if (c == "r") { code = 13; }
+        }
+        if (code == 0) {
+            let k = 0;
+            while (k < len(table) && table[k] != c) { k = k + 1; }
+            if (k == len(table)) { return list(-1, -1); }
+            code = k + 32;
+        }
+        push(codes, code);
+        i = i + 1;
+    }
+    return codes;
+}
+function textSpelled(e): Array {
+    const codes = textCodes(e);
+    const out = list();
+    let i = 0;
+    while (i < len(codes)) {
+        push(out, text(codes[i]));
+        i = i + 1;
+    }
+    return out;
+}
+function textPlain(e): boolean {
+    const codes = textCodes(e);
+    return len(codes) == 0 || codes[0] != -1;
+}
+// A comparison of two strings, where at most one is a view.
+function loopCompareText(plan, a, b, op): boolean {
+    const left = loopIsUnit(plan, a);
+    const right = loopIsUnit(plan, b);
+    if ((a.kind == "literal" && !textPlain(a)) || (b.kind == "literal" && !textPlain(b))) {
+        return loopReject(plan, "compares text outside ASCII");
+    }
+    if (!left && !right && loopTextView(a) && loopTextView(b)) { return loopReject(plan, "compares two strings"); }
+    // A longer literal can only be tested for equality.
+    if ((textLong(a) || textLong(b)) && op != "==" && op != "!=") { return loopReject(plan, "orders longer strings"); }
+    return loopText(plan, a, left) && loopText(plan, b, right);
+}
+function textLong(e): boolean { return e.kind == "literal" && len(textCodes(e)) > 1; }
+function loopTextView(e): boolean { return loopNamed(e); }
+function loopText(plan, e, unit): boolean {
+    if (unit) { return loopUnit(plan, e); }
+    if (e.kind == "literal") { return len(textCodes(e)) <= 32; }
+    if (loopNamed(e)) { return loopView(plan, e); }
+    return loopRefuse(plan, e);
+}
+// contains("aeiou", c), a test of one character against a few.
+function textMember(e): boolean {
+    return loopCalls(e, "contains") && e.args[0].kind == "literal" && e.args[0].ty == "String" && e.args[1].ty == "String";
+}
+function loopMember(plan, e): boolean {
+    if (!textPlain(e.args[0]) || len(textCodes(e.args[0])) > 64 || !loopIsUnit(plan, e.args[1])) { return loopRefuse(plan, e); }
+    return loopUnit(plan, e.args[1]);
+}

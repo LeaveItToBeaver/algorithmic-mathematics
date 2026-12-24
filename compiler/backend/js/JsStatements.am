@@ -35,6 +35,11 @@ function jsLine(item, direct): string {
             + "=$xs[$i];" + jsBlock(a[1]) + "}\n";
     }
     if (k == "for") { return "for (const " + id + " of $seq(" + js(a[0]) + ")) " + jsBlock(a[1]); }
+    // The front end resolved the record type, found the field writable and
+    // checked the value. A scalar cannot create a cycle.
+    if (k == "set" && contains(list("Z", "N", "R", "Number", "Bool", "String"), item.ty)) {
+        return id + ".am_" + a[0] + " = " + js(a[1]) + ";\n";
+    }
     if (k == "set") { return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ");\n"; }
     const rhs = jsValue(a[0], direct) + ";\n";
     if (k == "return") { return "return " + rhs; }

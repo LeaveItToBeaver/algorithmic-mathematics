@@ -46,6 +46,11 @@ function xLoopBranch(c, plan, e, slow, target, when) {
         if ((e.value == "true") == when) { xJump(c, "e9", target); }
         return 0;
     }
+    if (textMember(e)) { xTextMember(c, plan, e, slow, target, when); return 0; }
+    if (e.kind == "binary" && e.args[0].ty == "String") {
+        xTextBranch(c, plan, e, slow, target, when);
+        return 0;
+    }
     if (e.kind != "binary") {
         if (e.kind == "call") {
             const inlined = loopInlined(plan, e);
@@ -121,8 +126,13 @@ function xLoopGuard(c, plan, condition, slow, other) {
 }
 // A boolean in rax, as zero or one.
 function xLoopFlag(c, plan, e, slow) {
+    if (loopCell(plan, e)) {
+        xGet(c, plan, "&" + loopOwner(e));
+        push(c.lines, "0fb600"); // movzx eax,byte [rax]
+        return 0;
+    }
     if (loopNamed(e)) { xGet(c, plan, loopOwner(e)); return 0; }
-    if (e.kind == "call" && loopInlined(plan, e) == e) {
+    if (e.kind == "call" && !textMember(e) && loopInlined(plan, e) == e) {
         xLoopCall(c, plan, e, "flag", slow, true);
         return 0;
     }
@@ -140,6 +150,7 @@ function xLoopFlag(c, plan, e, slow) {
 function xLoopScalar(c, plan, e, kind, slow) {
     if (kind == "int") { xLoopValue(c, plan, e, slow); }
     else if (kind == "flag") { xLoopFlag(c, plan, e, slow); }
+    else if (kind == "unit") { xLoopUnit(c, plan, e, slow); }
     else {
         xLoopReal(c, plan, e, slow);
         push(c.lines, "66480f7ec0"); // movq rax,xmm0

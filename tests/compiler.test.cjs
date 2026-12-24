@@ -327,6 +327,11 @@ test("native functions agree with their checked twins on Node", () => {
     const file = path.resolve(__dirname, "native-functions.am");
     assert.match(ok(node(cli,"test",file)), /14\/14 passed/);
 });
+test("native strings and record writes agree with their checked twins on Node", () => {
+    const run = name => ok(node(cli,"test",path.resolve(__dirname,name)));
+    assert.match(run("native-text.am"), /9\/9 passed/);
+    assert.match(run("native-records.am"), /11\/11 passed/);
+});
 test("am loops accepts nested loops, appends and exact quotients, and names what it rejects", () => {
     fixture([
         "import std.Arrays",

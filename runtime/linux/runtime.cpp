@@ -50,6 +50,11 @@ static Value literal(const string& s) {
     if (s.empty() || *end) fail("invalid numeric literal");
     return s.find('.')==string::npos ? integer(d) : d;
 }
+// C defines 1 ^ y as 1 for every y. JavaScript, and so AMLang, does not.
+static double power(double x,double y) {
+    if (isnan(y) || (abs(x)==1 && isinf(y))) return numeric_limits<double>::quiet_NaN();
+    return pow(x,y);
+}
 static Value binary(string_view op, const Value& a, const Value& b, bool checked) {
     if (op=="==") return equal(a,b);
     if (op=="!=") return !equal(a,b);
@@ -68,14 +73,14 @@ static Value binary(string_view op, const Value& a, const Value& b, bool checked
     if (op=="<=") return x<=y;
     if (op==">=") return x>=y;
     if (op=="/") return x/y;
-    if (op=="^") return pow(x,y);
+    if (op=="^") return power(x,y);
     double result;
     if (op=="+") result=x+y;
     else if (op=="-") result=x-y;
     else if (op=="*") result=x*y;
     else if (op=="%") result=fmod(x,y);
     else fail("unknown operator");
-    if (checked && trunc(x)==x && trunc(y)==y) return integer(result);
+    if (checked && whole(x) && whole(y)) return integer(result);
     return result;
 }
 // Almost every operator sees two numbers. Decide on the operator's first
@@ -98,11 +103,8 @@ static bool numbers(const char* op, bool checked) {
         result=checked && whole(x) && whole(y) ? integer(r) : r;
         break;
     }
-    case '/': {
-        const double r=x/y;
-        result=checked && whole(x) && whole(y) ? integer(r) : r;
-        break;
-    }
+    // A quotient of two integers is a number, so nothing is checked.
+    case '/': result=x/y; break;
     case '%': {
         // The remainder keeps the sign of the dividend, including for zero.
         if (!(abs(x)<=9007199254740991. && abs(y)<=9007199254740991. && y!=0 && whole(x) && whole(y))) return false;
@@ -237,6 +239,14 @@ int64_t rt_args_native(int64_t* words, const char* kinds) {
         case 'i': if ((*words++=pack(num(v)))==INT64_MIN) return 0; break;
         case 'r': { const double d=num(v); memcpy(words++,&d,8); break; }
         case 'f': *words++=boolean(v); break;
+        case 's': {
+            auto s=get_if<String>(&v);
+            if (!s) return 0;
+            *words++=reinterpret_cast<int64_t>((*s)->data());
+            *words++=static_cast<int64_t>((*s)->size());
+            *words++=0;
+            break;
+        }
         default:
             if (!viewWords(v,kinds[i]=='b',words)) return 0;
             words+=3;
@@ -272,6 +282,21 @@ int rt_retry(unsigned loop) {
 }
 void rt_view_i64(unsigned buffer, int64_t* view) {
     if (!viewWords(take(),buffer,view)) fail(buffer ? "expected IntBuffer" : "expected an integer snapshot");
+}
+void rt_view_text(int64_t* view) {
+    const auto& s=stringOf(top());
+    view[0]=reinterpret_cast<int64_t>(s.data());
+    view[1]=static_cast<int64_t>(s.size());
+    view[2]=0;
+    // The frame or the record that this came from still owns the string.
+    stack.pop_back();
+}
+void rt_box_text(const char16_t* base, int64_t count) { give(str(Text(base,static_cast<size_t>(count)))); }
+void rt_box_unit(int64_t unit) { give(character(static_cast<char16_t>(unit))); }
+int64_t rt_unbox_unit() {
+    const Value v=take();
+    const auto& s=stringOf(v);
+    return s.size()==1 ? s[0] : INT64_MIN;
 }
 void rt_box_buffer(Collection* owner) { give(owner->shared_from_this()); }
 void rt_box_list(Array* owner) { give(owner->shared_from_this()); }
@@ -350,6 +375,14 @@ void rt_set(const char* key) {
     auto next=check(v,f.writable);
     checkEdge(o.get(),next);
     f.value=move(next);
+}
+// The storage of a writable scalar field for a native region. Kinds are those
+// of rt_return_native. A read-only field is fine to read and never written,
+// because the front end rejects that.
+void* rt_cell(const char* key, unsigned kind) {
+    auto& value=field(recordOf(take()),key).value;
+    if (kind==2) return get_if<bool>(&value);
+    return get_if<double>(&value);
 }
 void rt_arg() {
     double i=integer(num(take()));

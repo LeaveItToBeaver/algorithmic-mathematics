@@ -685,3 +685,74 @@ variant peek when (len(xs) >= 0) { return xs[0] - xs[0]; }
 function main() { print(first([], 1)); }
 `
 }, dir => reject(run(dir,["run","main.am"]),/first\.peek failed on \[\[\],1\]: index out of bounds: 0/)));
+
+// Snapshots are only frozen when they leave a library, so every way out needs
+// a case here. A caller that could write to one would change checked data.
+if (!sdk) test("no snapshot leaves a library unfrozen, however it is wrapped", () => temporary(dir => {
+    fs.writeFileSync(path.join(dir,"exits.am"), `module Exits
+        import std.Arrays
+        export plain, rows, ok, failure, keep, Box, box, bag, back, total
+        record Box(items: Array<int>, more: Array<int>, name: string);
+        record Inner(items: Array<int>);
+        function plain(n: uint): Array<int> { return Arrays.range(0, n); }
+        function rows(n: uint): Array<Array<int>> { return Arrays.chunks(Arrays.range(0, n), 3); }
+        function ok(n: uint): Result<Array<int>, string> { return Ok(Arrays.range(0, n)); }
+        function failure(n: uint): Result<int, Array<int>> { return Err(Arrays.range(0, n)); }
+        function keep(xs: Array<int>): Array<int> { return xs; }
+        function box(n: uint): Box { return Box(Arrays.range(0, n), Arrays.range(1, n), "b"); }
+        function back(b: Box): Array<int> { return b.items; }
+        function total(xs: Array<int>): int { let t = 0; let i = 0; while (i < len(xs)) { t += xs[i]; i += 1; } return t; }
+        function bag(n: uint) {
+            const inner = list(Arrays.range(0, n), "text", Inner(Arrays.range(2, n)));
+            return list(inner, Arrays.chunks(Arrays.range(0, n), 4), inner);
+        }
+    `);
+    ok(run(dir,["library","exits.am","exits.cjs"]));
+    const lib = require(path.join(dir,"exits.cjs"));
+    const visit = (value, found, seen = new Set()) => {
+        if (value === null || typeof value !== "object" || seen.has(value)) return found;
+        seen.add(value);
+        if (Array.isArray(value) && value.length && value.every(x => typeof x === "number")) found.push(value);
+        for (const key of Reflect.ownKeys(value)) visit(value[key], found, seen);
+        return found;
+    };
+    for (const n of [12, 120]) {
+        const boxed = lib.box(n), made = {plain:lib.plain(n), rows:lib.rows(n), ok:lib.ok(n), failure:lib.failure(n),
+            box:boxed, back:lib.back(boxed), bag:lib.bag(n), keep:lib.keep(Array.from({length:n},(_,i) => i))};
+        for (const [name, value] of Object.entries(made)) {
+            const arrays = visit(value, []);
+            assert.ok(arrays.length > 0, name);
+            for (const xs of arrays) {
+                assert.ok(Object.isFrozen(xs), name + " " + n);
+                assert.throws(() => { xs[0] = 99; }, TypeError);
+                assert.throws(() => xs.push(1), TypeError);
+            }
+        }
+        assert.ok(Object.isFrozen(made.rows) && Object.isFrozen(made.bag[1]));
+        // A snapshot that comes back keeps its identity on every trip.
+        const saved = made.plain;
+        for (let i = 0; i < 3; i++) {
+            assert.equal(lib.total(saved), n * (n - 1) / 2);
+            assert.equal(lib.keep(saved), saved);
+        }
+        assert.equal(lib.back(boxed), boxed.items);
+        // Another library's snapshot is ordinary input: checked and copied.
+        ok(run(dir,["library","exits.am","other" + n + ".cjs"]));
+        const other = require(path.join(dir,"other" + n + ".cjs"));
+        assert.notEqual(other.keep(saved), saved);
+        assert.deepEqual(other.keep(saved), saved);
+    }
+}));
+test("a snapshot stays immutable through an untyped alias", () => fixture({
+    push: "function main() { const xs: Array<int> = [1, 2]; const any = list(xs); push(any[0], 3); }",
+    pop: "function main() { const xs: Array<int> = [1, 2]; const any = list(xs); pop(any[0]); }",
+    bounds: `import std.Arrays
+function main() { const xs = Arrays.range(0, 4); let i = 0; while (i < 9) { print(xs[i]); i += 1; } }`,
+    below: `import std.Arrays
+function main() { const xs = Arrays.range(0, 4); let i = 1; while (i > -3) { print(xs[i]); i -= 1; } }`,
+}, dir => {
+    reject(run(dir,["run","push.am"]),/typed array/);
+    reject(run(dir,["run","pop.am"]),/typed array/);
+    reject(run(dir,["run","bounds.am"]),/index out of bounds: 4/);
+    reject(run(dir,["run","below.am"]),/index out of bounds: -1/);
+}));

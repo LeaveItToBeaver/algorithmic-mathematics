@@ -22,7 +22,7 @@
 - Local 120-tick runs on an AMD EPYC 9V74 at 1,024 bodies compared `8dc23db` with the new build. Crowded medians fell from 4,260 to 2,808 µs on native Linux and 6,369 to 5,393 µs on Node. Sparse medians fell from 2,647 to 1,368 µs and 2,331 to 1,930 µs respectively. Crowded Node p95 increased from 7,811 to 9,964 µs. The new crowded runs exceeded 16.67 ms once on Linux and twice on Node. Measure tails on a dedicated runner before setting a frame budget.
 - Local Linux x86-64 with Node 24.24.0, Rust 1.90.0, Wasm, Python, curl and GCC 14.2 passed 248 compiler tests and 85 SDK integration tests with zero skips. The independent Rust build matched the bundled compiler. Native stages reproduced byte-for-byte without Node or Rust in PATH. The ranking and spatial finite checks matched 25 and 65,000 eligible calls respectively. These finite tests cover only the enumerated domains.
 
-**Next work.** Investigate [tail latency and the Node ranking gap](#what-remains-and-how-to-continue) before setting a new milestone. Keep earlier experiments as historical baselines.
+**Next work.** The Node ranking gap and frame tails were [studied on 2026-12-22](#strings-record-fields-and-node-snapshots--2026-12-22). Start from the next experiment there. Keep earlier experiments as historical baselines.
 
 ### Structure without a speed cliff · 2026-12-21
 
@@ -32,9 +32,22 @@
 
 **Evidence.** The [function tests](tests/native-functions.am) and a [differential fuzzer](docs/native.md#fuzzing-both-backends) run on both targets. Planted bugs in calls, saved registers, resumption, inlining, NaN and the sign of zero were caught by one of the two. Restoring r8 and r9 after a writer continues is the exception: removing it was not detected, because wrong bounds happened to fail safely. See [the measurements](benchmarks/README.md#calls-records-and-numbers).
 
-**What remains on the boxed path.** Strings and arrays of strings, which is most of the compiler and the CLI examples. Then record field writes, records and arrays created in a loop, `^`, nested `for` loops, calls to algorithms with variants, and a writing call used inside a condition or expression. The Rust, Python and Wasm targets do not use this work.
+**What remains on the boxed path.** Building strings, `slice`, comparing whole strings and reading an `Array<string>`, which is most of what the compiler and the CLI examples do. Then writes to fields that hold a string, record or buffer, records and arrays created in a loop, `^`, nested `for` loops, calls to algorithms with variants, and a writing call used inside a condition or expression. The Rust, Python and Wasm targets do not use this work.
 
-**Next experiment.** Give strings a native view, starting with `s[i]`, `len(s)` and comparison of one character, and measure the lexer. Checked dispatch still runs the reference on every call.
+### Strings, record fields and Node snapshots · 2026-12-22
+
+**What shipped.** [Native strings](docs/native.md#strings), native writes to scalar record fields, direct field writes on Node, and snapshots that Node freezes only when they leave a library. See [the measurements](benchmarks/README.md#strings-and-record-fields).
+
+**A mistake to learn from.** The faster boxed path added on 2026-12-21 checked the result of `/` as an integer. On Linux, `1 / x` failed whenever the types were only known at run time and the result was a fraction. No test and no fuzzed program did that. It is fixed, and [operators.am](tests/operators.am) now compares every operator on both targets. That program also found two older differences with infinities and NaN.
+
+**The two open questions from 0.3.**
+
+- *Node ranking gap.* Frozen arrays were the main cost: V8 reads them three to four times slower. Reuse now beats handwritten JS insertion at K=10, ties on one K=50 feed and still loses the other two by 20 to 40%. See [the table](benchmarks/README.md#node-reuse-on-2026-12-22).
+- *Frame tails.* Four alternating runs per build showed no frame over 16.67 ms at 1,024 bodies. One unchanged Linux binary varied by up to 50% between runs, so this machine cannot settle p99. That still needs an idle, dedicated one.
+
+**Evidence.** [String tests](tests/native-text.am), [field tests](tests/native-records.am) and the fuzzer, extended with strings and with two names for one record. 10,250 programs with field writes and 10,500 with strings had no mismatch. Bugs planted in the string, field and snapshot code were caught, except three in the field code that cannot change a result.
+
+**Next experiment.** Building strings. `out += c` in a loop copies the whole string on every step on Linux, so its cost is quadratic: 80,000 appends took 302 ms against 4 ms on Node. Give a string variable that a loop only appends to a growable native buffer, and measure `Text.lines` and the emitter. Checked dispatch still runs the reference on every call.
 
 ## Goal
 
@@ -221,8 +234,8 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Profile Node selection.** Measure validation, frozen-array reads and buffer writes separately with `benchmarks/feeds.cjs`. Keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints. Repeat on a second CPU before changing thresholds.
-2. **Study frame tails.** Alternate matched SDK builds with `benchmarks/collide.cjs`. Record p95, p99, maxima and every missed frame. Keep per-tick replay and the full reference. Explore optimizing the grid only after separating grid, result allocation and comparison costs.
+1. **Finish Node selection at K=50.** Frozen-array reads are [no longer the cost](#strings-record-fields-and-node-snapshots--2026-12-22). Measure buffer writes and heap moves next with `benchmarks/feeds.cjs`. Keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints. Repeat on a second CPU before changing thresholds.
+2. **Study frame tails on a dedicated machine.** Alternate matched SDK builds with `benchmarks/collide.cjs`. Record p95, p99, maxima and every missed frame. Keep per-tick replay and the full reference. Explore optimizing the grid only after separating grid, result allocation and comparison costs.
 3. **Broaden recovery.** Today Result payloads exclude records and handles. A record payload needs module identity, field checks and a host representation. Start with an opaque checked file cursor. Existing chunk reads reopen a stable file, so concurrent edits can mix versions. Whole-stdin examples still materialize input.
 4. **Check long-lived hosts.** Profile deeply nested dynamic graphs and repeated stream batches. Typed snapshots avoid cycles by construction. Cycle checks for dynamic writes can traverse a large graph. There is no general ownership checker or resource sandbox.
 5. **Portability and release work.** The standalone runtime and linker still use C++ and target Linux x86-64. New host APIs are absent from the Rust emitter and its Python and Wasm bridges. Regex is a bounded subset. HTTP currently needs external curl and supports GET only. Try the tested archive on a second Linux distribution, verify its dependencies and document compatibility before tagging a stable release.

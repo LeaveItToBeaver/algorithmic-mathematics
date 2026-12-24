@@ -17,12 +17,16 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 
 ### Performance
 
+- Native loops and functions on Linux x86-64 read strings: `s[i]`, `len(s)`, `for` over a string, `contains(s, c)` and comparisons of characters. A [tokenizer kernel](benchmarks/README.md#strings-and-record-fields) went from 196 ms to 0.8 ms.
+- Loops that write scalar record fields run natively on Linux, and Node writes a field of known type directly. A million steps of a falling body went from 623 ms to 4.9 ms on Linux and from 262 ms to 17 ms on Node.
+- Node freezes typed snapshots when they leave a library instead of when they are made. Selecting from a retained snapshot takes about 35 to 80% less time.
 - Functions no longer keep a loop on the boxed path. On Linux x86-64, a function with scalar or integer-collection parameters and a scalar result, or one that writes to a buffer, [compiles to native code](docs/native.md#native-functions), and a small body is inlined, including one that takes a record. `number` and `boolean` values, `return` and rare branches that print or build strings no longer disqualify a loop either. After a failed check a loop returns to native code instead of finishing on the boxed path. Results are compared with Node by a [differential fuzzer](docs/native.md#fuzzing-both-backends). See [the measurements](benchmarks/README.md#calls-records-and-numbers).
 - The boxed path decides common operators, conversions and field reads without string comparisons or temporary copies. Call-heavy checked code takes about half as long and the native compiler about a quarter less.
 - Integer remainders and exact quotients use shifts for powers of two and 32-bit division for small operands.
 
 ### Fixed
 
+- On Linux, arithmetic between an integer and an infinity failed when the types were only known at run time, and `1 ^ NaN` and `1 ^ Infinity` were 1. Both now match Node.
 - `min` and `max` on Linux returned the other operand for NaN and ignored the sign of zero. They now match Node.
 - Linux printed `1e-08` where Node prints `1e-8`, and Node printed `-0` where Linux prints `0`.
 - On Node, a variant that throws is named together with its input.

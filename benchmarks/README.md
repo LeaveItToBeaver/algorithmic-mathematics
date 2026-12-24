@@ -125,6 +125,27 @@ One run on a shared Intel Xeon at 2.30 GHz with Node 22.23.5, in milliseconds:
 
 Before is 36919a1 with the printing fixes. The machine was not idle, and repeated runs varied by up to a factor of two.
 
+## Strings and record fields
+
+```sh
+./sdk/am run benchmarks/text.am
+./sdk/am run benchmarks/bodies.am
+```
+
+[text.am](text.am) scans 249,856 characters five ways. [bodies.am](bodies.am) updates the fields of one record a million times. Medians of three and five runs on the machine above, in milliseconds. Before is the build with native functions but without this work.
+
+| Kernel | Linux before | Linux now | Node before | Node now |
+| --- | ---: | ---: | ---: | ---: |
+| vowels | 47.7 | 0.53 | | 10.2 |
+| tokens | 196 | 0.79 | | 7.4 |
+| hash | 59.9 | 1.5 | | 8.3 |
+| runs | 63.1 | 0.65 | | 5.5 |
+| roman | 115 | 2.1 | | 3.7 |
+| fall | 623 | 4.9 | 262 | 17.2 |
+| tally | 275 | 10.4 | 270 | 12.2 |
+
+String loops did not change on Node.
+
 ## Search performance
 
 The search benchmarks below use Node and the Rust emitter. The `AMLang rustc` labels in `run.cjs` distinguish that executable from direct x86-64 generation.
@@ -216,6 +237,21 @@ node benchmarks/feeds.cjs ./sdk ./previous-sdk > comparison.json
 - A fresh Node call times snapshot validation and copying followed by `tryTop`. A fresh Linux call copies a checked IntBuffer to an immutable snapshot before selection. The native input already consists of checked integers. Reuse measures selection on one retained snapshot. The fresh reports include snapshot time as a separate median. Clock reads are included. Generation, compilation, printing and checking the output happen outside the timed interval.
 - Each method runs in a separate child process. The parent compares **every ordered index** against an independent full sort with explicit input-order tie breaks. There are 25 warmups and 51 measured calls per case. The two direct JS baselines assume valid input. They skip boundary validation. Linux peak RSS is for the whole child across all cases, including startup and output. The launcher can set a floor on small native measurements. RSS is not an allocation count.
 - CI saves `feeds.json` next to the existing ranking and collision reports. An incorrect result fails the run. Time and RSS are observations.
+
+### Node reuse on 2026-12-22
+
+Typed snapshots are no longer frozen inside AMLang, only when they leave the library. Medians in microseconds on a shared Intel Xeon at 2.30 GHz with Node 22.23.5, from two runs before and three after. Single runs differed by up to a factor of 2.6.
+
+| Feed, K | JS insertion | Node reuse before | Node reuse now |
+| --- | ---: | ---: | ---: |
+| Votes, 10 | 64 | 101 | 21 |
+| Votes, 50 | 70 | 155 | 99 |
+| Bursts, 10 | 71 | 93 | 57 |
+| Bursts, 50 | 168 | 305 | 161 |
+| Long tail, 10 | 65 | 95 | 45 |
+| Long tail, 50 | 82 | 171 | 100 |
+
+JS insertion still wins two of the three K=50 feeds.
 
 ### Local comparison on 2026-12-21
 

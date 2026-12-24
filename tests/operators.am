@@ -1,0 +1,27 @@
+// Every operator on every pair of awkward values, all of them dynamic, so that
+// each target decides at run time. tests/native.sh compares the two outputs.
+function show(value) {
+    print(value);
+    if (value == 0) { print(1 / value); }
+}
+function values(): Array {
+    return list(0, -0.0, 1, -1, 2, 3, -7, 10, 0.5, -2.25, 4294967296, 9007199254740991, 1 / 0, -1 / 0, 0 / 0);
+}
+// Both integers, with a result outside the safe range, stops the program.
+function large(a, b): boolean {
+    const most = 9007199254740991;
+    return (a == most || b == most || a * 1.5 == 6442450944) && abs(b) < 1 / 0 && abs(a) < 1 / 0;
+}
+function apply(a, b): void {
+    show(a / b);
+    show(a < b); show(a > b); show(a <= b); show(a >= b); show(a == b); show(a != b);
+    if (!large(a, b)) { show(a + b); show(a - b); show(a * b); }
+    // V8 and the C library round fractional powers differently.
+    if (!large(a, b) && b != 0.5 && b != -2.25) { show(a ^ b); }
+    if (b != 0) { show(a % b); }
+}
+function main(): void {
+    for (const a of values()) {
+        for (const b of values()) { apply(a, b); }
+    }
+}

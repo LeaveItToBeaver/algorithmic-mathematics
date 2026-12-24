@@ -9,7 +9,10 @@ function xLoopReal(c, plan, e, slow) {
         push(c.lines, "660fefc0f2480f2ac0"); // pxor xmm0,xmm0 / cvtsi2sd xmm0,rax
         return 0;
     }
-    if (loopNamed(e)) { xGetReal(c, plan, loopOwner(e)); }
+    if (loopCell(plan, e)) {
+        xGet(c, plan, "&" + loopOwner(e));
+        push(c.lines, "f20f1000"); // movsd xmm0,[rax]
+    } else if (loopNamed(e)) { xGetReal(c, plan, loopOwner(e)); }
     else if (e.kind == "letIn") {
         xLoopLet(c, plan, e, slow);
         xLoopReal(c, plan, e.args[1], slow);
@@ -80,7 +83,7 @@ function xRealLiteral(c, value) {
 function xRealPair(c, plan, args, slow) {
     xLoopReal(c, plan, args[0], slow);
     const rhs = args[1];
-    if (loopNamed(rhs) && !integer(rhs.ty)) { xGetRealRight(c, plan, loopOwner(rhs)); return 0; }
+    if (loopNamed(rhs) && !integer(rhs.ty) && !loopCell(plan, rhs)) { xGetRealRight(c, plan, loopOwner(rhs)); return 0; }
     push(c.lines, "4883ec08f20f110424"); // sub rsp,8 / movsd [rsp],xmm0
     xLoopReal(c, plan, rhs, slow);
     push(c.lines, "660f28c8f20f1004244883c408"); // movapd xmm1,xmm0 / movsd xmm0,[rsp] / add rsp,8

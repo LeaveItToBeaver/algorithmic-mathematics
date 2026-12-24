@@ -78,10 +78,11 @@ inline bool boolean(const Value& v) {
     if (auto p = get_if<bool>(&v)) return *p;
     fail("expected boolean");
 }
-// Whether d is integral. The conversion avoids a library call for safe values.
+// Whether d is a finite integer. The conversion avoids a library call for safe
+// values.
 inline bool whole(double d) {
     if (abs(d) <= 9007199254740991.) return static_cast<double>(static_cast<int64_t>(d)) == d;
-    return trunc(d) == d;
+    return isfinite(d) && trunc(d) == d;
 }
 inline double integer(double d) {
     if (!(abs(d) <= 9007199254740991.) || !whole(d)) fail("integer outside the safe range or invalid integer operation");

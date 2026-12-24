@@ -1,15 +1,17 @@
 // Which expressions native code can evaluate, by the kind of their result.
 // int is a safe integer other than negative zero, real a binary64 number and
-// flag a boolean. An int that turns out to be negative zero fails its check.
+// flag a boolean. A unit is a one-character string (NativeText.am). An int that turns out to be negative zero fails its check.
 function loopKind(plan, ty): string {
     if (integer(ty)) { return "int"; }
     if (plan.wide && (ty == "R" || ty == "Number")) { return "real"; }
     if (plan.wide && ty == "Bool") { return "flag"; }
+    if (plan.wide && ty == "String") { return "unit"; }
     return "";
 }
 function loopScalar(plan, e, kind): boolean {
     if (kind == "int") { return loopOperand(plan, e); }
     if (kind == "real") { return loopReal(plan, e); }
+    if (kind == "unit") { return loopUnit(plan, e); }
     return loopCondition(plan, e);
 }
 function loopName(plan, id, kind): boolean {
@@ -43,19 +45,39 @@ function loopOwner(e): string {
     return e.value;
 }
 function loopRead(plan, e, kind): boolean {
+    if (loopCell(plan, e)) {
+        const id = "&" + loopOwner(e);
+        if (!contains(plan.names, id)) { push(plan.cells, e); }
+        return loopName(plan, id, "cell");
+    }
     if (e.kind == "field" && !contains(plan.names, loopOwner(e))) {
         if (plan.output != "") { return loopReject(plan, "reads the field " + loopOwner(e)); }
         push(plan.fields, e);
     }
     return loopName(plan, loopOwner(e), kind);
 }
-function loopViewed(ty): boolean { return contains(list("IntBuffer", "List:Z", "List:N"), ty); }
+// Whether a scalar field is read from its record each time.
+function loopCell(plan, e): boolean { return plan.mutates && e.kind == "field"; }
+// p.key = value, as the field p.key.
+function loopTarget(e): Expr {
+    return Expr(e.offset, "field", e.ty, e.args[0], list(Expr(e.offset, "var", "Any", e.value, list())));
+}
+function loopViewed(ty): boolean { return contains(list("IntBuffer", "List:Z", "List:N", "String"), ty); }
+function loopViews(plan, id): boolean {
+    let i = 0;
+    while (i < len(plan.views)) {
+        if (loopOwner(plan.views[i]) == id) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
 function loopView(plan, owner): boolean {
     if (owner.kind == "call") { return loopRefuse(plan, owner); }
     if (!loopNamed(owner)) { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
-    if (!loopViewed(owner.ty)) {
+    if (!loopViewed(owner.ty) || (owner.ty == "String" && !plan.wide)) {
         return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than an IntBuffer or integer array");
     }
+    if (contains(plan.names, loopOwner(owner))) { return loopReject(plan, "stores a string in " + loopOwner(owner) + " while reading it"); }
     let i = 0;
     while (i < len(plan.views)) {
         if (loopOwner(plan.views[i]) == loopOwner(owner)) {
@@ -126,7 +148,7 @@ function loopOperand(plan, e): boolean {
     }
     if (!integer(e.ty)) { return loopRefuse(plan, e); }
     if (loopCalls(e, "len")) { return loopView(plan, e.args[0]); }
-    if (e.kind == "at" || matchesNode(e, "host", "intAt")) {
+    if (e.kind == "at" || matchesNode(e, "host", "intAt") || (plan.wide && matchesNode(e, "host", "codeUnit"))) {
         return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
     }
     if (loopNamed(e)) { return loopRead(plan, e, "int"); }
@@ -172,6 +194,7 @@ function loopCondition(plan, condition): boolean {
         const a = condition.args[0];
         const b = condition.args[1];
         if (plan.wide) {
+            if (a.ty == "String" && b.ty == "String") { return loopCompareText(plan, a, b, op); }
             if (a.ty == "Bool" && b.ty == "Bool") { return loopCondition(plan, a) && loopCondition(plan, b); }
             if (!loopWhole(plan, a) || !loopWhole(plan, b)) { return loopReal(plan, a) && loopReal(plan, b); }
         }
@@ -179,6 +202,7 @@ function loopCondition(plan, condition): boolean {
     }
     if (plan.wide && condition.ty == "Bool") {
         if (condition.kind == "literal") { return true; }
+        if (textMember(condition)) { return loopMember(plan, condition); }
         if (loopNamed(condition)) { return loopRead(plan, condition, "flag"); }
         if (condition.kind == "letIn") { return loopLet(plan, condition, "flag"); }
         if (condition.kind == "call") { return loopCall(plan, condition, "flag"); }
@@ -198,6 +222,15 @@ function loopLet(plan, e, kind): boolean {
     return loopScalar(plan, e.args[1], kind);
 }
 function loopStore(plan, e): boolean {
+    if (e.kind == "set") {
+        const kind = loopKind(plan, e.ty);
+        if (plan.output != "" || !plan.wide) { return loopReject(plan, "contains a record field write"); }
+        if (kind == "" || kind == "unit") {
+            return loopReject(plan, "stores " + loopTyped(e.ty) + " in " + e.value + "." + e.args[0]);
+        }
+        if (e.value == "") { return loopReject(plan, "writes a field of an expression"); }
+        return loopScalar(plan, e.args[1], kind) && loopRead(plan, loopTarget(e), kind);
+    }
     // Appending to a buffer the region does not read cannot move a view.
     // The runtime still refuses an append to an aliased view.
     if (loopCalls(e, "std$Arrays$appendInt") && e.args[0].kind == "var" && plan.output == "") {

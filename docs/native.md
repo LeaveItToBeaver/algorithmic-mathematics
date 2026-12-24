@@ -76,23 +76,33 @@ The AM64-1 object format contains hex instruction bytes, named labels, 32-bit im
 | Native | Notes |
 | --- | --- |
 | `int`, `uint`, `number` and `boolean` variables | Read-only fields of a record variable count too, such as `b.vx[i]` or `b.width`. The region reads them once on entry. |
+| Writes to `int`, `uint`, `number` and `boolean` fields, `b.x += b.vx` | Two variables can name one record, so a region that writes a field reads and writes scalar fields in memory each time. |
+| `s[i]`, `len(s)`, `for (const c of s)`, `contains(s, c)`, and comparisons of a character with a character or a literal | A string is read where it lies, and one character is held as a number. See [Strings](#strings). |
 | `+ - * / %`, comparisons, `&&`, `||`, `!`, `abs`, `min`, `max`, `floor`, `half`, `sqrt` | Conditions short-circuit as on the ordinary path. `^` stays checked. |
 | `len`, indexing and writes on `IntBuffer` and integer arrays, `Arrays.swap`, `Arrays.appendInt`, `assert` | A region cannot append to a buffer that it also reads. |
 | Calls to [native functions](#native-functions) | Small bodies are inlined. |
 
-A statement inside an `if` or `else` branch may be anything. When it has no native form, such as `print` or a string assignment, native code leaves the region at that statement, the ordinary code runs it, and a later iteration enters the region again. `return` works the same way. The same statement outside a branch would run on every iteration, so it keeps the loop on the ordinary path. The limits per region are 1,024 operand nodes, 64 variables and eight collections.
+A statement inside an `if` or `else` branch may be anything. When it has no native form, such as `print` or building a string, native code leaves the region at that statement, the ordinary code runs it, and a later iteration enters the region again. `return` works the same way. The same statement outside a branch would run on every iteration, so it keeps the loop on the ordinary path. The limits per region are 1,024 operand nodes, 64 variables and eight collections.
 
 [X64Integers.am](../compiler/backend/x64/X64Integers.am) checks intermediate results against the safe-integer range, including multiplication overflow, invalid remainder and unsigned underflow. Native integers have no negative zero. An operation that would produce one leaves the statement to the ordinary path, unless the sign cannot be observed, as in `x % 2 == 0`. A quotient bound to an integer uses integer division and must be exact. [X64Reals.am](../compiler/backend/x64/X64Reals.am) matches the runtime's binary64 results bit for bit, including NaN, infinities and the sign of zero. [X64Registers.am](../compiler/backend/x64/X64Registers.am) gives registers to the most used names, counting a use in a nested loop eight times.
 
 ### Native functions
 
-[NativeFunctions.am](../compiler/analysis/NativeFunctions.am) finds functions that need no boxed values: parameters are scalars, `IntBuffer` or integer arrays, the result is a scalar, and every statement has a native form. Each also keeps its ordinary checked code, which untyped and boxed callers can still reach. Recursion works, including between functions.
+[NativeFunctions.am](../compiler/analysis/NativeFunctions.am) finds functions that need no boxed values: parameters are scalars, strings, `IntBuffer` or integer arrays, the result is a scalar, and every statement has a native form. Each also keeps its ordinary checked code, which untyped and boxed callers can still reach. Recursion works, including between functions.
 
 - **Without effects.** When a check fails, the function sets the carry flag and returns. Its native callers do the same, up to checked code, which runs the ordinary function from the start and reports the failure or finds the answer.
 - **Writing to a buffer.** Such a function cannot start over. It moves its variables into a runtime frame, continues in its own checked code at the statement that failed and returns that result to its native caller. A call to one must be a whole statement or the whole value of an assignment or `return`, so that nothing after it can fail and repeat it. It cannot have an `ensures` clause.
 - **With a record parameter.** There is no native form for a record. A function whose body is one returned expression or one buffer write replaces the call instead. `at(grid, x, y)` and `put(grid, x, y, v)` cost what their bodies cost.
 
-Functions with string or untyped parameters, results of other types and algorithms with variants stay checked. The recursion limit of 8,192 calls holds across native and checked frames. Inlined calls do not count toward it.
+- **Returning a character, or taking a character as a string.** A small one, such as `digit(c)`, is inlined.
+
+Functions with untyped parameters, results of other types and algorithms with variants stay checked. The recursion limit of 8,192 calls holds across native and checked frames. Inlined calls do not count toward it.
+
+### Strings
+
+[NativeText.am](../compiler/analysis/NativeText.am) finds the string variables of a loop that only ever hold one character, or the empty string, and keeps each as a UTF-16 unit in a register. Other strings are viewed: `rt_view_text` supplies the address and length on entry, and indexing checks the length. A region cannot reassign a string that it views. [X64Text.am](../compiler/backend/x64/X64Text.am) turns `contains(" \t\n", c)` into comparisons.
+
+Building strings, `slice`, comparing two whole strings and reading an `Array<string>` stay checked.
 
 ### Indexed storage and recovery
 
@@ -114,7 +124,9 @@ Run [the buffer tests](../tests/buffer-loops.am), [the region tests](../tests/na
 python3 tests/fuzz-regions.py ./sdk/am 0 100 /tmp/fuzz
 ```
 
-[The fuzzer](../tests/fuzz-regions.py) writes 25 random programs per seed, with helpers of each shape above, values around the integer limits, NaN, negative zero, aliased buffers and rare branches. Node and the SDK must print the same state and exit with the same status. It keeps the sources of a seed that fails and exits with status 1. Run it after changing the analysis, the emitter or the runtime. Plant a bug first if you change the generator, and check that it is found.
+[The fuzzer](../tests/fuzz-regions.py) writes 25 random programs per seed, with helpers of each shape above, values around the integer limits, NaN, negative zero, aliased buffers and records, strings, field writes and rare branches. Node and the SDK must print the same state and exit with the same status. It keeps the sources of a seed that fails and exits with status 1. Run it after changing the analysis, the emitter or the runtime. Plant a bug first if you change the generator, and check that it is found.
+
+The fuzzer covers code with known types. [operators.am](../tests/operators.am) applies every operator to pairs of awkward values whose types are only known at run time, and tests/native.sh compares the two targets. Fractional powers are left out, because V8 and the C library can differ in the last digit.
 
 ## Preview limits
 

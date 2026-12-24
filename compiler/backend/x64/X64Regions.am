@@ -37,7 +37,8 @@ function xLoopBlock(c, plan, body, stubs) {
             push(c.lines, "31c0"); // xor eax,eax
             xPut(c, plan, index);
             xLoopNested(c, plan, shape[0], shape[1], slow, stubs);
-        } else if (line.kind == "eval") {
+        } else if (line.kind == "set") { xLoopEffect(c, plan, line, slow); }
+        else if (line.kind == "eval") {
             xLoopEffect(c, plan, line.args[0], slow);
         } else if (line.kind == "return") {
             // A writing callee has already returned the word to pass on.
@@ -109,6 +110,7 @@ function xBoxNames(c, plan, declared) {
             } else {
                 xWord(c, "488bbd", slot.place); // mov rdi,[rbp+slot]
                 if (slot.kind == "int") { xOp(c, "box_i64"); }
+                else if (slot.kind == "unit") { xOp(c, "box_unit"); }
                 else { xOp(c, "box_flag"); }
             }
             xSlot(c, "store", id);
@@ -173,6 +175,18 @@ function xLoadName(c, plan, id) {
     }
     xSlot(c, "load", id);
 }
+// The address of a scalar field, or zero when the record cannot have one. The
+// frame keeps the record alive, and its fields never move.
+function xFindCell(c, plan, slot) {
+    let i = 0;
+    while ("&" + loopOwner(plan.cells[i]) != slot.id) { i = i + 1; }
+    const field = plan.cells[i];
+    xSlot(c, "load", field.args[0].value);
+    push(c.lines, "be"); // mov esi,kind
+    push(c.lines, "#" + xKindCode(nativeKind(field.ty)));
+    xString(c, "cell", field.value);
+    xWord(c, "488985", slot.place); // mov [rbp+slot],rax
+}
 function xUnbox(c, plan, slot) {
     xLoadName(c, plan, slot.id);
     if (slot.kind == "real") {
@@ -181,6 +195,7 @@ function xUnbox(c, plan, slot) {
         return 0;
     }
     if (slot.kind == "int") { xOp(c, "unbox_i64"); }
+    else if (slot.kind == "unit") { xOp(c, "unbox_unit"); }
     else {
         xOp(c, "condition");
         push(c.lines, "89c0"); // mov eax,eax (zero extends)
@@ -214,10 +229,15 @@ function xIntegerLoop(c, condition, body, start, end): string {
             // A bail boxes declared variables, possibly before they are set.
             xWord(c, "48c785", slot.place); // mov qword [rbp+slot],0
             push(c.lines, "#0");
+        } else if (slot.kind == "cell") {
+            xFindCell(c, plan, slot);
+            push(c.lines, "4885c0"); // test rax,rax
+            xJump(c, "0f84", slow);
         } else {
             xUnbox(c, plan, slot);
-            if (slot.kind == "int") {
-                push(c.lines, "4883f801"); // cmp rax,1 overflows only for the INT64_MIN sentinel
+            // INT64_MIN stands for negative zero or a string of another length.
+            if (slot.kind == "int" || slot.kind == "unit") {
+                push(c.lines, "4883f801"); // cmp rax,1 overflows only for that sentinel
                 xJump(c, "0f80", slow);
             }
         }

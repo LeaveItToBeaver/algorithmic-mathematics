@@ -1,0 +1,124 @@
+// Characters and comparisons of strings in native code.
+function xLoopUnit(c, plan, e, slow) {
+    if (e.kind == "literal") {
+        push(c.lines, "b8"); // mov eax,imm32
+        push(c.lines, "#" + text(textCodes(e)[0]));
+    } else if (e.kind == "at") {
+        xCheckedIndex(c, plan, e.args, slow);
+        push(c.lines, "0fb70441"); // movzx eax,word [rcx+rax*2]
+    } else if (e.kind == "var") { xGet(c, plan, e.value); }
+    else if (e.kind == "letIn") {
+        xLoopLet(c, plan, e, slow);
+        xLoopUnit(c, plan, e.args[1], slow);
+    } else { xLoopUnit(c, plan, loopInlined(plan, e), slow); }
+}
+// Order strings against strings of at most one character with one number:
+// -1 for an empty string, twice the code of a single character and one more
+// for a longer string that starts with it.
+function xTextKey(c, plan, e, slow) {
+    if (e.kind == "literal") {
+        const codes = textCodes(e);
+        push(c.lines, "48c7c0"); // mov rax,simm32
+        if (len(codes) == 0) { push(c.lines, "#4294967295"); }
+        else { push(c.lines, "#" + text(codes[0] * 2)); }
+    } else if (loopIsUnit(plan, e)) {
+        xLoopUnit(c, plan, e, slow);
+        push(c.lines, "01c0"); // add eax,eax
+    } else {
+        const slot = xViewSlot(plan, e);
+        const done = xLabel(c);
+        push(c.lines, "48c7c0"); // mov rax,-1
+        push(c.lines, "#4294967295");
+        xWord(c, "488b95", slot + 1); // mov rdx,count
+        push(c.lines, "4885d2"); // test rdx,rdx
+        xJump(c, "0f84", done);
+        xWord(c, "488b8d", slot); // mov rcx,base
+        push(c.lines, "0fb70101c0"); // movzx eax,word [rcx] / add eax,eax
+        push(c.lines, "4883fa01"); // cmp rdx,1
+        xJump(c, "0f84", done);
+        push(c.lines, "ffc0"); // inc eax
+        xMark(c, done);
+    }
+}
+function xTextBranch(c, plan, e, slow, target, when) {
+    const a = e.args[0];
+    const b = e.args[1];
+    if (textLong(a)) { xTextEqual(c, plan, b, a, slow, target, (e.value == "==") == when); return 0; }
+    if (textLong(b)) { xTextEqual(c, plan, a, b, slow, target, (e.value == "==") == when); return 0; }
+    if (loopIsUnit(plan, a) && b.kind == "literal" && len(textCodes(b)) == 1) {
+        xLoopUnit(c, plan, a, slow);
+        push(c.lines, "483d"); // cmp rax,imm32
+        push(c.lines, "#" + text(textCodes(b)[0]));
+    } else {
+        xTextKey(c, plan, a, slow);
+        push(c.lines, "50"); // push rax
+        xTextKey(c, plan, b, slow);
+        push(c.lines, "4889c1584839c8"); // mov rcx,rax / pop rax / cmp rax,rcx
+    }
+    xCompared(c, e.value, target, when);
+    return 0;
+}
+// Compare with a literal of several characters.
+function xTextEqual(c, plan, e, literal, slow, target, when) {
+    const codes = textCodes(literal);
+    const differ = xLabel(c);
+    if (e.kind == "literal") {
+        if ((join(textSpelled(e), ",") == join(textSpelled(literal), ",")) == when) { xJump(c, "e9", target); }
+        return 0;
+    }
+    if (loopIsUnit(plan, e)) {
+        // One character never equals several, but reading it can still fail.
+        xLoopUnit(c, plan, e, slow);
+        if (!when) { xJump(c, "e9", target); }
+        return 0;
+    }
+    let no = target;
+    if (when) { no = differ; }
+    const slot = xViewSlot(plan, e);
+    xWord(c, "488b85", slot + 1); // mov rax,count
+    push(c.lines, "483d"); // cmp rax,imm32
+    push(c.lines, "#" + text(len(codes)));
+    xJump(c, "0f85", no);
+    xWord(c, "488b8d", slot); // mov rcx,base
+    let i = 0;
+    while (i < len(codes)) {
+        push(c.lines, "0fb741" + xByte(i * 2) + "3d"); // movzx eax,word [rcx+i*2] / cmp eax,imm32
+        push(c.lines, "#" + text(codes[i]));
+        xJump(c, "0f85", no);
+        i = i + 1;
+    }
+    if (when) { xJump(c, "e9", target); }
+    xMark(c, differ);
+    return 0;
+}
+function xTextMember(c, plan, e, slow, target, when) {
+    const codes = textCodes(e.args[0]);
+    const yes = xLabel(c);
+    xLoopUnit(c, plan, e.args[1], slow);
+    let i = 0;
+    while (i < len(codes)) {
+        push(c.lines, "3d"); // cmp eax,imm32
+        push(c.lines, "#" + text(codes[i]));
+        if (when) { xJump(c, "0f84", target); }
+        else { xJump(c, "0f84", yes); }
+        i = i + 1;
+    }
+    if (!when) { xJump(c, "e9", target); }
+    xMark(c, yes);
+}
+// A string argument is a view, or the address of a unit in the word that a
+// collection would use for its own address.
+function xTextArgument(c, plan, e, slow) {
+    if (loopIsUnit(plan, e)) {
+        xLoopUnit(c, plan, e, slow);
+        push(c.lines, "50488d042468"); // push rax / lea rax,[rsp] / push imm32
+        push(c.lines, "#1");
+        push(c.lines, "50"); // push rax
+        return 0;
+    }
+    const slot = xViewSlot(plan, e);
+    xWord(c, "ffb5", slot + 2);
+    xWord(c, "ffb5", slot + 1);
+    xWord(c, "ffb5", slot);
+    return 0;
+}
