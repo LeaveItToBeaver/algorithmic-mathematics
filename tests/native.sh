@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 mkdir "second generation" parts
-cp -R "$root/compiler/compiler.am" "$root/compiler/frontend" "$root/compiler/analysis" "$root/compiler/backend" parts/
+cp -R "$root/compiler/compiler.am" "$root/compiler/frontend" "$root/compiler/analysis" "$root/compiler/lowering" "$root/compiler/backend" parts/
 cp "$sdk"/am "$sdk"/runtime.* "second generation/"
 cp -R "$sdk/std" "second generation/"
 native() { env -i PATH=/nonexistent "$@"; }

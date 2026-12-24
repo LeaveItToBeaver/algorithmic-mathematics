@@ -73,11 +73,7 @@ function resultArm(p, pair, tag): Block {
     while (n < len(body.nodes)) { push(lines, body.nodes[n]); n = n + 1; }
     return Block(lines, body.returns);
 }
-function matchResult(p, start): Block {
-    expect(p, "(");
-    const value = handledCall(p);
-    expect(p, ")");
-    expect(p, "{");
+function matchResult(p, start, value): Block {
     const key = "$result" + text(start);
     const pair = Expr(start, "var", value.ty, key, list());
     let first = "Ok";

@@ -2,7 +2,10 @@
 function pass(p, program) {
     while (peek(p) != "") {
         if (eat(p, "record")) { push(program.functions, recordDef(p)); }
-        else if (eat(p, "const")) { constantDef(p, program); }
+        else if (peek(p) == "enum" && enumNamed(p, p.tokens[p.pos + 1].raw) != false) {
+            take(p);
+            enumDef(p);
+        } else if (eat(p, "const")) { constantDef(p, program); }
         else { push(program.functions, functionDef(p)); }
     }
 }

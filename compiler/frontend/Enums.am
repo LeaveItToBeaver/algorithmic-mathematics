@@ -1,0 +1,249 @@
+// Enums and match. An enum value stays an enum in the typed tree. Lowering
+// turns it into an integer, or into a record if a variant carries data.
+record Variant(name: string, fields: Array, tag: int);
+// One case of a match. No tests stand for else. nodes holds the statements,
+// or the value of a match used as an expression.
+record Arm(tests: Array, names: Array, nodes: Array);
+
+function enumNamed(p, id) {
+    const def = declaredType(p, id);
+    if (def == false || def.kind != "enum") { return false; }
+    return def;
+}
+function plainEnum(def): boolean {
+    let i = 0;
+    while (i < len(def.members)) {
+        if (len(def.members[i].fields) > 0) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+// Whether a value of the type is no longer marked as an enum at run time, so
+// that nothing could check a dynamic value.
+function unmarked(world, ty): boolean {
+    if (typedList(ty)) { return unmarked(world, element(ty)); }
+    const def = find(world.types, ty);
+    return def != false && def.kind == "enum" && plainEnum(def);
+}
+function enumDef(p) {
+    const id = name(p);
+    const def = find(p.world.types, p.prefix + id);
+    declare(p, Signature(id, list(), def.name, "enum", false));
+    expect(p, "{");
+    let more = true;
+    while (more) {
+        const key = name(p);
+        let fields = list();
+        if (eat(p, "(")) { fields = parameters(p, false); }
+        if (!p.checking) {
+            if (find(def.members, key) != false) { error(p, "duplicate variant " + key); }
+            push(def.members, Variant(key, fields, len(def.members)));
+        }
+        more = eat(p, ",") && peek(p) != "}";
+    }
+    expect(p, "}");
+}
+// Direction.North, Shape.Circle(2), Direction.all or Direction.count, with
+// the cursor after the dot.
+function variantValue(p, def, start): Expr {
+    const at = position(p);
+    const key = name(p);
+    const variant = find(def.members, key);
+    const args = list();
+    if (peek(p) == "(") {
+        take(p);
+        if (!eat(p, ")")) {
+            let more = true;
+            while (more) {
+                const value = expression(p, 1);
+                if (variant != false && len(args) < len(variant.fields)) {
+                    const field = variant.fields[len(args)];
+                    push(args, checked(p, value, field.ty, key + "." + field.name));
+                } else { push(args, value); }
+                more = eat(p, ",");
+            }
+            expect(p, ")");
+        }
+    }
+    if (!p.checking) { return Expr(start, "empty", def.name, "", list()); }
+    if (variant == false && plainEnum(def)) {
+        if (key == "count") { return Expr(start, "literal", "Z", text(len(def.members)), list()); }
+        if (key == "all") { return Expr(start, "enumAll", "List:" + def.name, "", list()); }
+    }
+    if (variant == false) { diagnostic(p.path, p.source, at, typeName(def.name) + " has no variant " + key); }
+    if (len(args) != len(variant.fields)) {
+        diagnostic(p.path, p.source, at, key + " expects " + text(len(variant.fields)) + " values, got " + text(len(args)));
+    }
+    return Expr(start, "variant", def.name, key, args);
+}
+// The name of a plain enum value, for text and print.
+function shownEnum(p, e): Expr {
+    if (!p.checking || !unmarked(p.world, e.ty) || typedList(e.ty)) { return e; }
+    return Expr(e.offset, "enumText", "String", "", list(e));
+}
+
+function pattern(p, subject, arm) {
+    const start = position(p);
+    const token = peek(p);
+    if (token == "" || !letter(token[0]) || token == "true" || token == "false") {
+        push(arm.tests, binary(p, subject, "==", scalarPattern(p, subject)));
+        return;
+    }
+    const def = find(p.world.types, subject.ty);
+    let id = name(p);
+    while (eat(p, ".")) { id = name(p); }
+    if (p.checking && (def == false || def.kind != "enum")) {
+        const known = find(p.defs, id);
+        if (id == "Ok" || id == "Err") { diagnostic(p.path, p.source, subject.offset, "expected a Result call"); }
+        if (known == false || known.kind != "const") {
+            diagnostic(p.path, p.source, start, "expected a value or a constant to compare with");
+        }
+        push(arm.tests, binary(p, subject, "==", checked(p, constantValue(p, known, start), subject.ty, "case")));
+        return;
+    }
+    let fields = list();
+    if (p.checking) {
+        const variant = find(def.members, id);
+        if (variant == false) { diagnostic(p.path, p.source, start, typeName(def.name) + " has no variant " + id); }
+        fields = variant.fields;
+    }
+    push(arm.tests, id);
+    if (!eat(p, "(")) { return; }
+    const names = arm.names;
+    if (!eat(p, ")")) {
+        let more = true;
+        while (more) {
+            const at = position(p);
+            const key = name(p);
+            let ty = "Any";
+            if (len(names) < len(fields)) { ty = fields[len(names)].ty; }
+            push(names, Binding(key, ty, false));
+            more = eat(p, ",");
+            if (p.checking && !more && len(names) != len(fields)) {
+                diagnostic(p.path, p.source, at, id + " has " + text(len(fields)) + " values, got " + text(len(names)));
+            }
+        }
+        expect(p, ")");
+    }
+}
+function scalarPattern(p, subject): Expr {
+    const start = position(p);
+    const value = expression(p, 11);
+    let inner = value;
+    if (inner.kind == "unary") { inner = inner.args[0]; }
+    if (inner.kind != "literal") { diagnostic(p.path, p.source, start, "expected a value or a constant to compare with"); }
+    return checked(p, value, subject.ty, "case");
+}
+// One case up to its body. A name is bound only when the case has one pattern.
+function armHead(p, subject): Arm {
+    const arm = Arm(list(), list(), list());
+    if (eat(p, "else")) { return arm; }
+    let more = true;
+    while (more) {
+        pattern(p, subject, arm);
+        more = eat(p, ",");
+    }
+    if (len(arm.names) > 0 && len(arm.tests) > 1) { error(p, "a case with several patterns cannot bind names"); }
+    let i = 0;
+    while (i < len(arm.names)) {
+        const item = arm.names[i];
+        if (item.name != "_") { bind(p, item.name, item.ty, false); }
+        i = i + 1;
+    }
+    return arm;
+}
+// Every value must have a case, and no case may come twice.
+function checkArms(p, start, subject, arms) {
+    if (!p.checking) { return; }
+    const def = find(p.world.types, subject.ty);
+    const seen = list();
+    let open = true;
+    let i = 0;
+    while (i < len(arms)) {
+        const tests = arms[i].tests;
+        if (!open) { diagnostic(p.path, p.source, start, "else has to be the last case"); }
+        if (len(tests) == 0) { open = false; }
+        let j = 0;
+        while (j < len(tests)) {
+            if (def != false) {
+                if (contains(seen, tests[j])) { diagnostic(p.path, p.source, start, "two cases for " + tests[j]); }
+                push(seen, tests[j]);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if (!open) { return; }
+    if (def == false) { diagnostic(p.path, p.source, start, "match on " + typeName(subject.ty) + " needs an else case"); }
+    i = 0;
+    while (i < len(def.members)) {
+        if (!contains(seen, def.members[i].name)) {
+            diagnostic(p.path, p.source, start, "match has no case for " + def.members[i].name);
+        }
+        i = i + 1;
+    }
+}
+// What a match looks at. A call that returns a Result is allowed only here.
+function matchSubject(p): Expr {
+    expect(p, "(");
+    p.subject = true;
+    const value = expression(p, 1);
+    p.subject = false;
+    expect(p, ")");
+    expect(p, "{");
+    if (p.checking && !fallible(value.ty) && !contains(list("Z", "N", "R", "Number", "Bool", "String"), value.ty)) {
+        const def = find(p.world.types, value.ty);
+        if (def == false || def.kind != "enum") {
+            diagnostic(p.path, p.source, value.offset, "cannot match on " + typeName(value.ty));
+        }
+    }
+    return value;
+}
+function matchStatement(p, start): Block {
+    const subject = matchSubject(p);
+    if (fallible(subject.ty)) { return matchResult(p, start, subject); }
+    const arms = list();
+    let returns = true;
+    while (!eat(p, "}")) {
+        if (peek(p) == "") { error(p, "expected '}'"); }
+        const count = len(p.locals);
+        const arm = armHead(p, subject);
+        const body = block(p);
+        while (len(p.locals) > count) { pop(p.locals); }
+        returns = returns && body.returns;
+        push(arms, Arm(arm.tests, arm.names, body.nodes));
+    }
+    checkArms(p, start, subject, arms);
+    return single(start, "match", "Unit", "", list(subject, arms), returns && len(arms) > 0);
+}
+// match (d) { North => 1, South => 2, else => 0 }
+function matchValue(p, start): Expr {
+    const subject = matchSubject(p);
+    if (fallible(subject.ty)) { diagnostic(p.path, p.source, start, "match a Result with a statement"); }
+    const raw = list();
+    let ty = "";
+    let more = true;
+    while (more) {
+        const count = len(p.locals);
+        const arm = armHead(p, subject);
+        expect(p, "=>");
+        const value = expression(p, 1);
+        while (len(p.locals) > count) { pop(p.locals); }
+        if (ty == "") { ty = value.ty; }
+        else { ty = sharedType(p, Expr(start, "empty", ty, "", list()), value); }
+        push(raw, Arm(arm.tests, arm.names, list(value)));
+        more = (eat(p, ",") || eat(p, ";")) && peek(p) != "}";
+    }
+    expect(p, "}");
+    checkArms(p, start, subject, raw);
+    const arms = list();
+    let i = 0;
+    while (i < len(raw)) {
+        const arm = raw[i];
+        let value = arm.nodes[0];
+        if (ty != "Z") { value = checked(p, value, ty, "match"); }
+        push(arms, Arm(arm.tests, arm.names, list(value)));
+        i = i + 1;
+    }
+    return Expr(start, "match", ty, "", list(subject, arms));
+}

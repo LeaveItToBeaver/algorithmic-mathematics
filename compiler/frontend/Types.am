@@ -8,6 +8,10 @@ function find(items, id) {
     return false;
 }
 function checked(p, value, target, where): Expr {
+    if (p.checking && value.ty != target && value.ty == "Any" && unmarked(p.world, target)) {
+        diagnostic(p.path, p.source, value.offset, where + " expected " + typeName(target)
+            + ", got a value of unknown type. Give it a type where it comes from");
+    }
     if (target == "Any" || value.ty == target || (target == "Z" && value.ty == "N")) { return value; }
     if (target == "List" && typedList(value.ty)) { return value; }
     if (typedList(target) && value.kind == "array") {
@@ -35,9 +39,23 @@ function lookup(p, id) {
     return local;
 }
 
+// Values of a declared type equal only values of the same type.
+function comparable(p, left, right) {
+    if (!p.checking || left.ty == "Any" || right.ty == "Any") { return; }
+    if (fallible(left.ty) || fallible(right.ty)) { diagnostic(p.path, p.source, left.offset, "match a Result before using it"); }
+    const a = find(p.world.types, left.ty);
+    const b = find(p.world.types, right.ty);
+    if ((a != false || b != false) && left.ty != right.ty) {
+        diagnostic(p.path, p.source, right.offset, "cannot compare " + typeName(left.ty) + " with " + typeName(right.ty));
+    }
+    if (a != false && a.kind == "enum" && !plainEnum(a)) {
+        diagnostic(p.path, p.source, left.offset, "use match to look into " + typeName(left.ty));
+    }
+}
 function bitwise(op): boolean { return contains(list("&", "|", "xor", "<<", ">>"), op); }
 function binary(p, left, op, right): Expr {
     if (op == "=" || op == "==" || op == "!=") {
+        comparable(p, left, right);
         let compared = "==";
         if (op == "!=") { compared = "!="; }
         return Expr(left.offset, "binary", "Bool", compared, list(left, right));
@@ -74,7 +92,7 @@ function binary(p, left, op, right): Expr {
 function fieldType(p, ty, key, writing): string {
     if (!p.checking || ty == "Any") { return "Any"; }
     const def = find(p.world.types, ty);
-    if (def == false) { error(p, typeName(ty) + " has no fields"); }
+    if (def == false || def.kind == "enum") { error(p, typeName(ty) + " has no fields"); }
     const field = find(def.members, key);
     if (field == false) { error(p, "unknown field " + typeName(ty) + "." + key); }
     if (writing && !field.writable) { error(p, "read-only field " + typeName(ty) + "." + key); }

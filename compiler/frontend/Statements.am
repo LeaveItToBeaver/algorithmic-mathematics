@@ -121,7 +121,7 @@ function countingLoop(p, start): Block {
 }
 function statement(p): Block {
     const start = position(p);
-    if (eat(p, "match")) { return matchResult(p, start); }
+    if (eat(p, "match")) { return matchStatement(p, start); }
     if (eat(p, "if")) { return branch(p); }
     if (peek(p) == "{") {
         const inner = block(p);

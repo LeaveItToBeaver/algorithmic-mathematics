@@ -10,21 +10,49 @@ function hiddenType(p, exports, ty): boolean {
     return !contains(id, "$") && !contains(exports, id);
 }
 function checkExport(p, exports, sig, key) {
-    if (sig == false || !contains(list("fn", "algorithm", "struct", "const"), sig.kind) || find(p.uses, key) != false) {
+    if (sig == false || !contains(list("fn", "algorithm", "struct", "const", "enum"), sig.kind) || find(p.uses, key) != false) {
         error(p, "expected a local function to export: " + key);
     }
-    if (sig.kind == "const") { return; }
-    if (hiddenType(p, exports, sig.ty)) { error(p, "cannot export a local record type"); }
+    let hidden = hiddenType(p, exports, sig.ty);
     let i = 0;
     while (i < len(sig.params)) {
-        const param = sig.params[i];
-        if (sig.kind == "struct") {
-            if (param.writable || collection(param.ty) || !primitive(param.ty) || contains(list("Any", "List", "Unit"), param.ty)) {
-                error(p, "exported records need immutable scalar or typed array fields: " + key + "." + param.name);
-            }
-        } else if (hiddenType(p, exports, param.ty)) {
-            error(p, "cannot export a local record type");
+        hidden = hidden || hiddenType(p, exports, sig.params[i].ty);
+        i = i + 1;
+    }
+    if (hidden) { error(p, "cannot export " + key + " without the local record or enum in its signature"); }
+}
+// JavaScript calls the exports of the program itself. It passes and receives
+// scalars, typed arrays, collections and records that nothing can change.
+function checkLibrary(world, program) {
+    let i = 0;
+    while (i < len(program.exports)) {
+        const f = find(program.functions, program.exports[i]);
+        let j = 0;
+        while (j < len(f.params)) {
+            const param = f.params[j];
+            if (f.kind == "record") { plainField(f, param); }
+            else { hostType(world, f, param.ty); }
+            j = j + 1;
         }
+        hostType(world, f, f.ty);
+        i = i + 1;
+    }
+}
+function plainField(f, field) {
+    if (field.writable || collection(field.ty) || !primitive(field.ty) || contains(list("Any", "List", "Unit"), field.ty)) {
+        fail(f.path + ": a library shares only records with immutable scalar or typed array fields: "
+            + f.name + "." + field.name);
+    }
+}
+function hostType(world, f, ty) {
+    const def = find(world.types, ty);
+    if (unmarked(world, ty) || (def != false && def.kind != "record")) {
+        fail(f.path + ": JavaScript cannot check a " + typeName(ty) + ", which " + f.name + " shares");
+    }
+    if (def == false) { return; }
+    let i = 0;
+    while (i < len(def.members)) {
+        plainField(Fn(f.path, 0, ty, "record", list(), ty, list(), list(), list(), list(), ""), def.members[i]);
         i = i + 1;
     }
 }

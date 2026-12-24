@@ -1,0 +1,95 @@
+// Enums, generics, lists, function values and structs, on Node and on Linux.
+import std.Arrays
+
+enum Direction { North, East, South, West }
+enum Shape { Circle(r: number), Rect(w: number, h: number), Label(text: string, at: int), Empty, }
+enum Tree { Leaf(value: int), Node(left: Tree, right: Tree) }
+const START = Direction.East;
+
+function turn(d: Direction): Direction {
+    match (d) {
+        North { return Direction.East; }
+        East { return Direction.South; }
+        South { return Direction.West; }
+        West { return Direction.North; }
+    }
+}
+test plainEnums {
+    assert(START == Direction.East && START.index == 1 && Direction.count == 4);
+    assert(turn(turn(START)) == Direction.West && turn(Direction.West) != Direction.West);
+    assert(text(START) == "East" && `${turn(START)}!` == "South!");
+    let names = "";
+    for (const d of Direction.all) { names += match (d) { North, South => "|", else => "-" }; }
+    assert(names == "|-|-");
+    const path: Array<Direction> = [Direction.West, Direction.North];
+    assert(path[0] == Direction.West && len(path) == 2);
+    // A loop over plain enums is a loop over integers.
+    let d = START;
+    let norths = 0;
+    for (let i = 0; i < 100; i += 1) {
+        d = turn(d);
+        if (d == Direction.North) { norths += 1; }
+    }
+    assert(norths == 25 && d == START);
+}
+function area(s: Shape): number {
+    match (s) {
+        Circle(r) { return 3 * r * r; }
+        Rect(w, h) { return w * h; }
+        Label(_, n) { return n; }
+        Empty { return 0; }
+    }
+}
+function sum(t: Tree): int { return match (t) { Leaf(v) => v, Node(a, b) => sum(a) + sum(b) }; }
+test enumsWithData {
+    assert(area(Shape.Circle(2)) == 12 && area(Shape.Rect(2, 3.5)) == 7);
+    assert(area(Shape.Label("x", 5)) == 5 && area(Shape.Empty) == 0);
+    assert(sum(Tree.Node(Tree.Node(Tree.Leaf(1), Tree.Leaf(2)), Tree.Leaf(3))) == 6);
+}
+function word(n: int): string {
+    match (n) {
+        0 { return "none"; }
+        1, 2 { return "few"; }
+        -1 { return "minus"; }
+        LIMIT { return "limit"; }
+        else { return "many"; }
+    }
+}
+const LIMIT = 50;
+test matchOnValues {
+    assert(word(0) == "none" && word(2) == "few" && word(-1) == "minus" && word(50) == "limit" && word(9) == "many");
+    assert(match ("b") { "a" => 1, "b" => 2, else => 3 } == 2);
+    assert(match (1 > 2) { true => "yes", else => "no" } == "no");
+}
+// The order of effects is the order in the source, whatever a match needs.
+function note(log: IntBuffer, n: int): int {
+    Arrays.appendInt(log, n);
+    return n;
+}
+test orderOfEffects {
+    const log = Arrays.ints();
+    const d = Direction.West;
+    const total = note(log, 1) + match (note(log, 2)) { 2 => note(log, 3), else => 0 } * note(log, 4);
+    assert(total == 13);
+    const both = d == Direction.West && match (d) { West => note(log, 5) > 0, else => false } || note(log, 6) == 0;
+    assert(both);
+    const neither = d == Direction.East && match (d) { West => note(log, 7) > 0, else => false };
+    assert(!neither && encode(Arrays.toInts(log)) == "[1,2,3,4,5]");
+    const picked = d == Direction.East ? 1 : d == Direction.West ? match (d) { West => note(log, 8), else => 0 } : 3;
+    assert(picked == 8 && len(log) == 6);
+    // Values are taken in order, though the record behind them has another.
+    const r = Shape.Label(text(note(log, 9)), note(log, 10));
+    assert(area(r) == 10 && log[6] == 9 && log[7] == 10);
+    let k = 0;
+    let seen = "";
+    while (match (k) { 3 => false, else => true }) {
+        k += 1;
+        if (k == 2) { continue; }
+        seen += text(k);
+    }
+    for (let i = 0; i < 5; i += match (i) { 1 => 2, else => 1 }) {
+        if (i == 3) { continue; }
+        seen += text(i);
+    }
+    assert(seen == "13014");
+}

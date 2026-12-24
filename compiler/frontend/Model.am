@@ -21,11 +21,12 @@ record Parser(
     path: string, source: string, tokens: Array, let pos: uint,
     defs: Array, let locals: Array, let checking: boolean, let math: boolean,
     let output: string, let prefix: string, uses: Array, let pure: boolean,
-    let scratch: Array, world: World, home: int, file: int, let loops: int
+    let scratch: Array, world: World, home: int, file: int, let loops: int,
+    let subject: boolean
 );
 function parserAt(world, home, file, start): Parser {
     const owner = world.homes[home];
     const input = owner.files[file];
     return Parser(input.path, input.text, input.tokens, start, owner.defs, list(),
-        true, false, "Any", owner.prefix, owner.uses, false, list(), world, home, file, 0);
+        true, false, "Any", owner.prefix, owner.uses, false, list(), world, home, file, 0, false);
 }

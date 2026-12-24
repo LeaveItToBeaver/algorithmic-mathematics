@@ -38,6 +38,11 @@ function expression(p, minimum): Expr {
 // test ? yes : no. Both sides have one type. Two integers of different kinds
 // make an int, and an integer beside a number makes a number.
 function choice(p, test, yes, no): Expr {
+    const ty = sharedType(p, yes, no);
+    if (ty == "Z") { return Expr(test.offset, "cases", ty, "", list(test, yes, no)); }
+    return Expr(test.offset, "cases", ty, "", list(test, checked(p, yes, ty, "?"), checked(p, no, ty, "?")));
+}
+function sharedType(p, yes, no): string {
     let ty = yes.ty;
     if (yes.ty != no.ty) {
         if (integer(yes.ty) && integer(no.ty)) { ty = "Z"; }
@@ -46,13 +51,12 @@ function choice(p, test, yes, no): Expr {
         else if (!(typedList(yes.ty) && no.kind == "array")) {
             if (p.checking && yes.ty != "Any" && no.ty != "Any") {
                 diagnostic(p.path, p.source, no.offset,
-                    "both sides of ? : need one type, got " + typeName(yes.ty) + " and " + typeName(no.ty));
+                    "every choice needs one type, got " + typeName(yes.ty) + " and " + typeName(no.ty));
             }
             ty = "Any";
         }
     }
-    if (ty == "Z") { return Expr(test.offset, "cases", ty, "", list(test, yes, no)); }
-    return Expr(test.offset, "cases", ty, "", list(test, checked(p, yes, ty, "?"), checked(p, no, ty, "?")));
+    return ty;
 }
 
 // Algorithms, guards and contracts may call these and other algorithms, whose
@@ -68,7 +72,11 @@ function scratch(p, e): boolean {
     return e.kind == "var" && contains(p.scratch, find(p.locals, e.value));
 }
 
-function call(p, id): Expr { return resolvedCall(p, id, false); }
+function call(p, id): Expr {
+    const handled = p.subject;
+    p.subject = false;
+    return resolvedCall(p, id, handled);
+}
 function resolvedCall(p, id, handled): Expr {
     const start = previous(p);
     const def = find(p.defs, id);
@@ -95,6 +103,11 @@ function resolvedCall(p, id, handled): Expr {
             more = eat(p, ",");
         }
         expect(p, ")");
+    }
+    if (def != false && def.kind == "builtin" && len(args) == 1 && (id == "text" || id == "print")) {
+        const shown = shownEnum(p, args[0]);
+        pop(args);
+        push(args, shown);
     }
     let ty = "Any";
     if (def != false) {
@@ -184,8 +197,25 @@ function primary(p): Expr {
         pop(p.locals);
         return Expr(start, "letIn", body.ty, id, list(value, body));
     }
+    if (token == "match" && p.tokens[p.pos + 1].raw == "(" && find(p.defs, token) == false) {
+        take(p);
+        return matchValue(p, start);
+    }
     let id = name(p);
     if (peek(p) == "(") { return call(p, id); }
+    if (peek(p) == "." && find(p.locals, id) == false) {
+        let def = enumNamed(p, id);
+        const longer = id + "." + p.tokens[p.pos + 1].raw;
+        if (def == false && p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "." && enumNamed(p, longer) != false) {
+            take(p);
+            take(p);
+            def = enumNamed(p, longer);
+        }
+        if (def != false) {
+            take(p);
+            return variantValue(p, def, start);
+        }
+    }
     if (peek(p) == "." && p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "(") {
         take(p);
         return call(p, id + "." + name(p));
@@ -210,8 +240,12 @@ function atom(p): Expr {
     while (peek(p) == "." || peek(p) == "[") {
         if (eat(p, ".")) {
             const key = name(p);
-            const ty = fieldType(p, value.ty, key, false);
-            value = Expr(value.offset, "field", ty, key, list(value));
+            if (key == "index" && p.checking && !typedList(value.ty) && unmarked(p.world, value.ty)) {
+                value = Expr(value.offset, "enumIndex", "N", "", list(value));
+            } else {
+                const ty = fieldType(p, value.ty, key, false);
+                value = Expr(value.offset, "field", ty, key, list(value));
+            }
         } else {
             expect(p, "[");
             const offset = expression(p, 1);

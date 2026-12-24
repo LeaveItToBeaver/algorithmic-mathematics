@@ -33,7 +33,7 @@ function fixture(files, use) {
 }
 const files = (src, others) => ({ "test.am": src, ...others });
 
-for (const file of ["language.am", "math.am"]) for (const [name, backend] of backends) {
+for (const file of ["language.am", "math.am", "types.am"]) for (const [name, backend] of backends) {
     test(`${file} passes on ${name}`, () => {
         const r = backend("test", path.join(__dirname, file));
         assert.equal(r.status, 0, r.stderr);
@@ -102,6 +102,50 @@ rejects("a constant of the wrong type", `const A: int = "x"; ${main("print(A);")
 rejects("assignment to a constant", `const A = 1; ${main("A = 2;")}`, /A/);
 rejects("a constant declared twice", `const A = 1; const A = 2; ${main("print(A);")}`, /duplicate/);
 
+prints("enums from another module", `import game.Tiles use Tiles.Tile, Tiles.at
+import game.Tiles as T
+function cost(t: Tile): int { return match (t) { Water(depth) => depth, Grass => 1 }; }
+function main() { print(cost(at(0)) + cost(T.Tile.Water(5)) + cost(Tile.Grass)); print(T.Kind.Soft); }`, "9\nSoft", { "game/Tiles.am": `module game.Tiles
+export Tile, Kind, at
+enum Tile { Grass, Water(depth: int) }
+enum Kind { Hard, Soft }
+function at(i: int): Tile { return i == 0 ? Tile.Water(3) : Tile.Grass; }` });
+const E = "enum E { A, B, C } enum P { One(n: int), Two(a: int, b: string) } ";
+for (const [label, body, pattern] of [
+    ["a match that forgets a case", "const e = E.A; match (e) { A {} C {} }", /match has no case for B/],
+    ["a match with a case twice", "const e = E.A; match (e) { A {} B {} A {} C {} }", /two cases for A/],
+    ["a case after else", "const e = E.A; match (e) { else {} A {} }", /else has to be the last case/],
+    ["a match on a number without else", "match (3) { 1 {} 2 {} }", /match on int needs an else case/],
+    ["a case of another type", 'match (3) { "a" {} else {} }', /expected int, got string/],
+    ["a variant that does not exist", "print(E.D);", /E has no variant D/],
+    ["a case for a variant that does not exist", "const e = E.A; match (e) { D {} else {} }", /E has no variant D/],
+    ["missing data", "const p = P.One();", /One expects 1 values, got 0/],
+    ["data of the wrong type", 'const p = P.One("x");', /One.n expected int, got string/],
+    ["the wrong number of names", "const p = P.One(1); match (p) { One(a, b) {} Two(a, b) {} }", /One has 1 values, got 2/],
+    ["names in a case with several patterns", "const p = P.One(1); match (p) { One(a), Two(a, b) {} }", /several patterns cannot bind/],
+    ["an enum used as a number", "const n: int = E.A;", /expected int, got E/],
+    ["a number used as an enum", "let e = E.A; e = 1;", /expected E, got int/],
+    ["enums of two kinds compared", "print(E.A == P.One(1));", /cannot compare E with P/],
+    ["enums compared with a number", "print(E.A == 0);", /cannot compare E with int/],
+    ["enums with data compared", "print(P.One(1) == P.One(1));", /use match to look into P/],
+    ["an unknown value used as an enum", "const e: E = [1][0];", /unknown type/],
+    ["a field of an enum", "print(E.A.name);", /E has no fields/],
+    ["arms of two types", 'const x = match (1) { 1 => 2, else => "a" };', /every choice needs one type/]
+]) rejects(label, E + main(body), pattern);
+rejects("a variant declared twice", "enum E { A, A } " + main(""), /duplicate variant A/);
+
+// JavaScript can only hold values that a check at the boundary covers.
+for (const [label, src, pattern] of [
+    ["a record with a let field", "export Rec record Rec(let n: int);", /immutable scalar/],
+    ["a function that returns such a record", "export f, Rec record Rec(let n: int); function f(): Rec { return Rec(1); }", /immutable scalar/],
+    ["a record with a collection", "export Rec record Rec(m: StringMap);", /immutable scalar/],
+    ["an enum", "export f, E enum E { A } function f(e: E): int { return 1; }", /cannot check a E/]
+]) test("a library cannot share " + label, () => fixture(files(src), (file, dir) => {
+    const r = node("library", file, path.join(dir, "lib.cjs"));
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, pattern);
+}));
+
 for (const [label, src, pattern] of [
     ["a binary digit out of range", "print(0b102);", /invalid digit 2 in base 2/],
     ["a letter in a hexadecimal number", "print(0xfg);", /invalid digit g in base 16/],
@@ -114,7 +158,7 @@ for (const [label, src, pattern] of [
     ["break outside a loop", "break;", /break.*loop/],
     ["continue outside a loop", "if (true) { continue; }", /continue.*loop/],
     ["a statement after break", "while (true) { break; print(1); }", /unreachable|never runs/],
-    ["two types in a conditional", 'const x = 3 > 2 ? 1 : "a"; print(x);', /both sides of \? : need one type, got int and string/],
+    ["two types in a conditional", 'const x = 3 > 2 ? 1 : "a"; print(x);', /every choice needs one type, got int and string/],
     ["a condition that is not a boolean", "print(1 ? 2 : 3);", /expected boolean/],
     ["bits of text", 'print("a" | 1);', /expected int/],
     ["the counter of a loop after it", "for (let i = 0; i < 3; i += 1) {} print(i);", /unknown binding i/],

@@ -61,8 +61,8 @@ function requiredBlock(p, id, ty): Array {
 
 // Implementations of an algorithm must agree exactly. Scalars compare by
 // value and typed arrays element by element, at any depth.
-function comparable(ty): boolean {
-    if (typedList(ty)) { return comparable(element(ty)); }
+function repeatable(ty): boolean {
+    if (typedList(ty)) { return repeatable(element(ty)); }
     return contains(list("Z", "N", "Bool"), ty);
 }
 
@@ -94,7 +94,7 @@ function functionDef(p): Fn {
     let kind = "function";
     if (adaptive) {
         kind = "algorithm";
-        if (!comparable(ty)) {
+        if (!repeatable(ty)) {
             error(p, "algorithm must return int, uint, boolean or a typed array of them");
         }
     }

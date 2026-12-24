@@ -33,7 +33,8 @@ function checkStrict(program) {
         const f = program.functions[i];
         if (f.name != program.entry) { concrete(f, f.ty, f.name, f.offset); }
         let j = 0;
-        while (j < len(f.params)) {
+        // The record behind an enum has fields for values of several types.
+        while (j < len(f.params) && f.scan != "enum") {
             concrete(f, f.params[j].ty, f.params[j].name, f.offset);
             j = j + 1;
         }
