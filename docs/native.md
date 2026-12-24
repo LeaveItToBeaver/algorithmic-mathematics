@@ -80,9 +80,10 @@ The AM64-1 object format contains hex instruction bytes, named labels, 32-bit im
 | `s[i]`, `len(s)`, `for (const c of s)`, `contains(s, c)`, and comparisons of a character with a character or a literal | A string is read where it lies, and one character is held as a number. See [Strings](#strings). |
 | `+ - * / %`, comparisons, `&&`, `||`, `!`, `abs`, `min`, `max`, `floor`, `half`, `sqrt` | Conditions short-circuit as on the ordinary path. `^` stays checked. |
 | `len`, indexing and writes on `IntBuffer` and integer arrays, `Arrays.swap`, `Arrays.appendInt`, `assert` | A region cannot append to a buffer that it also reads. |
+| `s += c`, `s = s + a + b`, `s = ""`, `Arrays.appendString` | Pieces can be characters, literals, other strings, slices and `text` of a scalar. See [Building strings](#building-strings). |
 | Calls to [native functions](#native-functions) | Small bodies are inlined. |
 
-A statement inside an `if` or `else` branch may be anything. When it has no native form, such as `print` or building a string, native code leaves the region at that statement, the ordinary code runs it, and a later iteration enters the region again. `return` works the same way. The same statement outside a branch would run on every iteration, so it keeps the loop on the ordinary path. The limits per region are 1,024 operand nodes, 64 variables and eight collections.
+A statement inside an `if` or `else` branch may be anything. When it has no native form, such as `print` or `join`, native code leaves the region at that statement, the ordinary code runs it, and a later iteration enters the region again. `return` works the same way. The same statement outside a branch would run on every iteration, so it keeps the loop on the ordinary path. The limits per region are 1,024 operand nodes, 64 variables and eight collections.
 
 [X64Integers.am](../compiler/backend/x64/X64Integers.am) checks intermediate results against the safe-integer range, including multiplication overflow, invalid remainder and unsigned underflow. Native integers have no negative zero. An operation that would produce one leaves the statement to the ordinary path, unless the sign cannot be observed, as in `x % 2 == 0`. A quotient bound to an integer uses integer division and must be exact. [X64Reals.am](../compiler/backend/x64/X64Reals.am) matches the runtime's binary64 results bit for bit, including NaN, infinities and the sign of zero. [X64Registers.am](../compiler/backend/x64/X64Registers.am) gives registers to the most used names, counting a use in a nested loop eight times.
 
@@ -100,9 +101,15 @@ Functions with untyped parameters, results of other types and algorithms with va
 
 ### Strings
 
-[NativeText.am](../compiler/analysis/NativeText.am) finds the string variables of a loop that only ever hold one character, or the empty string, and keeps each as a UTF-16 unit in a register. Other strings are viewed: `rt_view_text` supplies the address and length on entry, and indexing checks the length. A region cannot reassign a string that it views. [X64Text.am](../compiler/backend/x64/X64Text.am) turns `contains(" \t\n", c)` into comparisons.
+[NativeText.am](../compiler/analysis/NativeText.am) finds the string variables of a loop that only ever hold one character, or the empty string, and keeps each as a UTF-16 unit in a register. Other strings are viewed: `rt_view_text` supplies the address and length on entry, and indexing checks the length. [X64Text.am](../compiler/backend/x64/X64Text.am) turns `contains(" \t\n", c)` into comparisons.
 
-Building strings, `slice`, comparing two whole strings and reading an `Array<string>` stay checked.
+Comparing two whole strings, `slice` outside a string being built and reading an `Array<string>` stay checked.
+
+#### Building strings
+
+A string is immutable, but nobody can tell when one grows that only its own variable refers to. `growing` in [runtime.cpp](../runtime/linux/runtime.cpp) appends in place in that case, and copies the text first when a variable, field, list or pending operand shares it. So `s += c` takes constant time on average, in checked code as well as native code. Writing the new text at the front, as in `s = c + s`, still copies all of it, and so does `p.s += c` on a record field.
+
+In a region, a string variable that is appended to, or assigned something longer than a character, stays in the runtime frame. The statement first evaluates every index and number that can fail and keeps them on the machine stack. Then it boxes the pieces and commits them with one call, `rt_build`, or `rt_append_unit` for a single character. Both return the new address and length, which renew the region's view, so a loop can read the string that it builds: `while (len(pad) < n) { pad += " "; }`. A native function cannot build a string.
 
 ### Indexed storage and recovery
 
@@ -124,7 +131,7 @@ Run [the buffer tests](../tests/buffer-loops.am), [the region tests](../tests/na
 python3 tests/fuzz-regions.py ./sdk/am 0 100 /tmp/fuzz
 ```
 
-[The fuzzer](../tests/fuzz-regions.py) writes 25 random programs per seed, with helpers of each shape above, values around the integer limits, NaN, negative zero, aliased buffers and records, strings, field writes and rare branches. Node and the SDK must print the same state and exit with the same status. It keeps the sources of a seed that fails and exits with status 1. Run it after changing the analysis, the emitter or the runtime. Plant a bug first if you change the generator, and check that it is found.
+[The fuzzer](../tests/fuzz-regions.py) writes 25 random programs per seed, with helpers of each shape above, values around the integer limits, NaN, negative zero, aliased buffers and records, strings that are read, shared and built, field writes and rare branches. Node and the SDK must print the same state and exit with the same status. It keeps the sources of a seed that fails and exits with status 1. Run it after changing the analysis, the emitter or the runtime. Plant a bug first if you change the generator, and check that it is found.
 
 The fuzzer covers code with known types. [operators.am](../tests/operators.am) applies every operator to pairs of awkward values whose types are only known at run time, and tests/native.sh compares the two targets. Fractional powers are left out, because V8 and the C library can differ in the last digit.
 

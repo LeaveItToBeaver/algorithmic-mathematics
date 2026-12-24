@@ -146,6 +146,27 @@ Before is 36919a1 with the printing fixes. The machine was not idle, and repeate
 
 String loops did not change on Node.
 
+## Building strings
+
+```sh
+./sdk/am run benchmarks/build.am
+./sdk/am run benchmarks/build.am 160000
+```
+
+[build.am](build.am) makes strings of about 80,000 characters one piece at a time: copying letters, JSON escapes, numbers between commas, board rows, words split by hand and `Text.lines`. Medians of seven runs on an AMD Ryzen 5 7600X desktop with Node 24.22.3, in milliseconds. Before is the build without this work.
+
+| Kernel | Linux before | Linux now | Node |
+| --- | ---: | ---: | ---: |
+| letters | 32.0 | 0.26 | 3.2 |
+| escaped | 192 | 0.63 | 3.3 |
+| numbers | 115 | 1.9 | 0.8 |
+| board | 6.3 | 0.92 | 1.7 |
+| words | 19.6 | 2.7 | 3.9 |
+| lines | 0.15 | 0.12 | 0.20 |
+| lines with CRLF | 0.92 | 0.93 | 0.39 |
+
+Before, the cost grew with the square of the length: twice the text took `numbers` from 115 to 956 ms. Now 20 times the text takes 18 times as long. `Text.lines` never had this problem. Neither has the compiler, which spends its time on field reads, copies of values and reference counts.
+
 ## Search performance
 
 The search benchmarks below use Node and the Rust emitter. The `AMLang rustc` labels in `run.cjs` distinguish that executable from direct x86-64 generation.

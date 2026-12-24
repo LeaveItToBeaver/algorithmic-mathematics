@@ -46,6 +46,8 @@ function xLoopBlock(c, plan, body, stubs) {
             else if (plan.output != "Unit") { xLoopScalar(c, plan, line.args[0], nativeKind(plan.output), slow); }
             xJump(c, "e9", plan.exit);
             return 0;
+        } else if (contains(plan.builds, line.value)) {
+            xLoopBuild(c, plan, line, slow);
         } else if (loopWriter(plan, line.args[0])) {
             const kind = xSlotOf(plan, line.value).kind;
             xLoopCall(c, plan, line.args[0], kind, slow, true);

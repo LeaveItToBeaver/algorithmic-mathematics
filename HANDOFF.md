@@ -22,7 +22,7 @@
 - Local 120-tick runs on an AMD EPYC 9V74 at 1,024 bodies compared `8dc23db` with the new build. Crowded medians fell from 4,260 to 2,808 µs on native Linux and 6,369 to 5,393 µs on Node. Sparse medians fell from 2,647 to 1,368 µs and 2,331 to 1,930 µs respectively. Crowded Node p95 increased from 7,811 to 9,964 µs. The new crowded runs exceeded 16.67 ms once on Linux and twice on Node. Measure tails on a dedicated runner before setting a frame budget.
 - Local Linux x86-64 with Node 24.24.0, Rust 1.90.0, Wasm, Python, curl and GCC 14.2 passed 248 compiler tests and 85 SDK integration tests with zero skips. The independent Rust build matched the bundled compiler. Native stages reproduced byte-for-byte without Node or Rust in PATH. The ranking and spatial finite checks matched 25 and 65,000 eligible calls respectively. These finite tests cover only the enumerated domains.
 
-**Next work.** The Node ranking gap and frame tails were [studied on 2026-12-22](#strings-record-fields-and-node-snapshots--2026-12-22). Start from the next experiment there. Keep earlier experiments as historical baselines.
+**Next work.** The Node ranking gap and frame tails were [studied on 2026-12-22](#strings-record-fields-and-node-snapshots--2026-12-22). Building strings [followed on 2026-12-24](#building-strings--2026-12-24). Start from the next experiment there. Keep earlier experiments as historical baselines.
 
 ### Structure without a speed cliff · 2026-12-21
 
@@ -32,7 +32,7 @@
 
 **Evidence.** The [function tests](tests/native-functions.am) and a [differential fuzzer](docs/native.md#fuzzing-both-backends) run on both targets. Planted bugs in calls, saved registers, resumption, inlining, NaN and the sign of zero were caught by one of the two. Restoring r8 and r9 after a writer continues is the exception: removing it was not detected, because wrong bounds happened to fail safely. See [the measurements](benchmarks/README.md#calls-records-and-numbers).
 
-**What remains on the boxed path.** Building strings, `slice`, comparing whole strings and reading an `Array<string>`, which is most of what the compiler and the CLI examples do. Then writes to fields that hold a string, record or buffer, records and arrays created in a loop, `^`, nested `for` loops, calls to algorithms with variants, and a writing call used inside a condition or expression. The Rust, Python and Wasm targets do not use this work.
+**What remains on the boxed path.** Comparing whole strings, reading an `Array<string>` and `slice` outside a string being built, which is most of what the compiler and the CLI examples do. Then writes to fields that hold a string, record or buffer, records and arrays created in a loop, `^`, nested `for` loops, calls to algorithms with variants, and a writing call used inside a condition or expression. The Rust, Python and Wasm targets do not use this work.
 
 ### Strings, record fields and Node snapshots · 2026-12-22
 
@@ -47,7 +47,21 @@
 
 **Evidence.** [String tests](tests/native-text.am), [field tests](tests/native-records.am) and the fuzzer, extended with strings and with two names for one record. 10,250 programs with field writes and 10,500 with strings had no mismatch. Bugs planted in the string, field and snapshot code were caught, except three in the field code that cannot change a result.
 
-**Next experiment.** Building strings. `out += c` in a loop copies the whole string on every step on Linux, so its cost is quadratic: 80,000 appends took 302 ms against 4 ms on Node. Give a string variable that a loop only appends to a growable native buffer, and measure `Text.lines` and the emitter. Checked dispatch still runs the reference on every call.
+**Next experiment at the time.** Building strings, now [done](#building-strings--2026-12-24). Checked dispatch still runs the reference on every call.
+
+### Building strings · 2026-12-24
+
+**Problem.** `out += c` copied the whole string on every step on Linux. Escaping 80,000 characters for JSON took 192 ms against 3.3 ms on Node, and twice the text took three to eight times as long.
+
+**What shipped.** A string grows in place when only its own variable refers to it, on the checked path and in native loops. [Native loops](docs/native.md#building-strings) also assign strings, read the string they are building and call `Arrays.appendString`. The runtime gained two private operations, `rt_build` and `rt_append_unit`. Node needed no change.
+
+**Result.** Escaping takes 0.6 ms and the cost is linear. See [the measurements](benchmarks/README.md#building-strings). `Text.lines` was already linear and did not change. Nor did the compiler: on the same input it executes 0.5% fewer instructions. A profile of it compiling itself shows copies of values, reference counts and field reads, not strings.
+
+**Evidence.** [build tests](tests/native-build.am) for every kind of holder, self-reference, resumption and strings declared in a loop. The [fuzzer](docs/native.md#fuzzing-both-backends) now builds, shares and slices strings. Planted bugs in the reference count, the renewed address and length, stack alignment, the order of pieces and the keep flag were each caught. A missing reload of r8 and r9 was not caught by running anything, because wrong bounds fail safely. tests/native.sh now looks for it in the object file.
+
+**Also fixed.** The fuzzer found that Linux wrote out every digit of numbers from 2^53 to 10^21, where Node rounds to the shortest digits. That was older than this work.
+
+**What remains.** `p.s += c` on a record field and `s = c + s` still copy the text. A field needs a rule for pieces that call a function, since the call could write the same field. Building in a native function, `push` and comparing two strings still leave native code.
 
 ## Goal
 

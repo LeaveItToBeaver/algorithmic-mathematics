@@ -64,7 +64,8 @@ inline string utf8(const Text& s) {
     try { return wstring_convert<codecvt_utf8_utf16<char16_t>,char16_t>().to_bytes(s); }
     catch (const range_error&) { fail("invalid UTF-16"); }
 }
-inline String str(Text s) { return make_shared<const Text>(move(s)); }
+// The text itself is not const, so that its only owner can let it grow.
+inline String str(Text s) { return make_shared<Text>(move(s)); }
 inline String str(const string& s) { return str(decode(s)); }
 inline const Text& stringOf(const Value& v) {
     if (auto p = get_if<String>(&v)) return **p;
@@ -171,6 +172,20 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
         if (!isfinite(*p)) return json ? "null" : (isnan(*p) ? "NaN" : (*p<0 ? "-Infinity" : "Infinity"));
         if (*p==0) return "0";
         char buf[64];
+        // JavaScript pads the shortest digits with zeros where to_chars would
+        // write out every digit of a large integer.
+        if (abs(*p)>=9007199254740992. && abs(*p)<1e21) {
+            const auto end=to_chars(buf,buf+64,*p,chars_format::scientific).ptr;
+            string digits(buf,end);
+            const auto e=digits.find('e'), point=digits.find('.');
+            size_t zeros=stoul(digits.substr(e+2));
+            digits.erase(e);
+            if (point!=string::npos) {
+                zeros-=digits.size()-point-1;
+                digits.erase(point,1);
+            }
+            return digits.append(zeros,'0');
+        }
         auto result=to_chars(buf,buf+64,*p, abs(*p)>=1e-6 && abs(*p)<1e21 ? chars_format::fixed : chars_format::general);
         if (result.ec != errc()) fail("number formatting failed");
         string shown(buf,result.ptr);

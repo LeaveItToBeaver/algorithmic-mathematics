@@ -14,20 +14,24 @@ function xLoadOwner(c, owner) {
         xString(c, "field", owner.value);
     } else { xSlot(c, "load", owner.value); }
 }
+function xViewOwner(c, owner, slot) {
+    xLoadOwner(c, owner);
+    if (owner.ty == "String") {
+        xWord(c, "488dbd", slot); // lea rdi,[rbp+slot]
+        xOp(c, "view_text");
+        return;
+    }
+    xWord(c, "488db5", slot); // lea rsi,[rbp+slot]
+    if (owner.ty == "IntBuffer") { xInt(c, "view_i64", 1); }
+    else { xInt(c, "view_i64", 0); }
+}
 function xViews(c, plan, slow) {
     let i = 0;
     while (i < len(plan.views)) {
         const owner = plan.views[i];
         const slot = xViewSlot(plan, owner);
-        xLoadOwner(c, owner);
-        if (owner.ty == "String") {
-            xWord(c, "488dbd", slot); // lea rdi,[rbp+slot]
-            xOp(c, "view_text");
-        } else {
-            xWord(c, "488db5", slot); // lea rsi,[rbp+slot]
-            if (owner.ty == "IntBuffer") { xInt(c, "view_i64", 1); }
-            else { xInt(c, "view_i64", 0); }
-        }
+        // A string that the region declares has a view once it is assigned.
+        if (owner.kind != "var" || !contains(plan.locals, owner.value)) { xViewOwner(c, owner, slot); }
         i = i + 1;
     }
     // An append can move a buffer's words. The analysis rejects appending to
@@ -98,6 +102,21 @@ function xLoopEffect(c, plan, e, slow) {
         xCheckedIndex(c, plan, list(e.args[0], e.args[2]), slow);
         push(c.lines, "488d14c159"); // lea rdx,[rcx+rax*8] / pop rcx
         push(c.lines, "488b01488b32488931488902"); // mov rax,[rcx] / mov rsi,[rdx] / mov [rcx],rsi / mov [rdx],rax
+        return;
+    }
+    if (loopCalls(e, "std$Arrays$appendString")) {
+        const pieces = textJoined(e.args[1]);
+        xPushPieces(c, plan, pieces, slow);
+        xSlot(c, "load", e.args[0].value);
+        xBoxPieces(c, plan, pieces);
+        let joined = 1;
+        while (joined < len(pieces)) {
+            xString(c, "binary", "+");
+            joined = joined + 1;
+        }
+        xOp(c, "sys_appendString");
+        xOp(c, "drop");
+        xBuilt(c);
         return;
     }
     if (e.kind == "call" && e.value != "std$Arrays$appendInt") {

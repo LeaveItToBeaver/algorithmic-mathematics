@@ -102,6 +102,7 @@ am test "$root/tests/native-regions.am"
 am test "$root/tests/native-functions.am"
 am test "$root/tests/native-text.am"
 am test "$root/tests/native-records.am"
+am test "$root/tests/native-build.am"
 # Operators on values whose types are only known at run time.
 if command -v node >/dev/null 2>&1; then
     am run "$root/tests/operators.am" > operators.native
@@ -126,6 +127,30 @@ echo 'function down(n:int):int{if(n==0){return 0;}return 1+down(n-1);}function m
 reject 'recursion limit exceeded' run invalid.am
 echo 'import std.Arrays function a(b:IntBuffer,n:int):int{b[0]=0*-1;const v=b[0];return c(b,n+1)+v;}function c(b:IntBuffer,n:int):int{return a(b,n);}function main(){print(a(Arrays.filled(2,0),0));}' > invalid.am
 reject 'recursion limit exceeded' run invalid.am
+# Building a string stays native, checks its pieces and keeps the range checks.
+native ./third "$root/benchmarks/build.am" x64 "$sdk/std/index" > build.obj
+for fn in letters escaped; do
+    awk -v fn=":fn_$fn" '/^:fn_/ { active=($0==fn) }
+        active && /^@rt_append_unit$/ { count++ } END { exit count==0 }' build.obj
+done
+# The runtime call loses the range bounds in r8 and r9. Wrong bounds can still
+# fail safely, so look for the code that loads them again.
+awk '/^@rt_append_unit$/ { left=8 } /^49b8ffffffffffff1f0049b9feffffffffff3f00$/ { left=0 }
+    left>0 && --left==0 { lost=1 } END { exit lost }' build.obj
+if am loops "$root/benchmarks/build.am" | grep 'checked loop'; then exit 1; fi
+am run "$root/benchmarks/build.am" 2000 | sed 's/ [0-9]* us//' > build.native
+if command -v node >/dev/null 2>&1; then
+    node "$root/am.cjs" run "$root/benchmarks/build.am" 2000 | sed 's/ [0-9]* us//' > build.node
+    cmp build.native build.node
+fi
+echo 'function main(){let s="";let t="ab";let i=0;while(i<4){s=s+"<"+t[i]+">";i+=1;}print(s);}' > invalid.am
+reject 'index out of bounds: 2' run invalid.am
+echo 'function main(){let s="";let n=94906267;let i=0;while(i<4){s+="x";n=n*n;i+=1;}print(n);}' > invalid.am
+reject 'safe range' run invalid.am
+echo 'function main(){let s="";let n=9007199254740985;let i=0;while(i<9){s=s+text(n)+",";n+=1;i+=1;}print(n);}' > invalid.am
+reject 'safe range' run invalid.am
+echo 'function f(x){return x;}function main(){let s:string="a";s=s+"b"+f(1);print(s);}' > invalid.am
+reject 'expected string' run invalid.am
 # Both spatial implementations append natively, as does Arrays.filled. The
 # contact loop in Collisions.settle reads record fields and swaps natively.
 native ./third "$root/examples/arena/collide.am" x64 "$sdk/std/index" > collide.obj

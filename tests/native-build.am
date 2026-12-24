@@ -1,0 +1,182 @@
+// Building strings in native loops and on the checked path. A string grows in
+// place when only its variable holds it, which no other holder may notice.
+// Checked twins call an untyped function to stay on the ordinary path.
+import std.Arrays
+import std.Text
+
+function same(x) { return x; }
+record Note(title: string, let count: int);
+
+// Every other way to hold the text of out: a variable, a list, a record, a
+// buffer, a returned value and the text a loop is reading.
+test holdersKeepTheirText {
+    let out: string = same("ab") + "c";
+    const before = out; const kept = list(out); const note = Note(out, 0); const held = Arrays.strings();
+    Arrays.appendString(held, out);
+    let i = 0;
+    while (i < 3) { out += "x"; Arrays.appendString(held, out); i += 1; }
+    assert(out == "abcxxx" && before == "abc" && kept[0] == "abc" && note.title == "abc");
+    assert(join(Arrays.toStrings(held), "|") == "abc|abcx|abcxx|abcxxx");
+    const again = out;
+    out += "!";
+    assert(again == "abcxxx" && out == "abcxxx!" && kept[0] == "abc");
+}
+test holdersOnTheCheckedPath {
+    let out = same("ab") + "c"; const before = out; const kept = list(); let i = 0;
+    while (i < 3) { out = out + same("x"); push(kept, out); i += 1; }
+    assert(out == "abcxxx" && before == "abc" && join(kept, "|") == "abcx|abcxx|abcxxx");
+    let left = same("l") + "m"; const joined = left + "n" + "o";
+    left += "p";
+    assert(joined == "lmno" && left == "lmp");
+}
+function grown(s: string): string {
+    let out = s; let i = 0;
+    while (i < 2) { out += "+"; i += 1; }
+    return out;
+}
+test argumentsAndResults {
+    const s: string = same("q") + "r"; const first = grown(s); const second = grown(first);
+    assert(s == "qr" && first == "qr++" && second == "qr++++");
+}
+
+// The loop reads one string while its twin variable grows.
+test copyOfTheTextBeingRead {
+    const s: string = same("a-") + "b"; let t = s; let i = 0;
+    while (i < len(s)) { t += s[i]; i += 1; }
+    assert(s == "a-b" && t == "a-ba-b");
+    let u = s;
+    for (const c of u) { u += c; if (len(u) > 9) { u = "gone"; } }
+    assert(u == "a-ba-b" && s == "a-b");
+}
+test selfReference {
+    let s = "ab"; let i = 0;
+    while (i < 3) { s = s + "-" + s; i += 1; }
+    assert(s == "ab-ab-ab-ab-ab-ab-ab-ab");
+    s = "ab"; i = 0;
+    while (i < 3) { s = "<" + s + ">" + s[0]; i += 1; }
+    assert(s == "<<<ab>a><><");
+    i = 0;
+    while (i < 3) { s = slice(s, 1, len(s)); s += s[0]; i += 1; }
+    assert(s == "ab>a><><<<a");
+    i = 0;
+    while (i < 2) { s += s; i += 1; }
+    assert(len(s) == 44 && slice(s, 33, 44) == "ab>a><><<<a");
+}
+
+// The loop reads what it has built so far, whose address moves as it grows.
+test readingWhileBuilding {
+    let pad = "";
+    while (len(pad) < 100) { pad += " "; }
+    assert(len(pad) == 100 && Text.trim(pad) == "");
+    let out = ""; let i = 0; let commas = 0;
+    while (i < 200) {
+        if (out != "" && out[len(out) - 1] != ",") { out += ","; }
+        if (len(out) > 0 && out[len(out) - 1] == ",") { commas += 1; }
+        out += text(i % 10); i += 1;
+    }
+    assert(commas == 199 && len(out) == 399 && slice(out, 0, 5) == "0,1,2" && out[398] == "9");
+}
+
+// Pieces of every kind, in one statement and in order.
+function pieces(n: int, s: string): string {
+    let out = ""; let i = 0; let half: number = 0.5; let flag = false;
+    while (i < n) {
+        out = out + "é" + text(i - 1) + s[i % len(s)] + slice(s, i, i + 2) + slice(s, -1, 99) + text(half) + text(flag) + (s + "\n") + "";
+        half = half * -3; flag = !flag; i += 1;
+    }
+    return out;
+}
+function piecesTwin(n: int, s: string): string {
+    let out = ""; let i = 0; let half: number = 0.5; let flag = false;
+    while (i < n) {
+        const kept = same(i);
+        out = out + "é" + text(kept - 1) + s[i % len(s)] + slice(s, i, i + 2) + slice(s, -1, 99) + text(half) + text(flag) + (s + "\n") + "";
+        half = half * -3; flag = !flag; i += 1;
+    }
+    return out;
+}
+test pieceKinds {
+    assert(pieces(1, "xy") == "é-1xxyy0.5falsexy\n");
+    assert(pieces(40, "xyz\"\\") == piecesTwin(40, "xyz\"\\"));
+}
+
+// A check that fails after part of the statement was evaluated leaves the
+// string alone, and the checked code appends every piece once.
+test resumedStatements {
+    let out = ""; let i = -2;
+    while (i < 3) { out = out + "[" + text(i * 0) + text(1 / (i + 3)) + "]"; i += 1; }
+    assert(out == "[01][00.5][0" + text(1 / 3) + "][00.25][00.2]");
+    let big = 94906264; let seen = ""; let k = 0;
+    while (k < 4) { seen = seen + text(k) + ":" + text((big * big) % 10) + ";"; k += 1; }
+    assert(seen == "0:6;1:6;2:6;3:6;");
+}
+
+// A string declared in the loop starts over in each iteration.
+test stringsDeclaredInTheLoop {
+    const rows = Arrays.strings(); let y = 0;
+    while (y < 4) {
+        let row = "|"; let x = 0;
+        while (x < 3) { if (x == y) { row += "#"; } else { row += "."; } x += 1; }
+        const shown = row + "|" + text(y);
+        if (shown != "|...|3") { Arrays.appendString(rows, shown); }
+        y += 1;
+    }
+    assert(join(Arrays.toStrings(rows), " ") == "|#..|0 |.#.|1 |..#|2");
+}
+test wordsAndNames {
+    const s = "let x = let_2 ;let"; const found = Arrays.strings(); let i = 0; let lets = 0; let longest = "";
+    while (i < len(s)) {
+        const start = i;
+        while (i < len(s) && s[i] != " " && s[i] != ";") { i += 1; }
+        const word = slice(s, start, i);
+        if (word == "let") { lets += 1; }
+        if (len(word) > len(longest)) { longest = word; }
+        if (word != "") { Arrays.appendString(found, "<" + word + ">"); }
+        i += 1;
+    }
+    assert(lets == 2 && longest == "let_2");
+    assert(join(Arrays.toStrings(found), "") == "<let><x><=><let_2><let>");
+}
+
+// Rare branches run checked and may replace, share or print the string.
+test coldBranches {
+    let out = ""; const shared = list(); let i = 0;
+    while (i < 8) {
+        out += text(i);
+        if (i == 2) { push(shared, out); }
+        if (i == 4) { out = join(["r", out], ":"); push(shared, out); }
+        out += ".";
+        i += 1;
+    }
+    assert(out == "r:0.1.2.3.4.5.6.7." && shared[0] == "0.1.2" && shared[1] == "r:0.1.2.3.4");
+}
+// One variable that is a character in one place and grows in another.
+test charactersThatGrow {
+    let last = ""; let runs = ""; let i = 0; const s = "aabccc";
+    while (i < len(s)) {
+        let run = s[i];
+        i += 1;
+        while (i < len(s) && s[i] == run[0]) { run += s[i]; i += 1; }
+        last = run[0];
+        runs = runs + last + text(len(run));
+    }
+    assert(runs == "a2b1c3" && last == "c");
+}
+function nested(n: int): string {
+    let out = text(n); let i = 0;
+    while (i < 2) { out += "."; i += 1; }
+    if (n > 0) { const inner = nested(n - 1); out += inner; }
+    while (i < 4) { out += "'"; i += 1; }
+    return out;
+}
+test framesMove {
+    assert(nested(3) == "3..2..1..0..''''''''");
+    assert(len(nested(500)) == 501 * 4 + 10 + 90 * 2 + 401 * 3);
+}
+test unitsBeyondAscii {
+    let out = ""; let back = ""; const s = "é€😀a";
+    for (const c of s) { out += c; }
+    let i = len(s);
+    while (i > 0) { i -= 1; if (i != 2 && i != 3) { back += s[i]; } }
+    assert(out == s && back == "a€é");
+}

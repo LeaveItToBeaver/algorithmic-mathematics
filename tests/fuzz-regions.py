@@ -7,7 +7,7 @@ import random, subprocess, sys, os, collections, concurrent.futures as cf
 SDK=sys.argv[1]; AM=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','am.cjs'); OUT=sys.argv[4]
 M=9007199254740991
 class G:
-    def __init__(s,r): s.r=r; s.n=0; s.ctr=[]; s.depth=0; s.calls=[]; s.writers=[]; s.reals=[]; s.flags=[]; s.bufs=['a','b','p.f']; s.pure=False
+    def __init__(s,r): s.r=r; s.n=0; s.ctr=[]; s.depth=0; s.calls=[]; s.writers=[]; s.reals=[]; s.flags=[]; s.bufs=['a','b','p.f']; s.pure=False; s.texts=['s0','s1']
     def lit(s):
         r=s.r
         return str(r.choice([0,1,2,3,5,7,10,64]) if r.random()<.93 else r.choice([97,1000003,4294967295,2147483648,1073741824,9007199254740991]))
@@ -93,24 +93,45 @@ class G:
         o+=['    return %s;'%value(),'}']
         s.calls=saved+[(n,ps,out)]; s.pure=False
         return '\n'.join(o)
-    # Strings: s0 and s1 are texts, c and d hold one character most of the time.
+    # Strings: texts holds s0, s1, t and t2, which grow, and constants declared in
+    # a loop. c and d hold one character most of the time.
     def lit1(s): return s.r.choice(['"a"','"b"','"z"','"0"','"9"','" "','"\\n"','"\\""','"\\\\"','"_"'])
     def unit(s):
         r=s.r;k=r.random()
-        if k<.55: return '%s[%s]'%(r.choice(['s0','s1']),s.idx() if r.random()<.6 else '(%s) %% 5'%s.ex(2))
+        if k<.55: return '%s[%s]'%(r.choice(['s0','s0','s1']+s.texts),s.idx() if r.random()<.6 else '(%s) %% 5'%s.ex(2))
         if k<.75: return r.choice(['c','d'])
-        if k<.85: return 'pick(%s, %s)'%(r.choice(['s0','s1']),s.idx())
+        if k<.85: return 'pick(%s, %s)'%(r.choice(s.texts),s.idx())
         return s.lit1()
     def textual(s):
         r=s.r;k=r.random(); op=r.choice(['==','!=','==','!=','<','<=','>','>='])
         if k<.35: return '%s %s %s'%(s.unit(),op,s.unit())
         if k<.5: return 'contains(%s, %s)'%(r.choice(['"abz"','" \\t\\n"','""','"0123456789"']),s.unit())
         if k<.6: return '%s(%s)'%(r.choice(['small','vowel']),s.unit())
-        if k<.7: return '%s %s %s'%(r.choice(['s0','s1']),r.choice(['==','!=']),r.choice(['"abz"','""','"ab"','"a"','"0"']))
-        if k<.78: return '%s %s %s'%(r.choice(['s0','s1']),op,r.choice([s.lit1(),'c','""']))
-        if k<.86: return '%s %s %s'%(s.lit1(),op,r.choice(['s0','c','s1[0]']))
-        if k<.93: return 'Text.codeUnit(%s, abs(%s)) > %d'%(r.choice(['s0','s1']),s.idx(),r.choice([48,97,300]))
-        return 'grade(%s) > %d'%(r.choice([s.unit(),'s0','s1']),r.randint(0,4))
+        if k<.7: return '%s %s %s'%(r.choice(s.texts),r.choice(['==','!=']),r.choice(['"abz"','""','"ab"','"a"','"0"']))
+        if k<.78: return '%s %s %s'%(r.choice(s.texts),op,r.choice([s.lit1(),'c','""']))
+        if k<.86: return '%s %s %s'%(s.lit1(),op,r.choice(['s0','c','s1[0]','t']))
+        if k<.93: return 'Text.codeUnit(%s, abs(%s)) > %d'%(r.choice(s.texts),s.idx(),r.choice([48,97,300]))
+        if k<.97: return 'len(%s) %s %d'%(r.choice(s.texts),op,r.randint(0,9))
+        return 'grade(%s) > %d'%(r.choice([s.unit()]+s.texts),r.randint(0,4))
+    # Pieces of a longer string, and statements that build one. A string that
+    # joins itself is kept short, so that nested loops cannot make it explode.
+    def piece(s):
+        r=s.r;k=r.random()
+        if k<.3: return s.unit()
+        if k<.45: return r.choice(['""','"ab"','"é\\n"','"\\"-"','"x"'])
+        if k<.6: return 'text(%s)'%r.choice([s.ex(1),s.ex(1),s.re(1),s.cond(1)])
+        if k<.85: return 'slice(%s, %s, %s)'%(r.choice(s.texts),s.ex(2),s.ex(2))
+        return r.choice(['s0','s1'])
+    def build(s,p):
+        r=s.r;k=r.random(); v=r.choice(['t','t','t2'])
+        some=lambda: ' + '.join(s.piece() for _ in range(r.randint(1,3)))
+        if k<.45: return ['%s%s %s;'%(p,v,r.choice(['+= %s','= '+v+' + %s'])%some())]
+        if k<.55: return ['%s%s = %s;'%(p,v,r.choice(['""','"abz"','slice(%s, 1, len(%s))'%(v,v),s.piece(),'t','t2']))]
+        if k<.65: return ['%sif (len(%s) < 40) { %s = %s; }'%(p,v,v,r.choice(['%s + %s'%(v,v),'%s + %s'%(s.piece(),v),'%s + "/" + t + t2'%v,'t + t2']))]
+        if k<.85: return ['%sArrays.appendString(w, %s);'%(p,r.choice(['t','t2',some(),some()]))]
+        n=s.fresh(); line='%sconst %s: string = %s;'%(p,n,r.choice(['slice(%s, %s, %s)'%(r.choice(['s0','t','t2']),s.ex(2),s.ex(2)),some(),'"" + '+some()]))
+        s.scope[-1].append(n); s.texts.append(n)
+        return [line]
     # Helpers that write, and helpers that take a record. A failed check inside
     # a writer must not repeat or lose a write.
     def writer(s,k):
@@ -180,6 +201,7 @@ class G:
         if not s.pure and r.random()<.12:
             a=r.choice(['m','n'])
             return [p+r.choice(['%s.h = %s;'%(a,s.ex(1)),'%s.h += %s;'%(a,s.ex(1)),'%s.r = %s;'%(a,s.re(1)),'%s.r -= %s;'%(a,s.re(1)),'%s.b = %s;'%(a,s.cond(1)),'%s.u = abs(%s);'%(a,s.ex(1)),'hit(%s, %s);'%(a,s.ex(1)),'%s.h = %s * 0;'%(a,s.rd())])]
+        if not s.pure and r.random()<.16: return s.build(p)
         if not s.pure and r.random()<.04:
             return ['%sx = %s;'%(p,r.choice(['grade(%s)'%s.unit(),'Text.codeUnit(s0, 0)','len(s1)','mark(a, %s, s0)'%s.unit(),'mark(b, s1, %s)'%s.unit()]))]
         if not s.pure and r.random()<.1:
@@ -212,12 +234,12 @@ class G:
     def block(s,ind,n):
         s.scope.append([]); out=[]
         for _ in range(n): out+=s.st(ind)
-        for v in s.scope.pop(): s.vars.remove(v)
+        for v in s.scope.pop(): (s.vars if v in s.vars else s.texts).remove(v)
         return out
     def loop(s,ind,nested):
         p='    '*ind; s.n+=1; c='i%d'%s.n; s.depth+=1
         if s.r.random()<.12 and not nested and not s.pure:
-            out=['%sfor (const c%d of %s) {'%(p,s.n,s.r.choice(['s0','s1'])),'%s    if (c%d %s %s) { y += 1; }'%(p,s.n,s.r.choice(['==','<','!=']),s.unit()),'%s    %s = c%d;'%(p,s.r.choice(['c','d']),s.n)]+s.block(ind+1,s.r.randint(1,3))+[p+'}']
+            out=['%sfor (const c%d of %s) {'%(p,s.n,s.r.choice(s.texts)),'%s    if (c%d %s %s) { y += 1; }'%(p,s.n,s.r.choice(['==','<','!=']),s.unit()),'%s    %s = c%d;'%(p,s.r.choice(['c','d']),s.n)]+s.block(ind+1,s.r.randint(1,3))+[p+'}']
         elif s.r.random()<.2 and not nested and not s.pure:
             v=s.fresh(); s.vars.append(v)
             out=['%sfor (const %s of xs) {'%(p,v)]+s.block(ind+1,s.r.randint(1,4))+[p+'}']
@@ -230,17 +252,17 @@ class G:
         s.depth-=1
         return out
     def fn(s,k):
-        s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z','m.r','n.r']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2
+        s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z','m.r','n.r']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2; s.texts=['s0','s1','t','t2']
         r=s.r
         val=(lambda: r.randint(-9,30)) if r.random()<.8 else lambda: r.choice([0,1,-1,2,-3,7,12,-40,M,-M,M-1,3037000499,-94906267,1<<31])
         vals=lambda n:'['+', '.join(str(val()) for _ in range(n))+']'
         o=['function f%d(): void {'%k,'    let x: int = %d; let y: int = %d; let u: int = %d; let z: number = %s; let g = %s; const s0 = %s; const s1 = %s; let c = %s; let d = %s;'%(val(),val(),val(),r.choice(['0.5','-2.25','1.0','100.0']),r.choice(['true','false']),r.choice(['"abz 09_"','"abz 09_"','"_9zab"','"abz"','"é€b\\t"','"a"','""']),r.choice(['"zz9\\"\\\\n"','"0123"','"ab" + text(x)']),r.choice(['"a"','""','"long"','s1[0]']),r.choice(['"b"','"9"']))]
-        o+=['    const a = Arrays.ints(); for (const q of [%s]) { Arrays.appendInt(a, q); }'%vals(4)[1:-1]]
+        o+=['    const a = Arrays.ints(); for (const q of [%s]) { Arrays.appendInt(a, q); }'%vals(4)[1:-1],'    let t: string = %s; let t2 = %s; const w = Arrays.strings();'%(r.choice(['""','s0','"b" + s1','"12345"']),r.choice(['t','""','"zz"']))]
         o+=['    const b = %s;'%r.choice(['a','Arrays.filled(5, 1)','Arrays.filled(4, -2)']),'    const o = Arrays.ints();','    const al = %s;'%r.choice(['a','b','o','Arrays.ints()'])]
         o+=['    const m = Body(%d, %s, true, 3, 5); const n = %s;'%(val(),r.choice(['0.5','-4.0']),r.choice(['m','Body(2, 0.25, false, 0, 7)']))]
         o+=['    const p = P(%s, %d);'%(r.choice(['a','b','Arrays.filled(4, 3)']),val()),'    const xs: Array<int> = %s;'%vals(r.choice([3,4,5]))]
         for _ in range(r.randint(1,2)): o+=s.loop(1,False)
-        o+=['    print(x); print(1 / x); print(y); print(1 / y); print(u); print(1 / u); print(z); print(1 / z); print(g); print(quote(c)); print(quote(d));','    for (const e of list(m, n)) { print(e.h); print(1 / e.h); print(e.r); print(e.b); print(e.u); }']
+        o+=['    print(x); print(1 / x); print(y); print(1 / y); print(u); print(1 / u); print(z); print(1 / z); print(g); print(quote(c)); print(quote(d)); print(quote(s0)); print(quote(s1)); print(quote(t)); print(quote(t2)); print(encode(Arrays.toStrings(w)));','    for (const e of list(m, n)) { print(e.h); print(1 / e.h); print(e.r); print(e.b); print(e.u); }']
         for b in ['a','b','o','p.f']: 
             o+=['    { ' if 0 else '    show(%s);'%b]
         return '\n'.join(o+['}'])

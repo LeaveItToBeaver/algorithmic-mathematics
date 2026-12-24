@@ -76,7 +76,7 @@ function xChoose(plan, kind, limit) {
     let next = 0;
     let least = 1;
     if (plan.output != "") { least = 5; }
-    if (len(plan.appends) > 0) {
+    if (len(plan.appends) > 0 || plan.building) {
         if (kind == "real") { return 0; }
         next = 3;
     }

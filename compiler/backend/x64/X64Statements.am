@@ -100,6 +100,10 @@ function xStatement(c, item, exitLabel) {
         xSlot(c, "load", id);
         xExpr(c, a[1]);
         xString(c, "set", a[0]);
+    } else if (len(textPieces(item)) > 0) {
+        const pieces = textPieces(item);
+        xArgs(c, pieces);
+        xBuild(c, id, len(pieces), true);
     } else {
         xExpr(c, a[0]);
         if (k == "return") { xJump(c, "e9", exitLabel); }

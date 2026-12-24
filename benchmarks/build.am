@@ -1,0 +1,86 @@
+// Programs that build strings one piece at a time, the way ordinary code
+// does. Run it with the SDK and with Node and compare the results, which must
+// be equal. An argument replaces the default of 80,000 characters.
+import std.Arrays
+import std.Numbers
+import std.Text
+import std.Time
+
+// Keep the letters of a text.
+function letters(s: string): string {
+    let out = "";
+    for (const c of s) { if ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z")) { out += c; } }
+    return out;
+}
+// Quote a text for JSON, with one append for most characters.
+function escaped(s: string): string {
+    let out = "\"";
+    let i = 0;
+    while (i < len(s)) {
+        if (s[i] == "\"" || s[i] == "\\") { out += "\\"; out += s[i]; }
+        else if (s[i] == "\n") { out += "\\n"; }
+        else { out += s[i]; }
+        i += 1;
+    }
+    return out + "\"";
+}
+// Numbers between separators, several pieces to a statement.
+function numbers(n: int): string {
+    let out = "";
+    let i = 0;
+    while (i < n) { out = out + text(i * 7 % 1000) + "," + " "; i += 1; }
+    return out;
+}
+// A board of short rows, each built on its own.
+function board(width: int, height: int): string {
+    const rows = Arrays.strings();
+    let y = 0;
+    while (y < height) {
+        let row = "|";
+        let x = 0;
+        while (x < width) { if ((x * y) % 7 == 3) { row += "# "; } else { row += ". "; } x += 1; }
+        Arrays.appendString(rows, row + "|");
+        y += 1;
+    }
+    return join(Arrays.toStrings(rows), "\n");
+}
+// Split words by hand. The separator branch leaves native code.
+function words(s: string): Array<string> {
+    const found = Arrays.strings();
+    let word = "";
+    for (const c of s) {
+        if (c == " " || c == "\n") {
+            if (word != "") { Arrays.appendString(found, word); }
+            word = "";
+        } else { word += c; }
+    }
+    if (word != "") { Arrays.appendString(found, word); }
+    return Arrays.toStrings(found);
+}
+
+function hash(s: string): int {
+    let h = len(s);
+    let i = 0;
+    while (i < len(s)) { h = (h * 31 + Text.codeUnit(s, i)) % 1000003; i += 1; }
+    return h;
+}
+function report(name: string, start: int, result: string): void {
+    const spent = Time.monotonicMicros() - start;
+    print(name + " " + text(spent) + " us, " + text(len(result)) + " characters, hash " + text(hash(result)));
+}
+function main(): void {
+    let size = 80000;
+    if (arg(0) != "") { size = Numbers.parseInt(arg(0)); }
+    const line = "let name_9 = \"a\\b\" + total * (width - 7); // Mixed\n";
+    let s = line;
+    while (len(s) < size) { s = s + s; }
+    s = slice(s, 0, size);
+    report("letters", Time.monotonicMicros(), letters(s));
+    report("escaped", Time.monotonicMicros(), escaped(s));
+    report("numbers", Time.monotonicMicros(), numbers(floor(size / 5)));
+    report("board", Time.monotonicMicros(), board(100, floor(size / 200)));
+    report("words", Time.monotonicMicros(), join(words(s), "|"));
+    report("lines", Time.monotonicMicros(), join(Text.lines(s), "|"));
+    const windows = Text.replaceAll(s, "\n", "\r\n");
+    report("crlf", Time.monotonicMicros(), join(Text.lines(windows), "|"));
+}

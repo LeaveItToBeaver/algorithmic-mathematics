@@ -245,6 +245,9 @@ function loopStore(plan, e): boolean {
         if (!contains(plan.appends, e.args[0].value)) { push(plan.appends, e.args[0].value); }
         return true;
     }
+    if (loopCalls(e, "std$Arrays$appendString") && e.args[0].kind == "var" && plan.output == "") {
+        return loopPieces(plan, textJoined(e.args[1]));
+    }
     if (plan.replay && (loopCalls(e, "std$Arrays$swap") || e.kind == "host" || e.kind == "letIn")) {
         return loopReject(plan, "writes to a buffer");
     }

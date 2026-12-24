@@ -24,4 +24,8 @@ function main(): void {
     for (const a of values()) {
         for (const b of values()) { apply(a, b); }
     }
+    // Numbers beyond the safe integers, up to where exponents begin.
+    let x: number = 9007199254740992.0;
+    while (x < 1000000000000000000000000.0) { print(x); print(-x * 1.1); x = x * 1.7; }
+    print(1000000000000000000000.0); print(999999999999999900000.0); print(123456789012345680000.0);
 }

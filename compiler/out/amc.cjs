@@ -2088,13 +2088,13 @@ function am_LoopSlot(v_id,v_kind,v_uses,v_register,v_place) {
 return $record({$type:"LoopSlot",$writable:{am_uses:"Z",am_register:"Z",am_place:"Z"},am_id:v_id,am_kind:v_kind,am_uses:v_uses,am_register:v_register,am_place:v_place});
 }
 
-function am_IntegerLoop(v_names,v_slots,v_locals,v_writes,v_views,v_places,v_appends,v_fields,v_cells,v_cold,v_inlines,v_units,v_natives,v_refused,v_wide,v_output,v_replay,v_weight,v_calls,v_depth,v_words,v_failed,v_exit,v_signs,v_mutates,v_nodes,v_reason,v_coldReason) {
-return $record({$type:"IntegerLoop",$writable:{am_replay:"Bool",am_weight:"Z",am_calls:"Bool",am_depth:"Z",am_words:"Z",am_failed:"String",am_exit:"String",am_mutates:"Bool",am_nodes:"Z",am_reason:"String",am_coldReason:"String"},am_names:v_names,am_slots:v_slots,am_locals:v_locals,am_writes:v_writes,am_views:v_views,am_places:v_places,am_appends:v_appends,am_fields:v_fields,am_cells:v_cells,am_cold:v_cold,am_inlines:v_inlines,am_units:v_units,am_natives:v_natives,am_refused:v_refused,am_wide:v_wide,am_output:v_output,am_replay:v_replay,am_weight:v_weight,am_calls:v_calls,am_depth:v_depth,am_words:v_words,am_failed:v_failed,am_exit:v_exit,am_signs:v_signs,am_mutates:v_mutates,am_nodes:v_nodes,am_reason:v_reason,am_coldReason:v_coldReason});
+function am_IntegerLoop(v_names,v_slots,v_locals,v_writes,v_views,v_places,v_appends,v_builds,v_fields,v_cells,v_cold,v_inlines,v_units,v_natives,v_refused,v_wide,v_output,v_replay,v_weight,v_calls,v_depth,v_words,v_failed,v_exit,v_signs,v_mutates,v_building,v_nodes,v_reason,v_coldReason) {
+return $record({$type:"IntegerLoop",$writable:{am_replay:"Bool",am_weight:"Z",am_calls:"Bool",am_depth:"Z",am_words:"Z",am_failed:"String",am_exit:"String",am_mutates:"Bool",am_building:"Bool",am_nodes:"Z",am_reason:"String",am_coldReason:"String"},am_names:v_names,am_slots:v_slots,am_locals:v_locals,am_writes:v_writes,am_views:v_views,am_places:v_places,am_appends:v_appends,am_builds:v_builds,am_fields:v_fields,am_cells:v_cells,am_cold:v_cold,am_inlines:v_inlines,am_units:v_units,am_natives:v_natives,am_refused:v_refused,am_wide:v_wide,am_output:v_output,am_replay:v_replay,am_weight:v_weight,am_calls:v_calls,am_depth:v_depth,am_words:v_words,am_failed:v_failed,am_exit:v_exit,am_signs:v_signs,am_mutates:v_mutates,am_building:v_building,am_nodes:v_nodes,am_reason:v_reason,am_coldReason:v_coldReason});
 }
 
 function am_newPlan(v_natives,v_refused,v_wide,v_output){
 {
-return am_IntegerLoop(am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),$check(v_natives,"List","IntegerLoop.natives"),$check(v_refused,"List","IntegerLoop.refused"),$check(v_wide,"Bool","IntegerLoop.wide"),$check(v_output,"String","IntegerLoop.output"),false,1,false,0,0,"","",am_list(),false,0,"","");
+return am_IntegerLoop(am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),am_list(),$check(v_natives,"List","IntegerLoop.natives"),$check(v_refused,"List","IntegerLoop.refused"),$check(v_wide,"Bool","IntegerLoop.wide"),$check(v_output,"String","IntegerLoop.output"),false,1,false,0,0,"","",am_list(),false,false,0,"","");
 }
 }
 
@@ -2203,6 +2203,9 @@ function am_loopAssign(v_plan,v_line){
 const v_kind = am_loopKind(v_plan,$get(v_line,"ty"));
 if ((v_kind==="")) {
 return am_loopReject(v_plan,$dynamic("+",(("stores "+am_loopTyped($get(v_line,"ty")))+" in "),$get(v_line,"value")));
+}
+if (((v_kind==="unit")&&am_loopBuilds(v_plan,v_line))) {
+return am_loopBuild(v_plan,v_line);
 }
 const v_value = $at($get(v_line,"args"),0);
 if (((v_kind==="unit")&&(!am_loopIsUnit(v_plan,v_value)))) {
@@ -2320,7 +2323,7 @@ return (($get(v_line,"kind")==="eval")&&am_loopCalls($at($get(v_line,"args"),0),
 
 function am_loopLists(v_plan){
 {
-return am_list($get(v_plan,"names"),$get(v_plan,"slots"),$get(v_plan,"locals"),$get(v_plan,"writes"),$get(v_plan,"views"),$get(v_plan,"appends"),$get(v_plan,"fields"),$get(v_plan,"cells"));
+return am_list($get(v_plan,"names"),$get(v_plan,"slots"),$get(v_plan,"locals"),$get(v_plan,"writes"),$get(v_plan,"views"),$get(v_plan,"appends"),$get(v_plan,"builds"),$get(v_plan,"fields"),$get(v_plan,"cells"));
 }
 }
 
@@ -2380,13 +2383,13 @@ return false;
 function am_integerLoop(v_plan,v_condition,v_body){
 {
 if ($check($get(v_plan,"wide"),"Bool","if")) {
-am_loopFindUnits(v_plan,v_body);
+am_loopFindText(v_plan,v_body);
 $set(v_plan,"mutates",am_loopMutates(v_plan,v_body));
 }
 if (((!am_loopCondition(v_plan,v_condition))||(!am_loopStatements(v_plan,v_body,false)))) {
 return false;
 }
-if (((am_len($get(v_plan,"writes"))===0)&&(!$check($get(v_plan,"mutates"),"Bool","!")))) {
+if ((((am_len($get(v_plan,"writes"))===0)&&(!$check($get(v_plan,"mutates"),"Bool","!")))&&(!$check($get(v_plan,"building"),"Bool","!")))) {
 return am_loopReject(v_plan,"does not update an integer variable declared outside the loop");
 }
 return true;
@@ -2865,6 +2868,9 @@ if ((!am_contains($get(v_plan,"appends"),$get($at($get(v_e,"args"),0),"value")))
 am_push($check($get(v_plan,"appends"),"List","push.arg1"),$get($at($get(v_e,"args"),0),"value"));
 }
 return true;
+}
+if (((am_loopCalls(v_e,"std$Arrays$appendString")&&($get($at($get(v_e,"args"),0),"kind")==="var"))&&($get(v_plan,"output")===""))) {
+return am_loopPieces(v_plan,am_textJoined($at($get(v_e,"args"),1)));
 }
 if (($check($get(v_plan,"replay"),"Bool","&&")&&((am_loopCalls(v_e,"std$Arrays$swap")||($get(v_e,"kind")==="host"))||($get(v_e,"kind")==="letIn")))) {
 return am_loopReject(v_plan,"writes to a buffer");
@@ -3359,39 +3365,189 @@ if (($get(v_e,"kind")==="literal")) {
 return (am_len(am_textCodes(v_e))===1);
 }
 if (($get(v_e,"kind")==="var")) {
-return (am_contains($get(v_plan,"names"),$get(v_e,"value"))||am_contains($get(v_plan,"units"),$get(v_e,"value")));
+return ((!am_contains($get(v_plan,"builds"),$get(v_e,"value")))&&(am_contains($get(v_plan,"names"),$get(v_e,"value"))||am_contains($get(v_plan,"units"),$get(v_e,"value"))));
 }
 if (($get(v_e,"kind")==="letIn")) {
 return (am_loopIsUnit(v_plan,$at($get(v_e,"args"),1))||($get($at($get(v_e,"args"),1),"kind")==="var"));
 }
-return (($get(v_e,"kind")==="at")||($get(v_e,"kind")==="call"));
+return (($get(v_e,"kind")==="at")||(($get(v_e,"kind")==="call")&&(!am_textLonger(v_e))));
 }
 }
 
-function am_loopFindUnits(v_plan,v_body){
+function am_textLonger(v_e){
+{
+return (am_loopCalls(v_e,"text")||am_textSlice(v_e));
+}
+}
+
+function am_loopFindText(v_plan,v_body){
+{
+let v_known = (-1);
+while ((v_known!==$int((am_len($get(v_plan,"units"))+am_len($get(v_plan,"builds")))))) {
+v_known = $int((am_len($get(v_plan,"units"))+am_len($get(v_plan,"builds"))));
+am_loopSortText(v_plan,v_body);
+}
+}
+}
+
+function am_loopSortText(v_plan,v_body){
 {
 let v_i = 0;
 while ((v_i<am_len(v_body))) {
 const v_line = $at(v_body,v_i);
 if (($get(v_line,"kind")==="if")) {
-am_loopFindUnits(v_plan,$at($get(v_line,"args"),1));
-am_loopFindUnits(v_plan,$at($get(v_line,"args"),2));
+am_loopSortText(v_plan,$at($get(v_line,"args"),1));
+am_loopSortText(v_plan,$at($get(v_line,"args"),2));
 }
 else {
 if ((($get(v_line,"kind")==="while")||($get(v_line,"kind")==="for"))) {
-am_loopFindUnits(v_plan,$at($get(v_line,"args"),1));
+am_loopSortText(v_plan,$at($get(v_line,"args"),1));
 }
 else {
-if ((($get(v_line,"kind")==="assign")&&($get(v_line,"ty")==="String"))) {
+if ((($get(v_line,"ty")==="String")&&am_contains(am_list("assign","let","const"),$get(v_line,"kind")))) {
 const v_value = $at($get(v_line,"args"),0);
-if (((($get(v_value,"kind")==="at")||($get(v_value,"kind")==="var"))||(($get(v_value,"kind")==="literal")&&(am_len(am_textCodes(v_value))===1)))) {
+if ((am_len(am_textPieces(v_line))>0)) {
+if ((!am_contains($get(v_plan,"builds"),$get(v_line,"value")))) {
+am_push($check($get(v_plan,"builds"),"List","push.arg1"),$get(v_line,"value"));
+}
+}
+else {
+if (((!am_contains($get(v_plan,"units"),$get(v_line,"value")))&&((($get(v_value,"kind")==="at")||(($get(v_value,"kind")==="var")&&am_contains($get(v_plan,"units"),$get(v_value,"value"))))||(($get(v_value,"kind")==="literal")&&(am_len(am_textCodes(v_value))===1))))) {
 am_push($check($get(v_plan,"units"),"List","push.arg1"),$get(v_line,"value"));
+}
 }
 }
 }
 }
 v_i = $int((v_i+1));
 }
+}
+}
+
+function am_textPieces(v_line){
+{
+const v_pieces = am_list();
+if ((($get(v_line,"kind")!=="assign")||($get(v_line,"ty")!=="String"))) {
+return v_pieces;
+}
+let v_e = $at($get(v_line,"args"),0);
+if (($get(v_e,"kind")==="check")) {
+v_e = $at($get(v_e,"args"),0);
+}
+const v_tail = am_list();
+while (am_matchesNode(v_e,"binary","+")) {
+am_push(v_tail,$at($get(v_e,"args"),1));
+v_e = $at($get(v_e,"args"),0);
+}
+if ((!am_matchesNode(v_e,"var",$get(v_line,"value")))) {
+return v_pieces;
+}
+while ((am_len(v_tail)>0)) {
+am_textFlatten(v_pieces,am_pop(v_tail));
+}
+return v_pieces;
+}
+}
+
+function am_textFlatten(v_pieces,v_e){
+{
+if ((am_matchesNode(v_e,"binary","+")&&($get(v_e,"ty")==="String"))) {
+am_textFlatten(v_pieces,$at($get(v_e,"args"),0));
+am_textFlatten(v_pieces,$at($get(v_e,"args"),1));
+}
+else {
+am_push($check(v_pieces,"List","push.arg1"),v_e);
+}
+}
+}
+
+function am_textJoined(v_e){
+{
+const v_pieces = am_list();
+am_textFlatten(v_pieces,v_e);
+return v_pieces;
+}
+}
+
+function am_loopBuilds(v_plan,v_line){
+{
+if (($get(v_plan,"output")!=="")) {
+return false;
+}
+if (am_contains($get(v_plan,"builds"),$get(v_line,"value"))) {
+return true;
+}
+return (((!am_loopIsUnit(v_plan,$at($get(v_line,"args"),0)))&&(!am_contains($get(v_plan,"units"),$get(v_line,"value"))))&&(!am_contains($get(v_plan,"names"),$get(v_line,"value"))));
+}
+}
+
+function am_loopBuild(v_plan,v_line){
+{
+let v_pieces = am_textPieces(v_line);
+if ((am_len(v_pieces)===0)) {
+v_pieces = am_textJoined($at($get(v_line,"args"),0));
+}
+if ((!am_loopPieces(v_plan,v_pieces))) {
+return false;
+}
+if ((!am_contains($get(v_plan,"builds"),$get(v_line,"value")))) {
+am_push($check($get(v_plan,"builds"),"List","push.arg1"),$get(v_line,"value"));
+}
+if (($get(v_line,"kind")!=="assign")) {
+am_push($check($get(v_plan,"locals"),"List","push.arg1"),$get(v_line,"value"));
+}
+return true;
+}
+}
+
+function am_loopPieces(v_plan,v_pieces){
+{
+$set(v_plan,"building",true);
+let v_i = 0;
+while ((v_i<am_len(v_pieces))) {
+if ((!am_loopPiece(v_plan,$at(v_pieces,v_i)))) {
+return false;
+}
+v_i = $int((v_i+1));
+}
+return true;
+}
+}
+
+function am_loopPiece(v_plan,v_e){
+{
+if ((!am_loopCount(v_plan))) {
+return false;
+}
+if (($get(v_e,"ty")!=="String")) {
+return am_loopReject(v_plan,(("joins "+am_loopTyped($get(v_e,"ty")))+" value"));
+}
+if (($get(v_e,"kind")==="literal")) {
+return true;
+}
+if (am_loopCalls(v_e,"text")) {
+const v_kind = am_loopKind(v_plan,$get($at($get(v_e,"args"),0),"ty"));
+if (((v_kind==="")||(v_kind==="unit"))) {
+return am_loopRefuse(v_plan,v_e);
+}
+return am_loopScalar(v_plan,$at($get(v_e,"args"),0),v_kind);
+}
+if (am_textSlice(v_e)) {
+return ((am_loopView(v_plan,$at($get(v_e,"args"),0))&&am_loopOperand(v_plan,$at($get(v_e,"args"),1)))&&am_loopOperand(v_plan,$at($get(v_e,"args"),2)));
+}
+if (am_loopIsUnit(v_plan,v_e)) {
+return am_loopUnit(v_plan,v_e);
+}
+if (am_loopNamed(v_e)) {
+return am_loopView(v_plan,v_e);
+}
+return am_loopRefuse(v_plan,v_e);
+}
+}
+
+function am_textSlice(v_e){
+{
+return (am_loopCalls(v_e,"slice")&&am_loopNamed($at($get(v_e,"args"),0)));
 }
 }
 
@@ -4599,7 +4755,7 @@ let v_least = 1;
 if (($get(v_plan,"output")!=="")) {
 v_least = 5;
 }
-if ((am_len($get(v_plan,"appends"))>0)) {
+if (((am_len($get(v_plan,"appends"))>0)||$check($get(v_plan,"building"),"Bool","||"))) {
 if ((v_kind==="real")) {
 return 0;
 }
@@ -4813,18 +4969,14 @@ am_xSlot(v_c,"load",$get(v_owner,"value"));
 }
 }
 
-function am_xViews(v_c,v_plan,v_slow){
+function am_xViewOwner(v_c,v_owner,v_slot){
 {
-let v_i = 0;
-while ((v_i<am_len($get(v_plan,"views")))) {
-const v_owner = $at($get(v_plan,"views"),v_i);
-const v_slot = am_xViewSlot(v_plan,v_owner);
 am_xLoadOwner(v_c,v_owner);
 if (($get(v_owner,"ty")==="String")) {
 am_xWord(v_c,"488dbd",v_slot);
 am_xOp(v_c,"view_text");
+return undefined;
 }
-else {
 am_xWord(v_c,"488db5",v_slot);
 if (($get(v_owner,"ty")==="IntBuffer")) {
 am_xInt(v_c,"view_i64",1);
@@ -4832,6 +4984,17 @@ am_xInt(v_c,"view_i64",1);
 else {
 am_xInt(v_c,"view_i64",0);
 }
+}
+}
+
+function am_xViews(v_c,v_plan,v_slow){
+{
+let v_i = 0;
+while ((v_i<am_len($get(v_plan,"views")))) {
+const v_owner = $at($get(v_plan,"views"),v_i);
+const v_slot = am_xViewSlot(v_plan,v_owner);
+if ((($get(v_owner,"kind")!=="var")||(!am_contains($get(v_plan,"locals"),$get(v_owner,"value"))))) {
+am_xViewOwner(v_c,v_owner,v_slot);
 }
 v_i = $int((v_i+1));
 }
@@ -4909,6 +5072,21 @@ am_push($check($get(v_c,"lines"),"List","push.arg1"),"488d0cc151");
 am_xCheckedIndex(v_c,v_plan,am_list($at($get(v_e,"args"),0),$at($get(v_e,"args"),2)),v_slow);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"488d14c159");
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"488b01488b32488931488902");
+return undefined;
+}
+if (am_loopCalls(v_e,"std$Arrays$appendString")) {
+const v_pieces = am_textJoined($at($get(v_e,"args"),1));
+am_xPushPieces(v_c,v_plan,v_pieces,v_slow);
+am_xSlot(v_c,"load",$get($at($get(v_e,"args"),0),"value"));
+am_xBoxPieces(v_c,v_plan,v_pieces);
+let v_joined = 1;
+while ((v_joined<am_len(v_pieces))) {
+am_xString(v_c,"binary","+");
+v_joined = $int((v_joined+1));
+}
+am_xOp(v_c,"sys_appendString");
+am_xOp(v_c,"drop");
+am_xBuilt(v_c);
 return undefined;
 }
 if ((($get(v_e,"kind")==="call")&&($get(v_e,"value")!=="std$Arrays$appendInt"))) {
@@ -5903,6 +6081,175 @@ return 0;
 }
 }
 
+function am_xBuild(v_c,v_id,v_count,v_keep){
+{
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"be");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),("#"+am_text(v_count)));
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"ba");
+if ($check(v_keep,"Bool","if")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"#1");
+}
+else {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"#0");
+}
+am_xSlot(v_c,"build",v_id);
+}
+}
+
+function am_xLoopBuild(v_c,v_plan,v_line,v_slow){
+{
+let v_pieces = am_textPieces(v_line);
+const v_keep = (am_len(v_pieces)>0);
+if ((!v_keep)) {
+v_pieces = am_textJoined($at($get(v_line,"args"),0));
+}
+if (((v_keep&&(am_len(v_pieces)===1))&&(am_xPieceKind(v_plan,$at(v_pieces,0))==="unit"))) {
+am_xLoopUnit(v_c,v_plan,$at(v_pieces,0),v_slow);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4889c6");
+am_xSlot(v_c,"append_unit",$get(v_line,"value"));
+}
+else {
+am_xPushPieces(v_c,v_plan,v_pieces,v_slow);
+am_xBoxPieces(v_c,v_plan,v_pieces);
+am_xBuild(v_c,$get(v_line,"value"),am_len(v_pieces),v_keep);
+}
+let v_i = 0;
+while ((v_i<am_len($get(v_plan,"views")))) {
+if ((am_loopOwner($at($get(v_plan,"views"),v_i))===$get(v_line,"value"))) {
+am_xWord(v_c,"488985",$at($get(v_plan,"places"),v_i));
+am_xWord(v_c,"488995",$dynamic("+",$at($get(v_plan,"places"),v_i),1));
+}
+v_i = $int((v_i+1));
+}
+am_xBuilt(v_c);
+}
+}
+
+function am_xBuilt(v_c){
+{
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4889ec");
+am_xConstants(v_c);
+}
+}
+
+function am_xPushPieces(v_c,v_plan,v_pieces,v_slow){
+{
+let v_words = 0;
+let v_i = 0;
+while ((v_i<am_len(v_pieces))) {
+const v_e = $at(v_pieces,v_i);
+const v_kind = am_xPieceKind(v_plan,v_e);
+if ((v_kind==="slice")) {
+am_xLoopInteger(v_c,v_plan,$at($get(v_e,"args"),1),v_slow,false);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"50");
+am_xLoopInteger(v_c,v_plan,$at($get(v_e,"args"),2),v_slow,false);
+v_words = $int((v_words+1));
+}
+else {
+if ((v_kind==="unit")) {
+am_xLoopUnit(v_c,v_plan,v_e,v_slow);
+}
+else {
+if ((v_kind!=="whole")) {
+am_xLoopScalar(v_c,v_plan,$at($get(v_e,"args"),0),v_kind,v_slow);
+}
+}
+}
+if ((v_kind!=="whole")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"50");
+v_words = $int((v_words+1));
+}
+v_i = $int((v_i+1));
+}
+if (($int((v_words%2))===1)) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"50");
+}
+}
+}
+
+function am_xBoxPieces(v_c,v_plan,v_pieces){
+{
+let v_words = 0;
+let v_i = 0;
+while ((v_i<am_len(v_pieces))) {
+const v_e = $at(v_pieces,v_i);
+const v_kind = am_xPieceKind(v_plan,v_e);
+if ((v_kind==="whole")) {
+if (($get(v_e,"kind")==="literal")) {
+am_xExpr(v_c,v_e);
+}
+else {
+am_xLoadOwner(v_c,v_e);
+}
+}
+else {
+if ((v_kind==="slice")) {
+am_xLoadOwner(v_c,$at($get(v_e,"args"),0));
+am_xBoxPushed(v_c,v_words,"int");
+am_xBoxPushed(v_c,$int((v_words+1)),"int");
+am_xOp(v_c,"slice");
+v_words = $int((v_words+2));
+}
+else {
+am_xBoxPushed(v_c,v_words,v_kind);
+if ((v_kind!=="unit")) {
+am_xOp(v_c,"text");
+}
+v_words = $int((v_words+1));
+}
+}
+v_i = $int((v_i+1));
+}
+}
+}
+
+function am_xPieceKind(v_plan,v_e){
+{
+if (($get(v_e,"kind")==="literal")) {
+if ((am_textPlain(v_e)&&(am_len(am_textCodes(v_e))===1))) {
+return "unit";
+}
+return "whole";
+}
+if (am_loopCalls(v_e,"text")) {
+return am_loopKind(v_plan,$get($at($get(v_e,"args"),0),"ty"));
+}
+if (am_textSlice(v_e)) {
+return "slice";
+}
+if (am_loopIsUnit(v_plan,v_e)) {
+return "unit";
+}
+return "whole";
+}
+}
+
+function am_xBoxPushed(v_c,v_before,v_kind){
+{
+const v_place = ("#"+am_text($dynamic("-",4294967288,$check($dynamic("*",8,$check(v_before,"Number","*")),"Number","-"))));
+if ((v_kind==="real")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"f20f1085");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),v_place);
+am_xOp(v_c,"box_f64");
+return 0;
+}
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"488bbd");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),v_place);
+if ((v_kind==="int")) {
+am_xOp(v_c,"box_i64");
+}
+else {
+if ((v_kind==="unit")) {
+am_xOp(v_c,"box_unit");
+}
+else {
+am_xOp(v_c,"box_flag");
+}
+}
+return 0;
+}
+}
+
 function am_xLoopCall(v_c,v_plan,v_e,v_kind,v_slow,v_exact){
 {
 const v_inlined = am_loopInlined(v_plan,v_e);
@@ -6220,6 +6567,10 @@ am_xJump(v_c,"e9",$get(v_plan,"exit"));
 return 0;
 }
 else {
+if (am_contains($get(v_plan,"builds"),$get(v_line,"value"))) {
+am_xLoopBuild(v_c,v_plan,v_line,v_slow);
+}
+else {
 if (am_loopWriter(v_plan,$at($get(v_line,"args"),0))) {
 const v_kind = (am_xSlotOf(v_plan,$get(v_line,"value"))).am_kind;
 am_xLoopCall(v_c,v_plan,$at($get(v_line,"args"),0),v_kind,v_slow,true);
@@ -6240,6 +6591,7 @@ am_xPut(v_c,v_plan,$get(v_line,"value"));
 }
 else {
 am_xLoopStoreName(v_c,v_plan,$get(v_line,"value"),$at($get(v_line,"args"),0),v_slow);
+}
 }
 }
 }
@@ -6644,6 +6996,12 @@ am_xExpr(v_c,$at(v_a,1));
 am_xString(v_c,"set",$at(v_a,0));
 }
 else {
+if ((am_len(am_textPieces(v_item))>0)) {
+const v_pieces = am_textPieces(v_item);
+am_xArgs(v_c,v_pieces);
+am_xBuild(v_c,v_id,am_len(v_pieces),true);
+}
+else {
 am_xExpr(v_c,$at(v_a,0));
 if ((v_k==="return")) {
 am_xJump(v_c,"e9",v_exitLabel);
@@ -6658,6 +7016,7 @@ am_xSlot(v_c,"store",v_id);
 }
 else {
 am_fail($check($dynamic("+","x64 statement ",v_k),"String","fail.arg1"));
+}
 }
 }
 }

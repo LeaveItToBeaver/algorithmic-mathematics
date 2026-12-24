@@ -60,8 +60,7 @@ static Value binary(string_view op, const Value& a, const Value& b, bool checked
     if (op=="!=") return !equal(a,b);
     if (holds_alternative<String>(a)) {
         const auto& x=stringOf(a);
-        const auto& y=stringOf(b);
-        if (op=="+") return str(x+y);
+        const auto& y=stringOf(b); // Joining two strings never gets here.
         if (op=="<") return x<y;
         if (op==">") return x>y;
         if (op=="<=") return x<=y;
@@ -82,6 +81,29 @@ static Value binary(string_view op, const Value& a, const Value& b, bool checked
     else fail("unknown operator");
     if (checked && whole(x) && whole(y)) return integer(result);
     return result;
+}
+// The text of a string to append to. Strings are immutable, so only one that
+// nothing else refers to grows in place, with its capacity doubling. A variable,
+// a field, a list or a pending operand that shares it is a reference and gets
+// to keep the old text. The owner of a native view is one of those.
+static Text& growing(String& s, size_t more) {
+    if (s.use_count()!=1) {
+        auto copy=make_shared<Text>();
+        copy->reserve(s->size()+more);
+        copy->append(*s);
+        s=move(copy);
+    }
+    return const_cast<Text&>(*s);
+}
+// Join two strings on the stack. In a + b + c the left operand is a temporary.
+static bool strings(const char* op) {
+    const size_t n=stack.size();
+    if (*op!='+' || n<2) return false;
+    auto a=get_if<String>(&stack[n-2]), b=get_if<String>(&stack[n-1]);
+    if (!a || !b) return false;
+    growing(*a,(*b)->size()).append(**b);
+    stack.pop_back();
+    return true;
 }
 // Almost every operator sees two numbers. Decide on the operator's first
 // character and reuse the left operand's place. Anything else takes the
@@ -172,6 +194,12 @@ static Value& local(unsigned slot) {
     if (i>=locals.size()) fail("unbound local");
     return locals[i];
 }
+// The same for a store, which may come before the first load.
+static Value& variable(unsigned slot) {
+    const size_t i=frames.back()+slot;
+    if (i>=locals.size()) locals.resize(i+1);
+    return locals[i];
+}
 static Handle& intBuffer(unsigned slot) {
     auto handle=get_if<Handle>(&local(slot));
     if (!handle || (*handle)->type!="IntBuffer") fail("expected IntBuffer");
@@ -190,6 +218,11 @@ static bool viewWords(const Value& v, bool buffer, int64_t* view) {
     view[2]=buffer ? reinterpret_cast<int64_t>(handle->get()) : reinterpret_cast<int64_t>(list->get());
     return true;
 }
+// The address and length of a string, returned in rax and rdx.
+struct TextView { int64_t base, count; };
+static TextView viewText(const Text& s) {
+    return {reinterpret_cast<int64_t>(s.data()),static_cast<int64_t>(s.size())};
+}
 extern "C" {
 void rt_enter() {
     if (frames.size()>=frameLimit || !stackLeft(0)) fail("recursion limit exceeded");
@@ -205,9 +238,7 @@ void rt_load(unsigned i) {
     else stack.push_back(v);
 }
 void rt_store(unsigned slot) {
-    const size_t i=frames.back()+slot;
-    if (i>=locals.size()) locals.resize(i+1);
-    Value& target=locals[i];
+    Value& target=variable(slot);
     Value& v=top();
     auto from=get_if<double>(&v), to=get_if<double>(&target);
     if (from && to) *to=*from;
@@ -284,9 +315,9 @@ void rt_view_i64(unsigned buffer, int64_t* view) {
     if (!viewWords(take(),buffer,view)) fail(buffer ? "expected IntBuffer" : "expected an integer snapshot");
 }
 void rt_view_text(int64_t* view) {
-    const auto& s=stringOf(top());
-    view[0]=reinterpret_cast<int64_t>(s.data());
-    view[1]=static_cast<int64_t>(s.size());
+    const auto s=viewText(stringOf(top()));
+    view[0]=s.base;
+    view[1]=s.count;
     view[2]=0;
     // The frame or the record that this came from still owns the string.
     stack.pop_back();
@@ -329,12 +360,38 @@ void rt_literal(const char* raw) {
     give(it->second);
 }
 void rt_binary(const char* op) {
-    if (numbers(op,false)) return;
+    if (numbers(op,false) || strings(op)) return;
     auto b=take(), a=take(); give(binary(op,a,b,false));
+}
+// Assign the pieces on the stack to a string variable, after its own text when
+// keep is set, as in s = s + a + b. A piece that is the variable's own string
+// is a second reference to it. The result is the view of rt_view_text.
+TextView rt_build(unsigned slot, unsigned count, int keep) {
+    if (!count || count>stack.size()) fail("insufficient arguments");
+    const size_t first=stack.size()-count;
+    size_t next=first, more=0;
+    for (size_t i=first;i<stack.size();++i) more+=stringOf(stack[i]).size();
+    if (!keep) variable(slot)=move(stack[next++]);
+    auto s=get_if<String>(&local(slot));
+    if (!s) fail("expected string");
+    if (next<stack.size()) {
+        Text& out=growing(*s,more);
+        for (size_t i=next;i<stack.size();++i) out+=stringOf(stack[i]);
+    }
+    stack.resize(first);
+    return viewText(**s);
+}
+// s = s + c for one character from a native region.
+TextView rt_append_unit(unsigned slot, int64_t unit) {
+    auto s=get_if<String>(&local(slot));
+    if (!s) fail("expected string");
+    Text& out=growing(*s,1);
+    out.push_back(static_cast<char16_t>(unit));
+    return viewText(out);
 }
 void rt_same() { auto b=take(), a=take(); give(same(a,b)); }
 void rt_checked(const char* op) {
-    if (numbers(op,true)) return;
+    if (numbers(op,true) || strings(op)) return;
     auto b=take(), a=take(); give(binary(op,a,b,true));
 }
 void rt_unary(const char* op) {

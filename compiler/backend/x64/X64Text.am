@@ -1,4 +1,4 @@
-// Characters and comparisons of strings in native code.
+// Characters, comparisons and building of strings in native code.
 function xLoopUnit(c, plan, e, slow) {
     if (e.kind == "literal") {
         push(c.lines, "b8"); // mov eax,imm32
@@ -120,5 +120,116 @@ function xTextArgument(c, plan, e, slow) {
     xWord(c, "ffb5", slot + 2);
     xWord(c, "ffb5", slot + 1);
     xWord(c, "ffb5", slot);
+    return 0;
+}
+// Assign the pieces on the value stack to a string variable, or append them.
+function xBuild(c, id, count, keep) {
+    push(c.lines, "be"); // mov esi,count
+    push(c.lines, "#" + text(count));
+    push(c.lines, "ba"); // mov edx,keep
+    if (keep) { push(c.lines, "#1"); }
+    else { push(c.lines, "#0"); }
+    xSlot(c, "build", id);
+}
+// Statements of a region that build a string first evaluate every part that
+// can fail and keep the words on the machine stack. Boxing the pieces cannot
+// fail, and the statement's last call commits them all.
+function xLoopBuild(c, plan, line, slow) {
+    let pieces = textPieces(line);
+    const keep = len(pieces) > 0;
+    if (!keep) { pieces = textJoined(line.args[0]); }
+    if (keep && len(pieces) == 1 && xPieceKind(plan, pieces[0]) == "unit") {
+        xLoopUnit(c, plan, pieces[0], slow);
+        push(c.lines, "4889c6"); // mov rsi,rax
+        xSlot(c, "append_unit", line.value);
+    } else {
+        xPushPieces(c, plan, pieces, slow);
+        xBoxPieces(c, plan, pieces);
+        xBuild(c, line.value, len(pieces), keep);
+    }
+    let i = 0;
+    while (i < len(plan.views)) {
+        if (loopOwner(plan.views[i]) == line.value) {
+            xWord(c, "488985", plan.places[i]); // mov [rbp+base],rax
+            xWord(c, "488995", plan.places[i] + 1); // mov [rbp+count],rdx
+        }
+        i = i + 1;
+    }
+    xBuilt(c);
+}
+function xBuilt(c) {
+    push(c.lines, "4889ec"); // mov rsp,rbp discards the words
+    xConstants(c); // the calls did not preserve r8 and r9
+}
+function xPushPieces(c, plan, pieces, slow) {
+    let words = 0;
+    let i = 0;
+    while (i < len(pieces)) {
+        const e = pieces[i];
+        const kind = xPieceKind(plan, e);
+        if (kind == "slice") {
+            xLoopInteger(c, plan, e.args[1], slow, false);
+            push(c.lines, "50"); // push rax
+            xLoopInteger(c, plan, e.args[2], slow, false);
+            words = words + 1;
+        } else if (kind == "unit") { xLoopUnit(c, plan, e, slow); }
+        else if (kind != "whole") { xLoopScalar(c, plan, e.args[0], kind, slow); }
+        if (kind != "whole") {
+            push(c.lines, "50"); // push rax
+            words = words + 1;
+        }
+        i = i + 1;
+    }
+    if (words % 2 == 1) { push(c.lines, "50"); } // keep the stack aligned
+}
+function xBoxPieces(c, plan, pieces) {
+    let words = 0;
+    let i = 0;
+    while (i < len(pieces)) {
+        const e = pieces[i];
+        const kind = xPieceKind(plan, e);
+        if (kind == "whole") {
+            if (e.kind == "literal") { xExpr(c, e); }
+            else { xLoadOwner(c, e); }
+        } else if (kind == "slice") {
+            xLoadOwner(c, e.args[0]);
+            xBoxPushed(c, words, "int");
+            xBoxPushed(c, words + 1, "int");
+            xOp(c, "slice");
+            words = words + 2;
+        } else {
+            xBoxPushed(c, words, kind);
+            if (kind != "unit") { xOp(c, "text"); }
+            words = words + 1;
+        }
+        i = i + 1;
+    }
+}
+// How a piece is evaluated: unit for a character, slice, whole for a literal or
+// a string the region views, or the kind of the scalar in text(x).
+function xPieceKind(plan, e): string {
+    if (e.kind == "literal") {
+        if (textPlain(e) && len(textCodes(e)) == 1) { return "unit"; }
+        return "whole";
+    }
+    if (loopCalls(e, "text")) { return loopKind(plan, e.args[0].ty); }
+    if (textSlice(e)) { return "slice"; }
+    if (loopIsUnit(plan, e)) { return "unit"; }
+    return "whole";
+}
+// The word that a statement pushed after the given number of others.
+function xBoxPushed(c, before, kind) {
+    const place = "#" + text(4294967288 - 8 * before); // -8 * (before + 1) in 32 bits
+    if (kind == "real") {
+        push(c.lines, "f20f1085"); // movsd xmm0,[rbp+place]
+        push(c.lines, place);
+        xOp(c, "box_f64");
+        return 0;
+    }
+    push(c.lines, "488bbd"); // mov rdi,[rbp+place]
+    push(c.lines, place);
+    if (kind == "int") { xOp(c, "box_i64"); }
+    else if (kind == "unit") { xOp(c, "box_unit"); }
+    else { xOp(c, "box_flag"); }
     return 0;
 }

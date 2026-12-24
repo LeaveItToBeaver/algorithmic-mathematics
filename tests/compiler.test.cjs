@@ -331,6 +331,7 @@ test("native strings and record writes agree with their checked twins on Node", 
     const run = name => ok(node(cli,"test",path.resolve(__dirname,name)));
     assert.match(run("native-text.am"), /9\/9 passed/);
     assert.match(run("native-records.am"), /11\/11 passed/);
+    assert.match(run("native-build.am"), /14\/14 passed/);
 });
 test("am loops accepts nested loops, appends and exact quotients, and names what it rejects", () => {
     fixture([

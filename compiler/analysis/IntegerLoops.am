@@ -6,8 +6,9 @@
 //
 // slots describes each name: its kind (int, real, flag or unit), a use count weighted
 // by loop depth, and the register and stack word the emitter picks. appends
-// names the buffers that grow. fields holds the record fields the region reads
-// once on entry. In a region that writes a field, mutates is set and scalar
+// names the buffers that grow and builds the string variables that change, which
+// building says the region does itself. fields holds the record fields the
+// region reads once on entry. In a region that writes a field, mutates is set and scalar
 // fields are cells instead: the region keeps their addresses and every read
 // and write goes to memory, since two variables can name the same record.
 // cold holds statements inside if branches that only the ordinary code can
@@ -23,15 +24,15 @@
 record LoopSlot(id: string, kind: string, let uses: int, let register: int, let place: int);
 record IntegerLoop(
     names: Array, slots: Array, locals: Array, writes: Array, views: Array, places: Array,
-    appends: Array, fields: Array, cells: Array, cold: Array, inlines: Array, units: Array, natives: Array, refused: Array,
+    appends: Array, builds: Array, fields: Array, cells: Array, cold: Array, inlines: Array, units: Array, natives: Array, refused: Array,
     wide: boolean, output: string, let replay: boolean, let weight: int, let calls: boolean, let depth: int,
     let words: int, let failed: string, let exit: string, signs: Array,
-    let mutates: boolean, let nodes: int, let reason: string, let coldReason: string
+    let mutates: boolean, let building: boolean, let nodes: int, let reason: string, let coldReason: string
 );
 function newPlan(natives, refused, wide, output): IntegerLoop {
     return IntegerLoop(list(), list(), list(), list(), list(), list(),
-        list(), list(), list(), list(), list(), list(), natives, refused,
-        wide, output, false, 1, false, 0, 0, "", "", list(), false, 0, "", "");
+        list(), list(), list(), list(), list(), list(), list(), natives, refused,
+        wide, output, false, 1, false, 0, 0, "", "", list(), false, false, 0, "", "");
 }
 function newIntegerLoop(): IntegerLoop { return newPlan(list(), list(), false, ""); }
 
@@ -83,6 +84,7 @@ function loopStatementName(kind): string {
 function loopAssign(plan, line): boolean {
     const kind = loopKind(plan, line.ty);
     if (kind == "") { return loopReject(plan, "stores " + loopTyped(line.ty) + " in " + line.value); }
+    if (kind == "unit" && loopBuilds(plan, line)) { return loopBuild(plan, line); }
     const value = line.args[0];
     if (kind == "unit" && !loopIsUnit(plan, value)) { return loopReject(plan, "stores a string in " + line.value); }
     if (loopWriter(plan, value)) {
@@ -153,7 +155,7 @@ function loopStatements(plan, body, branch): boolean {
 function loopFails(line): boolean { return line.kind == "eval" && loopCalls(line.args[0], "fail"); }
 // Forget the names and views of a statement that turned out to be cold.
 function loopLists(plan): Array {
-    return list(plan.names, plan.slots, plan.locals, plan.writes, plan.views, plan.appends, plan.fields, plan.cells);
+    return list(plan.names, plan.slots, plan.locals, plan.writes, plan.views, plan.appends, plan.builds, plan.fields, plan.cells);
 }
 function loopSizes(plan): Array {
     const sizes = list(plan.weight);
@@ -192,11 +194,11 @@ function loopMutates(plan, body): boolean {
 }
 function integerLoop(plan, condition, body): boolean {
     if (plan.wide) {
-        loopFindUnits(plan, body);
+        loopFindText(plan, body);
         plan.mutates = loopMutates(plan, body);
     }
     if (!loopCondition(plan, condition) || !loopStatements(plan, body, false)) { return false; }
-    if (len(plan.writes) == 0 && !plan.mutates) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
+    if (len(plan.writes) == 0 && !plan.mutates && !plan.building) { return loopReject(plan, "does not update an integer variable declared outside the loop"); }
     return true;
 }
 
