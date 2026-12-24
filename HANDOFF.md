@@ -73,6 +73,16 @@
 
 **Evidence.** Eleven failure cases in [the library tests](tests/stdlib.test.cjs) cover signs, bounds, sums and products beyond the safe range, remainders by zero and a write where index and value are both wrong. They pass on Node and with a Linux SDK. Four planted bugs in the comparison were each caught. One of them needed an extra test, because a read at NaN fails later with the same message and only a write is lost.
 
+### Compound buffer writes on Node · 2026-12-24
+
+**Problem.** `b[i] += x` evaluates its index once. On Node that meant creating and calling a function on every write. The town example does so at least once per resident and hour.
+
+**What shipped.** The statement is now a block with a constant for the index. In a loop that binds the storage, reading the old value makes all checks of the index. The write keeps its own check. Leaving that out was tried and was not measurably faster.
+
+**Result.** The town week takes 20 to 26% less time on Node, about 10% more than the handwritten model. Nearby pairs and the collision tick stayed within run-to-run variation. See [the measurements](benchmarks/README.md#town-week).
+
+**Evidence.** Seven failure cases and a test of the generated code cover the order of failures and an index that calls a function. The compilers before and after gave the same output and the same failure messages for 2,000 fuzzed programs, 1,238 of which fail. Three planted bugs were caught, one only after adding a case outside loops.
+
 ## Goal
 
 Make clear, familiar code useful for real programs. Let developers add explicit types, contracts and faster implementations while keeping observable results and safety checks. Keep the native compiler able to rebuild itself. [DESIGN.md](docs/DESIGN.md) defines the longer-term principles and [AGENTS.md](AGENTS.md) covers contribution and bootstrap rules.
@@ -262,7 +272,7 @@ cmp amc next-amc
 
 ### What remains and how to continue
 
-1. **Look at compound buffer writes on Node.** `b[i] += x` still creates a closure to evaluate the buffer and the index once. The town example does this in its hot loop. Bind both to locals when neither can change, and keep the order of failures. Node selection at K=50 is [settled for now](#one-check-per-buffer-index-on-node--2026-12-24). If you return to it, keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints.
+1. **Grow strings held in record fields on Linux.** `p.s += c` and `s = c + s` still copy the text, so a record used as a string builder is quadratic. A field needs a rule for pieces that call a function, since the call could write the same field. Measure a tokenizer or JSON writer that keeps its output in a record first. Node selection at K=50 is [settled for now](#one-check-per-buffer-index-on-node--2026-12-24). If you return to it, keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints.
 2. **Study frame tails on a dedicated machine.** Alternate matched SDK builds with `benchmarks/collide.cjs`. Record p95, p99, maxima and every missed frame. Keep per-tick replay and the full reference. Explore optimizing the grid only after separating grid, result allocation and comparison costs.
 3. **Broaden recovery.** Today Result payloads exclude records and handles. A record payload needs module identity, field checks and a host representation. Start with an opaque checked file cursor. Existing chunk reads reopen a stable file, so concurrent edits can mix versions. Whole-stdin examples still materialize input.
 4. **Check long-lived hosts.** Profile deeply nested dynamic graphs and repeated stream batches. Typed snapshots avoid cycles by construction. Cycle checks for dynamic writes can traverse a large graph. There is no general ownership checker or resource sandbox.

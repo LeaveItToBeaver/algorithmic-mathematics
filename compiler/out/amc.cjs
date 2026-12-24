@@ -4295,6 +4295,16 @@ return v_loop;
 }
 }
 
+function am_jsCompound(v_index,v_write,v_direct){
+{
+let v_once = am_js(v_index);
+if ($check(v_direct,"Bool","if")) {
+v_once = am_jsIndex(v_index);
+}
+return (((("{const v_$index = "+v_once)+";")+am_jsValue(v_write,v_direct))+";}\n");
+}
+}
+
 function am_jsLine(v_item,v_direct){
 {
 const v_a = $get(v_item,"args");
@@ -4321,6 +4331,9 @@ return $check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v
 }
 if ((v_k==="set")) {
 return $check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+","$set(",v_id),","),am_quote($check($at(v_a,0),"String","quote.arg1"))),","),am_js($at(v_a,1))),");\n"),"String","return");
+}
+if ((((v_k==="eval")&&($get($at(v_a,0),"kind")==="letIn"))&&($get($at(v_a,0),"value")==="$index"))) {
+return am_jsCompound($at($get($at(v_a,0),"args"),0),$at($get($at(v_a,0),"args"),1),v_direct);
 }
 const v_rhs = (am_jsValue($at(v_a,0),v_direct)+";\n");
 if ((v_k==="return")) {

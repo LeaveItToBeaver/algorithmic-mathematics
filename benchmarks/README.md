@@ -79,7 +79,16 @@ Before loops with `&&` and conditional writes could run natively, this source to
 | AMLang on Node | 51.5 | 39.0 |
 | Handwritten JS | 19.9 | 21.2 |
 
-Node's compound buffer assignments still allocate a closure per operation, which explains most of the remaining Node gap. A later change to [buffer indices](#buffer-indices-on-node) shortened the Node times. Timings vary on shared hardware and never decide success.
+Most of that Node gap came from compound writes, which called a new function each time to evaluate the index once, and from [separate index checks](#buffer-indices-on-node). Both are gone. On an AMD Ryzen 5 7600X with Node 24.22.3 on 2026-12-24, medians over fresh processes in random order:
+
+| Node build | Processes | Normal week ms | Half deliveries ms |
+| --- | ---: | ---: | ---: |
+| Before both changes | 3 | 20.6 | 14.6 |
+| One check per index | 15 | 15.6 | 9.2 |
+| Compound writes in a block | 15 | 11.6 | 7.3 |
+| Handwritten JS | 15 | 10.6 | 6.6 |
+
+The first row comes from `town.cjs` itself, which takes the median of nine rounds. Timings vary on shared hardware and never decide success.
 
 ## Standalone checked arithmetic
 

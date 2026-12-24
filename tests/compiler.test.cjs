@@ -218,6 +218,23 @@ test("Node resolves stable IntBuffer storage once and leaves rebinding on the or
         assert.equal(ok(node(cli,"run",file)), "4");
     });
 });
+test("a compound buffer write binds its index once without creating a function on Node", () => {
+    // The value reads the element that the index names and one beside it.
+    fixture("import std.Arrays function main(){const b=Arrays.filled(5,0);let i=0;while(i<5){b[i]=i+1;i+=1;}i=0;" +
+        "while(i<4){b[i+1]+=b[i]*b[i+1];b[b[0]]-=1;b[0]+=1;i+=1;}print(encode(Arrays.toInts(b)));}", file => {
+        const js = compile(file);
+        assert.match(js, /\{const v_\$index = v_i\+1;\$setWord\(\$view_b,v_\$index,/);
+        assert.doesNotMatch(js, /v_\$index\)=>/);
+        assert.equal(ok(node(cli,"run",file)), "[5,3,11,47,239]");
+    });
+    // Outside such a loop the index can call a function, which runs once.
+    fixture("import std.Arrays function next(c:IntBuffer):uint{c[0]+=1;return abs(c[0]);} function main(){" +
+        "const c=Arrays.filled(1,0);const b=Arrays.filled(4,10);b[next(c)]+=next(c);b[next(c)]*=c[0];" +
+        "print(encode(Arrays.toInts(b)));print(c[0]);}", file => {
+        assert.doesNotMatch(compile(file), /v_\$index\)=>/);
+        assert.equal(ok(node(cli,"run",file)), "[10,12,10,30]\n3");
+    });
+});
 test("conditional buffer writes and && keep Node's direct storage binding", () => {
     const source = "import std.Arrays function main(){const b=Arrays.filled(4,1);let i=0;" +
         "while(i<len(b)&&!(b[0]>9||i==9)){if(i%2==0){b[i]+=i;}else{b[0]+=1;}i+=1;}print(encode(Arrays.toInts(b)));}";

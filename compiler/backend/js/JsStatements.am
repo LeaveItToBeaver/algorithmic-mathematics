@@ -19,6 +19,14 @@ function jsWhile(condition, body): string {
     if (direct) { return "{" + bindings + loop + "}"; }
     return loop;
 }
+// A compound buffer write such as b[i] += x evaluates its index once. A block
+// binds it without creating a function. In a direct loop the read of the old
+// value is the first use of the index and makes every check of it.
+function jsCompound(index, write, direct): string {
+    let once = js(index);
+    if (direct) { once = jsIndex(index); }
+    return "{const v_$index = " + once + ";" + jsValue(write, direct) + ";}\n";
+}
 function jsLine(item, direct): string {
     const a = item.args;
     const k = item.kind;
@@ -41,6 +49,9 @@ function jsLine(item, direct): string {
         return id + ".am_" + a[0] + " = " + js(a[1]) + ";\n";
     }
     if (k == "set") { return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ");\n"; }
+    if (k == "eval" && a[0].kind == "letIn" && a[0].value == "$index") {
+        return jsCompound(a[0].args[0], a[0].args[1], direct);
+    }
     const rhs = jsValue(a[0], direct) + ";\n";
     if (k == "return") { return "return " + rhs; }
     if (k == "eval") { return rhs; }
