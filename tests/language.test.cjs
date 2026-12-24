@@ -33,9 +33,9 @@ function fixture(files, use) {
 }
 const files = (src, others) => ({ "test.am": src, ...others });
 
-for (const [name, backend] of backends) {
-    test("the language tests pass on " + name, () => {
-        const r = backend("test", path.join(__dirname, "language.am"));
+for (const file of ["language.am", "math.am"]) for (const [name, backend] of backends) {
+    test(`${file} passes on ${name}`, () => {
+        const r = backend("test", path.join(__dirname, file));
         assert.equal(r.status, 0, r.stderr);
         assert.doesNotMatch(r.stdout, /FAIL/);
     });
@@ -129,6 +129,10 @@ fails("a shift by 64", main("let n = 60; while (n < 70) { n += 1; print(8 >> n);
 fails("a bitwise result assigned to uint", main("let u: uint = 5; let i = 0; while (i < 3) { u = ~i; i += 1; } print(u);"), /expected uint/);
 fails("bits of a fraction", main("print(1.5 & 1);"), /expected int|invalid integer/);
 fails("bits of an untyped fraction", "function f(x) { return x & 1; } " + main("print(f(1.5));"), /expected int|invalid integer/);
+
+for (const call of ["log(0)", "log(-1)", "asin(1.5)", "pow(-8, 0.5)", "pow(0, -1)", "exp(710)"]) {
+    fails("Math." + call, "import std.Math\n" + main(`print(Math.${call});`), /requires|expected number|finite/);
+}
 
 test("the Rust emitter runs the same control flow and bits", t => {
     if (spawnSync("rustc", ["--version"]).error) return t.skip("rustc is not installed");

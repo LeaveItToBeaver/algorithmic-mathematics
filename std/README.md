@@ -52,6 +52,23 @@ The older `tryInt`, `tryNumber`, `tryRead`, `tryCreate` and `tryTop` record APIs
 | [Process](Process.am) | `run(file, args)` inherits standard streams and returns `{started, ok, status, error}`. `capture(file, args)` discards stdin and stderr and returns `{ok, status, output, error}` with at most 4 MiB of UTF-8 stdout. Both wait for completion and require an explicit path containing `/`. No shell or PATH lookup. Status −1 denotes launch or capture failure. A signal maps to 128 plus its number on Linux. Choose trusted executables. Bound their run time separately. |
 | [Http](Http.am) | Optional `get(url)` uses `/usr/bin/curl`. `getWith(curlPath, url)` selects another installation. Returns `{ok, status, body, error}` for a UTF-8 HTTP or HTTPS GET. Status 0 means a transport or adapter error. Only 2xx is successful. No automatic redirects. Limit 15 seconds and 4,194,300 body bytes. URL arguments can appear in process listings. Avoid secrets and untrusted destinations. |
 
+## Mathematics
+
+Import [Math](Math.am) and [Bits](Bits.am). Math uses only `+ - * /` and `sqrt`, which every processor rounds the same way, so a program gets the same bits on every backend and a recorded game replays exactly. Results were compared with 60-digit references. `sin`, `cos`, `exp`, `log`, `asin`, `acos`, `atan`, `cbrt` and `pow` stay within 1 unit in the last place, the others within 2.5.
+
+| Module | Calls and behavior |
+| --- | --- |
+| Math | `PI`, `TAU`, `E`, `SQRT2`, `LN2`, `LN10`, `EPSILON`, `LARGEST` and `SMALLEST` |
+| Math | `sin`, `cos`, `tan` take radians of any size. `asin(x)` and `acos(x)` require −1 to 1. `atan(x)`. `atan2(y, x)` is the angle of a point, from −π to π and 0 for the origin. `sinh`, `cosh`, `tanh` |
+| Math | `exp(x)`, `log(x)`, `log2(x)` and `log10(x)` require a positive x. The last two are exact for powers of 2 and 10. `pow(x, y)` requires a positive x unless y is whole, and keeps whole powers up to 64 exact when the result fits. `cbrt(x)`, `hypot(x, y)`, `scale(x, k)` is x · 2^k |
+| Math | `round(x)` sends halves away from zero. `trunc`, `ceil`, `fract`, `sign`. `wrap(x, size)` moves x into 0 to size. `floor`, `abs`, `min`, `max` and `sqrt` are builtins |
+| Math | `clamp(x, low, high)`, `lerp(a, b, t)`, `inverseLerp(a, b, x)`, `remap(x, a, b, c, d)`, `smoothstep(a, b, x)`, `approach(x, target, step)`, `near(a, b, tolerance)`, `degrees`, `radians`, `turn(a, b)` for the shortest way between two angles, `gcd(a, b)` |
+| Bits | `multiply(a, b)`, `add(a, b)`, `rotateLeft(x, n)` and `rotateRight(x, n)` wrap at 32 bits |
+| Bits | `count(x)`, `trailingZeros(x)`, `width(x)`, `isPower(x)`, `nextPower(x)` for nonnegative ints up to 53 bits |
+| Bits | `mix(x)` scrambles 32 bits. `hash(seed, x)` adds an int to a running hash. Neither is safe for passwords |
+
+A number is always finite. A result outside the range, such as `Math.exp(710)`, fails.
+
 ## Strings, dates and numbers
 
 | Module | Calls and behavior |

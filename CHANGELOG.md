@@ -12,6 +12,7 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 - Hexadecimal and binary literals, `1_000_000`, `1e-3` and text with values in it, `` `score ${n}` ``.
 - Constants outside functions, which modules can export.
 - `import game.world.Map` finds modules in folders.
+- [`std.Math`](std/README.md#mathematics) has the elementary functions, written in AMLang, with the same bits on every backend. `std.Bits` has 32-bit wrapping arithmetic, bit counts and hashes.
 
 ### Safer libraries (0.2)
 

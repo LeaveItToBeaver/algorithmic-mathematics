@@ -178,6 +178,7 @@ The GPU is last because it is the largest single piece. It means speaking to the
 
 ## 8. The engine
 
+- ✅ Elementary functions with the same bits on every backend, 32-bit hashes
 - ⬜ Vectors, matrices, quaternions, transforms, rectangles, rays, curves, easing, noise
 - 🟡 Seeded random numbers. Needs distributions and independent streams
 - 🟡 Fixed-step loop and scheduler. Needs interpolation and the window
@@ -218,7 +219,7 @@ The GPU is last because it is the largest single piece. It means speaking to the
 Each step makes the next one possible.
 
 1. ✅ Control flow, operators, literals and constants
-2. The math library, so sine and cosine give the same bits everywhere
+2. ✅ The math library, so sine and cosine give the same bits everywhere
 3. Enums and `match`, then function values, then generics
 4. `List<T>` with packed numbers and records, native
 5. `Bytes` and system calls

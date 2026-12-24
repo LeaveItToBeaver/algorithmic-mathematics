@@ -1,0 +1,501 @@
+module Math
+export PI, TAU, E, SQRT2, LN2, LN10, EPSILON, LARGEST, SMALLEST
+export sin, cos, tan, asin, acos, atan, atan2, sinh, cosh, tanh
+export exp, log, log2, log10, pow, cbrt, hypot, scale
+export round, trunc, ceil, fract, sign, wrap
+export clamp, lerp, inverseLerp, remap, smoothstep, approach, near, degrees, radians, turn, gcd
+
+// Elementary functions built from + - * / and sqrt, which every processor
+// rounds the same way. The same program gives the same bits everywhere, so a
+// recorded game replays exactly. Results are within one or two units in the
+// last place. The polynomials and most constants are those of Sun's fdlibm.
+// A number is always finite, so a result beyond the range fails.
+const PI = 3.141592653589793;
+const TAU = 6.283185307179586;
+const E = 2.718281828459045;
+const SQRT2 = 1.4142135623730951;
+const LN2 = 0.6931471805599453;
+const LN10 = 2.302585092994046;
+// The gap between 1 and the next number, and the ends of the positive range.
+const EPSILON = 2.220446049250313e-16;
+const LARGEST = 1.7976931348623157e308;
+const SMALLEST = 5e-324;
+
+const HALF_PI = 1.5707963267948966;
+const HALF_PI_LOW = 6.123233995736766e-17;
+const LN2_HIGH = 6.93147180369123816490e-01; // 33 bits, so that k * LN2_HIGH is exact
+const LN2_LOW = 1.90821492927058770002e-10;
+
+// x * 2^k without rounding twice when the result is tiny.
+function scale(x: number, k: int): number {
+    let y = x;
+    let left = k;
+    while (left > 1000) { y = y * 1.0715086071862673e301; left -= 1000; if (left > 3000) { left = 3000; } }
+    while (left < -960) { y = y * 1.0261342003245941e-289; left += 960; if (left < -3000) { left = -3000; } }
+    return y * powerOfTwo(left);
+}
+// 2^k for k from -1022 to 1023.
+function powerOfTwo(k: int): number {
+    let result: number = 1.0;
+    let base: number = k < 0 ? 0.5 : 2.0;
+    let left = k < 0 ? -k : k;
+    while (left > 1) {
+        if (left & 1 == 1) { result = result * base; }
+        base = base * base;
+        left = left >> 1;
+    }
+    return left == 1 ? result * base : result;
+}
+// The k with x / 2^k from 1 to 2, for a positive finite x.
+function exponentOf(x: number): int {
+    let k = 0;
+    let y = x;
+    while (y >= 1.8446744073709552e19) { y = y * 5.421010862427522e-20; k += 64; }
+    while (y < 5.421010862427522e-20) { y = y * 1.8446744073709552e19; k -= 64; }
+    while (y >= 256.0) { y = y * 0.00390625; k += 8; }
+    while (y < 0.00390625) { y = y * 256.0; k -= 8; }
+    while (y >= 2.0) { y = y * 0.5; k += 1; }
+    while (y < 1.0) { y = y * 2.0; k -= 1; }
+    return k;
+}
+// The upper half of the digits of x, so that products of halves are exact.
+function upper(x: number): number {
+    const c = 134217729.0 * x;
+    return c - (c - x);
+}
+// What a * b rounded to p lost.
+function lost(a: number, b: number, p: number): number {
+    const ah = upper(a);
+    const bh = upper(b);
+    const al = a - ah;
+    const bl = b - bh;
+    return ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+}
+
+// Rounding. Halves go away from zero, in both directions.
+function trunc(x: number): number { return x < 0.0 ? -floor(-x) : floor(x); }
+function ceil(x: number): number { return -floor(-x); }
+function fract(x: number): number { return x - floor(x); }
+function round(x: number): number {
+    const size = abs(x);
+    const whole = floor(size);
+    const near = size - whole >= 0.5 ? whole + 1.0 : whole;
+    return x < 0.0 ? -near : near;
+}
+function sign(x: number): number { return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : x; }
+// x moved into the range from 0 to size by whole multiples of size.
+function wrap(x: number, size: number): number {
+    const r = x - floor(x / size) * size;
+    return r >= size || r < 0.0 ? 0.0 : r;
+}
+
+// Sine and cosine on -pi/4 to pi/4 of the angle x + y, where y is tiny.
+function sineOf(x: number, y: number): number {
+    const z = x * x;
+    const v = z * x;
+    const r = 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * (2.75573137070700676789e-06
+        + z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)));
+    return x - ((z * (0.5 * y - v * r) - y) - v * -1.66666666666666324348e-01);
+}
+function cosineOf(x: number, y: number): number {
+    const z = x * x;
+    const r = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * (2.48015872894767294178e-05
+        + z * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))));
+    const half = 0.5 * z;
+    const w = 1.0 - half;
+    return w + (((1.0 - w) - half) + (z * r - x * y));
+}
+// The remainder of x after n quarter turns has more digits than one number
+// holds. These are its upper part and, given that, what is missing. Each step
+// subtracts further digits of pi / 2 when the last one canceled too much.
+function quarterRest(x: number, n: number): number {
+    const r = x - n * 1.57079632673412561417;
+    const y = r - n * 6.07710050650619224932e-11;
+    if (abs(y) > x * 1.52587890625e-05) { return y; }
+    const w = n * 6.07710050630396597660e-11;
+    const s = r - w;
+    const z = s - (n * 2.02226624879595063154e-21 - ((r - s) - w));
+    if (abs(z) > x * 1.7763568394002505e-15) { return z; }
+    const v = n * 2.02226624871116645580e-21;
+    const t = s - v;
+    return t - (n * 8.47842766036889956997e-32 - ((s - t) - v));
+}
+function quarterTail(x: number, n: number, y: number): number {
+    const r = x - n * 1.57079632673412561417;
+    const a = n * 6.07710050650619224932e-11;
+    if (abs(r - a) > x * 1.52587890625e-05) { return (r - y) - a; }
+    const w = n * 6.07710050630396597660e-11;
+    const s = r - w;
+    const b = n * 2.02226624879595063154e-21 - ((r - s) - w);
+    if (abs(s - b) > x * 1.7763568394002505e-15) { return (s - y) - b; }
+    const v = n * 2.02226624871116645580e-21;
+    const t = s - v;
+    return (t - y) - (n * 8.47842766036889956997e-32 - ((s - t) - v));
+}
+// The sine of x, or of x plus a quarter turn for the cosine.
+function wave(x: number, quarter: int): number {
+    const size = abs(x);
+    let n = quarter;
+    let y = x;
+    let tail: number = 0.0;
+    if (size > 0.7853981633974483) {
+        if (size >= 1647099.0) {
+            n = far(size, 0);
+            y = far(size, 1);
+            tail = far(size, 2);
+        } else {
+            const turns = floor(size * 6.36619772367581382433e-01 + 0.5);
+            y = quarterRest(size, turns);
+            tail = quarterTail(size, turns, y);
+            n = turns;
+        }
+        if (x < 0.0) {
+            n = -n;
+            y = -y;
+            tail = -tail;
+        }
+        n += quarter;
+    }
+    n = n & 3;
+    const value = n & 1 == 0 ? sineOf(y, tail) : cosineOf(y, tail);
+    return n >= 2 ? -value : value;
+}
+function sin(x: number): number { return wave(x, 0); }
+function cos(x: number): number { return wave(x, 1); }
+function tan(x: number): number { return wave(x, 0) / wave(x, 1); }
+
+// 2 / pi in base 2^24. Angles beyond a million need digits from further on.
+const TWO_OVER_PI: Array<int> = [
+    10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979,
+    11263675, 12935607, 2387514, 4345298, 14681673, 3074569, 13734428, 16653803, 1880361,
+    10960616, 8533493, 3062596, 8710556, 7349940, 6258241, 3772886, 3769171, 3798172, 8675211,
+    12450088, 3874808, 9961438, 366607, 15675153, 9132554, 7151469, 3571407, 2607881, 12013382,
+    4155038, 6285869, 7677882, 13102053, 15825725, 473591, 9065106, 15363067, 6271263, 9264392,
+    5636912, 4652155, 7056368, 13614112, 10155062, 1944035];
+function digitOfTwoOverPi(i: int): int { return i >= 0 && i < len(TWO_OVER_PI) ? TWO_OVER_PI[i] : 0; }
+// Reduce a large angle exactly. Part 0 is the number of quarter turns modulo
+// 4, part 1 the rest and part 2 what part 1 is missing.
+function far(x: number, part: int): number {
+    const e = exponentOf(x) - 52;
+    const m: int = scale(x, -e);
+    // Digits that only add whole multiples of 4 quarters are skipped.
+    let first = -2;
+    while (e - 24 * (first + 1) > 1) { first += 1; }
+    // Multiply m by nine digits, from the lowest up. The two highest digits of
+    // the product hold the quarters, the others add to high + low.
+    const s = e - 24 * (first + 1);
+    let weight = powerOfTwo(s - 192);
+    let carry = 0;
+    let below = 0;
+    let high: number = 0.0;
+    let low: number = 0.0;
+    for (let t = first + 8; t >= first; t -= 1) {
+        const sum = carry + digitOfTwoOverPi(t) * (m & 0xffffff) + digitOfTwoOverPi(t + 1) * (m >> 24 & 0xffffff)
+            + digitOfTwoOverPi(t + 2) * (m >> 48);
+        const digit = sum & 0xffffff;
+        carry = sum >> 24;
+        if (t <= first + 1) { below = below + (digit << 24 * (first + 1 - t)); }
+        else {
+            const next = digit * weight;
+            const both = high + next;
+            const b = both - high;
+            low = low + ((high - (both - b)) + (next - b));
+            high = both;
+            weight = weight * 16777216.0;
+        }
+    }
+    const top = below * weight;
+    let n: int = floor(top) % 4;
+    let angle = top - floor(top);
+    if (angle >= 0.5) {
+        n = (n + 1) % 4;
+        angle = angle - 1.0;
+    }
+    if (part == 0) { return n; }
+    const f = angle + high;
+    const b = f - angle;
+    low = low + ((angle - (f - b)) + (high - b));
+    const p = f * HALF_PI;
+    const rest = lost(f, HALF_PI, p) + (f * HALF_PI_LOW + low * HALF_PI);
+    const y = p + rest;
+    return part == 1 ? y : (p - y) + rest;
+}
+
+function atan(x: number): number {
+    const size = abs(x);
+    let high: number = 0.0;
+    let low: number = 0.0;
+    let t = size;
+    if (size >= 0.4375) {
+        if (size < 0.6875) {
+            t = (2.0 * size - 1.0) / (2.0 + size);
+            high = 4.63647609000806093515e-01;
+            low = 2.26987774529616870924e-17;
+        } else if (size < 1.1875) {
+            t = (size - 1.0) / (size + 1.0);
+            high = 7.85398163397448278999e-01;
+            low = 3.06161699786838301793e-17;
+        } else if (size < 2.4375) {
+            t = (size - 1.5) / (1.0 + 1.5 * size);
+            high = 9.82793723247329054082e-01;
+            low = 1.39033110312309984516e-17;
+        } else {
+            t = -1.0 / size;
+            high = HALF_PI;
+            low = HALF_PI_LOW;
+        }
+    }
+    const z = t * t;
+    const w = z * z;
+    const a = z * (3.33333333333329318027e-01 + w * (1.42857142725034663711e-01 + w * (9.09088713343650656196e-02
+        + w * (6.66107313738753120669e-02 + w * (4.97687799461593236017e-02 + w * 1.62858201153657823623e-02)))));
+    const b = w * (-1.99999999998764832476e-01 + w * (-1.11111104054623557880e-01 + w * (-7.69187620504482999495e-02
+        + w * (-5.83357013379057348645e-02 + w * -3.65315727442169155270e-02))));
+    if (size < 0.4375) { return x - x * (a + b); }
+    const value = high - ((t * (a + b) - low) - t);
+    return x < 0.0 ? -value : value;
+}
+// The angle of the point (x, y), from -pi to pi. Zero for the origin.
+function atan2(y: number, x: number): number {
+    const down = y < 0.0 || (y == 0.0 && 1.0 / y < 0.0);
+    const left = x < 0.0 || (x == 0.0 && 1.0 / x < 0.0);
+    let angle: number = 0.0;
+    if (y == 0.0) { angle = left ? PI : 0.0; }
+    else if (x == 0.0) { angle = HALF_PI; }
+    else {
+        // The quotient can leave the range. Its arc is a right angle long before.
+        const steep = abs(y) * 1e-18 > abs(x);
+        angle = steep ? HALF_PI : atan(abs(y) / abs(x));
+        if (left) { angle = PI - (angle - 1.2246467991473531772e-16); }
+    }
+    return down ? -angle : angle;
+}
+function arcRatio(t: number): number {
+    const p = t * (1.66666666666666657415e-01 + t * (-3.25565818622400915405e-01 + t * (2.01212532134862925881e-01
+        + t * (-4.00555345006794114027e-02 + t * (7.91534994289814532176e-04 + t * 3.47933107596021167570e-05)))));
+    const q = 1.0 + t * (-2.40339491173441421878e+00 + t * (2.02094576023350569471e+00
+        + t * (-6.88283971605453293030e-01 + t * 7.70381505559019352791e-02)));
+    return p / q;
+}
+function asin(x: number): number requires(abs(x) <= 1.0) {
+    const size = abs(x);
+    if (size < 0.5) { return x + x * arcRatio(x * x); }
+    const t = (1.0 - size) * 0.5;
+    const s = sqrt(t);
+    const r = arcRatio(t);
+    const w = upper(s);
+    const c = size == 1.0 ? 0.0 : (t - w * w) / (s + w);
+    const p = 2.0 * s * r - (HALF_PI_LOW - 2.0 * c);
+    const value = 0.7853981633974483 - (p - (0.7853981633974483 - 2.0 * w));
+    return x < 0.0 ? -value : value;
+}
+function acos(x: number): number requires(abs(x) <= 1.0) {
+    const size = abs(x);
+    if (size < 0.5) { return HALF_PI - (x - (HALF_PI_LOW - x * arcRatio(x * x))); }
+    if (x == 1.0) { return 0.0; }
+    const z = (1.0 - size) * 0.5;
+    const s = sqrt(z);
+    if (x < 0.0) { return PI - 2.0 * (s + (arcRatio(z) * s - HALF_PI_LOW)); }
+    const w = upper(s);
+    const c = (z - w * w) / (s + w);
+    return 2.0 * (w + (arcRatio(z) * s + c));
+}
+
+// e to the power of x + y, where y is tiny.
+function expOf(x: number, y: number): number {
+    if (x < -745.14) { return 0.0; }
+    const k: int = floor(x * 1.44269504088896338700 + 0.5);
+    const high = x - k * LN2_HIGH;
+    const low = k * LN2_LOW - y;
+    const r = high - low;
+    const t = r * r;
+    const c = r - t * (1.66666666666666019037e-01 + t * (-2.77777777770155933842e-03 + t * (6.61375632143793436117e-05
+        + t * (-1.65339022054652515390e-06 + t * 4.13813679705723846039e-08))));
+    return scale(1.0 - ((low - (r * c) / (2.0 - c)) - high), k);
+}
+function exp(x: number): number { return expOf(x, 0.0); }
+
+// The k that brings x / 2^k closest to 1.
+function logScale(x: number): int {
+    const k = exponentOf(x);
+    return scale(x, -k) > SQRT2 ? k + 1 : k;
+}
+// log(1 + f) for a number near 1, plus k * high + low.
+function logOf(f: number, high: number, low: number): number {
+    const s = f / (2.0 + f);
+    const z = s * s;
+    const r = z * (6.666666666666735130e-01 + z * (3.999999999940941908e-01 + z * (2.857142874366239149e-01
+        + z * (2.222219843214978396e-01 + z * (1.818357216161805012e-01 + z * (1.531383769920937332e-01
+        + z * 1.479819860511658591e-01))))));
+    const half = 0.5 * f * f;
+    return high - ((half - (s * (half + r) + low)) - f);
+}
+function log(x: number): number requires(x > 0.0) {
+    const k = logScale(x);
+    return logOf(scale(x, -k) - 1.0, k * LN2_HIGH, k * LN2_LOW);
+}
+// Exact for powers of two and of ten.
+function log2(x: number): number requires(x > 0.0) {
+    const k = logScale(x);
+    return k + logOf(scale(x, -k) - 1.0, 0.0, 0.0) * 1.4426950408889634;
+}
+function log10(x: number): number requires(x > 0.0) {
+    const k = logScale(x);
+    const value = k * 3.01029995663611771306e-01 + (k * 3.69423907715893078616e-13
+        + logOf(scale(x, -k) - 1.0, 0.0, 0.0) * 0.4342944819032518);
+    const near = round(value);
+    return value != near && abs(value - near) < 1e-12 && pow(10.0, near) == x ? near : value;
+}
+
+// x to the power of y. Whole powers up to 64 keep twice the digits, so that
+// 10^3 is exactly 1000. The rest goes through a logarithm of the same kind.
+function pow(x: number, y: number): number
+    requires(x > 0.0 || (floor(y) == y && (x != 0.0 || y >= 0.0)))
+{
+    if (y == 0.0) { return 1.0; }
+    if (x == 0.0) { return 0.0; }
+    if (floor(y) == y && abs(y) <= 64.0 && (abs(exponentOf(abs(x))) + 1) * abs(y) < 960.0) { return wholePower(x, y); }
+    const value = realPower(abs(x), y);
+    return x < 0.0 && floor(y * 0.5) * 2.0 != y ? -value : value;
+}
+function wholePower(x: number, y: number): number {
+    let left: int = abs(y);
+    let base = x;
+    let more: number = 0.0; // base + more is the current square
+    let high: number = 1.0;
+    let low: number = 0.0;
+    while (left > 0) {
+        if (left & 1 == 1) {
+            const p = high * base;
+            const e = lost(high, base, p) + (high * more + low * base);
+            high = p + e;
+            low = (p - high) + e;
+        }
+        left = left >> 1;
+        if (left > 0) {
+            const q = base * base;
+            const e = lost(base, base, q) + 2.0 * base * more;
+            base = q + e;
+            more = (q - base) + e;
+        }
+    }
+    if (y > 0.0) { return high; }
+    const r = 1.0 / high;
+    const p = r * high;
+    return r + r * (((1.0 - p) - lost(r, high, p)) - r * low);
+}
+// For x above 0. log(x) = k ln 2 + 2 s (1 + z / 3 + z^2 / 5 + ...) with
+// s = (m - 1) / (m + 1) and z = s^2, in pairs of numbers up to z / 3.
+function realPower(x: number, y: number): number {
+    const k = logScale(x);
+    const m = scale(x, -k);
+    const f = m - 1.0;
+    const g = m + 1.0;
+    const gl = m - (g - 1.0);
+    const s = f / g;
+    const sg = s * g;
+    const sl = (((f - sg) - lost(s, g, sg)) - s * gl) / g;
+    const z = s * s;
+    const zl = lost(s, s, z) + 2.0 * s * sl;
+    // t + tl = z / 3 + z^2 (1 / 5 + z / 7 + ...)
+    const more = z * z * (0.2 + z * (0.14285714285714285 + z * (0.1111111111111111 + z * (0.09090909090909091
+        + z * (0.07692307692307693 + z * (0.06666666666666667 + z * (0.058823529411764705
+        + z * (0.05263157894736842 + z * 0.047619047619047616))))))));
+    const third = z * 0.3333333333333333;
+    const thirdLow = lost(z, 0.3333333333333333, third) + z * 1.850371707708594e-17 + zl * 0.3333333333333333;
+    const t = third + (more + thirdLow);
+    const tl = (third - t) + (more + thirdLow);
+    // u + ul = 2 s (t + tl), then add 2 s and k ln 2.
+    const a = 2.0 * s;
+    const u = a * t;
+    const ul = lost(a, t, u) + (a * tl + 2.0 * sl * t);
+    const b = a + u;
+    const bl = (a - b) + u + (ul + 2.0 * sl);
+    const base = k * LN2_HIGH;
+    const h = base + b;
+    const hv = h - base;
+    const hl = ((base - (h - hv)) + (b - hv)) + (bl + k * LN2_LOW);
+    // Times y, then e to that power.
+    const p = y * h;
+    if (p < -760.0) { return 0.0; }
+    const pl = lost(y, h, p) + y * hl;
+    const whole = p + pl;
+    return expOf(whole, (p - whole) + pl);
+}
+// Half of e to the power of x, also when the whole would leave the range.
+function halfExp(x: number): number {
+    if (x < 700.0) { return expOf(x, 0.0) * 0.5; }
+    const root = expOf(x * 0.5, 0.0);
+    return root * 0.5 * root;
+}
+function sinh(x: number): number {
+    const size = abs(x);
+    if (size < 0.5) {
+        const z = x * x;
+        return x + x * z * (0.16666666666666666 + z * (0.008333333333333333 + z * (0.0001984126984126984
+            + z * (2.7557319223985893e-06 + z * (2.505210838544172e-08 + z * 1.6059043836821613e-10)))));
+    }
+    const half = halfExp(size);
+    const value = half - 0.25 / half;
+    return x < 0.0 ? -value : value;
+}
+function cosh(x: number): number {
+    const half = halfExp(abs(x));
+    return half + 0.25 / half;
+}
+function tanh(x: number): number {
+    if (abs(x) > 22.0) { return x < 0.0 ? -1.0 : 1.0; }
+    return sinh(x) / cosh(x);
+}
+function cbrt(x: number): number {
+    if (x == 0.0) { return x; }
+    const size = abs(x);
+    const guess = realPower(size, 0.3333333333333333);
+    const value = guess - (guess - size / guess / guess) / 3.0;
+    return x < 0.0 ? -value : value;
+}
+// The length of (x, y), also when its square would leave the range.
+function hypot(x: number, y: number): number {
+    const a = abs(x);
+    const b = abs(y);
+    const big = a > b ? a : b;
+    if (big > 1e150 || (big < 1e-140 && big > 0.0)) {
+        const k = exponentOf(big);
+        const u = scale(a, -k);
+        const v = scale(b, -k);
+        return scale(sqrt(u * u + v * v), k);
+    }
+    return sqrt(a * a + b * b);
+}
+
+// Moving between values.
+function clamp(x: number, low: number, high: number): number { return x < low ? low : x > high ? high : x; }
+function lerp(a: number, b: number, t: number): number { return a + (b - a) * t; }
+function inverseLerp(a: number, b: number, x: number): number { return a == b ? 0.0 : (x - a) / (b - a); }
+function remap(x: number, a: number, b: number, c: number, d: number): number { return lerp(c, d, inverseLerp(a, b, x)); }
+function smoothstep(a: number, b: number, x: number): number {
+    const t = clamp(inverseLerp(a, b, x), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+// x moved toward target by at most step.
+function approach(x: number, target: number, step: number): number {
+    return x < target ? min(x + step, target) : max(x - step, target);
+}
+function near(a: number, b: number, tolerance: number): boolean { return a == b || abs(a - b) <= tolerance; }
+function degrees(angle: number): number { return angle * 57.29577951308232; }
+function radians(angle: number): number { return angle * 0.017453292519943295; }
+// The shortest way from angle a to angle b, from -pi to pi.
+function turn(a: number, b: number): number {
+    const d = wrap(b - a, TAU);
+    return d > PI ? d - TAU : d;
+}
+function gcd(a: int, b: int): int {
+    let x = a < 0 ? -a : a;
+    let y = b < 0 ? -b : b;
+    while (y != 0) {
+        const r = x % y;
+        x = y;
+        y = r;
+    }
+    return x;
+}
