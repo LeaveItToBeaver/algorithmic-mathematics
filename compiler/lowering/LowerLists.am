@@ -1,0 +1,393 @@
+// List<T> and assignments to places. A list of structs is one list per piece
+// of the struct. They always have the same length.
+
+// The lists behind a value, to be read several times, or those of them on a
+// path. With calls in the same statement a let field could change, so its
+// value is kept first.
+function columns(l, e, calm, path): Array {
+    const parts = alongPath(lowerParts(l, e), pieces(l, e.ty), path);
+    if (calm || steady(l, e)) {
+        const out = list();
+        let i = 0;
+        while (i < len(parts)) {
+            if (parts[i].kind == "field" && parts[i].args[0].kind == "var") { push(out, parts[i]); }
+            else { push(out, keep(l, parts[i])); }
+            i = i + 1;
+        }
+        return out;
+    }
+    return keepAll(l, parts);
+}
+// A variable, or a field that nothing can assign to.
+function steady(l, e): boolean {
+    if (e.kind == "var") { return true; }
+    if (e.kind != "field") { return false; }
+    const def = find(l.world.types, e.args[0].ty);
+    if (def == false || !steady(l, e.args[0])) { return false; }
+    return def.kind == "struct" || !find(def.members, e.value).writable;
+}
+// Whether no field of a record is assigned while e is evaluated.
+record Judged(name: string, let calm: boolean);
+function calmly(l, e): boolean {
+    if (stable(e)) { return true; }
+    if (contains(list("match", "closure", "invoke"), e.kind)) { return false; }
+    if (e.kind == "call" && !gentle(l, e.value)) { return false; }
+    if (e.kind == "check") { return calmly(l, e.args[0]); }
+    let i = 0;
+    while (i < len(e.args)) {
+        if (!calmly(l, e.args[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+function gentle(l, id): boolean {
+    const known = find(l.judged, id);
+    if (known != false) { return known.calm; }
+    const f = find(l.functions, id);
+    if (f == false || f.kind == "record") { return true; }
+    // A function that calls itself is not worth following.
+    const judged = Judged(id, false);
+    push(l.judged, judged);
+    judged.calm = len(f.alternatives) == 0 && len(f.pre) == 0 && len(f.post) == 0 && gentleLines(l, f.body);
+    return judged.calm;
+}
+function gentleLines(l, nodes): boolean {
+    let i = 0;
+    while (i < len(nodes)) {
+        const line = nodes[i];
+        if (contains(list("set", "store", "match"), line.kind)) { return false; }
+        const inner = innerBlocks(line);
+        let j = 0;
+        while (j < len(inner)) {
+            if (!gentleLines(l, inner[j])) { return false; }
+            j = j + 1;
+        }
+        if (line.kind != "scope" && len(line.args) > 0 && !calmly(l, line.args[0])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+function sizeOf(at, column): Expr { return Expr(at, "call", "N", "len", list(column)); }
+// One element as it is in its list. A boolean is 0 or 1 there.
+function cellAt(at, column, index, ty): Expr {
+    if (column.ty == "IntBuffer") {
+        let word = ty;
+        if (ty == "Bool") { word = "Z"; }
+        return Expr(at, "host", word, "intAt", list(column, index));
+    }
+    if (column.ty == "NumBuffer") { return Expr(at, "host", "R", "numAt", list(column, index)); }
+    return Expr(at, "at", ty, "", list(column, index));
+}
+function loaded(cell, ty): Expr {
+    if (ty == "Bool" && cell.kind == "host") { return node2(cell.offset, "Bool", "==", cell, numeral(cell.offset, 1)); }
+    return cell;
+}
+function worded(value): Expr {
+    if (value.ty != "Bool") { return value; }
+    return Expr(value.offset, "cases", "Z", "", list(value, numeral(value.offset, 1), numeral(value.offset, 0)));
+}
+function hostLine(at, id, args): Expr {
+    return Expr(at, "eval", "Unit", "", list(Expr(at, "host", "Unit", id, args)));
+}
+// Give an element its value, at the end of the list if index is false.
+function putElement(l, at, column, index, value, cyclic) {
+    let item = value;
+    if (column.ty == "Vec" && cyclic) {
+        item = keep(l, item);
+        put(l, hostLine(at, "link", list(column, item)));
+    }
+    let op = "setAt";
+    if (column.ty == "IntBuffer") { op = "setInt"; item = worded(item); }
+    if (column.ty == "NumBuffer") { op = "setNum"; }
+    if (index == false) {
+        op = "append";
+        if (column.ty == "IntBuffer") { op = "appendInt"; }
+        if (column.ty == "NumBuffer") { op = "appendNum"; }
+        put(l, hostLine(at, op, list(column, item)));
+    } else { put(l, hostLine(at, op, list(column, index, item))); }
+}
+
+// An index to use several times. That a variable is no negative number is part
+// of what each access checks anyway.
+function keepIndex(l, e): Expr {
+    if (e.kind == "check" && e.value == "buffer index" && integer(e.args[0].ty) && stable(e.args[0])) { return e; }
+    return keep(l, e);
+}
+// xs[i], or the part of it on a path.
+function elementParts(l, e, path): Array {
+    const names = pieces(l, e.ty);
+    const shape = alongPath(names, names, path);
+    const calm = calmly(l, e.args[1]);
+    let cols = list();
+    if (calm) { cols = alongPath(lowerParts(l, e.args[0]), names, path); }
+    else { cols = columns(l, e.args[0], false, path); }
+    const index = apart(l, e.args[1]);
+    if (len(index.before) > 0) {
+        cols = keepAll(l, cols);
+        putAll(l, index.before);
+    }
+    let place = index.values[0];
+    if (len(cols) > 1) { place = keepIndex(l, place); }
+    const out = list();
+    let i = 0;
+    while (i < len(cols)) {
+        push(out, loaded(cellAt(e.offset, cols[i], place, shape[i].ty), shape[i].ty));
+        i = i + 1;
+    }
+    return out;
+}
+// List<T>() or [a, b] where a List is expected.
+function listMade(l, e): Array {
+    const shape = pieces(l, e.ty);
+    let items = lowerArgs(l, e.args);
+    if (len(shape) == 1 && shape[0].ty == "Vec") { return list(Expr(e.offset, "array", "Vec", "", items)); }
+    if (len(items) > 0 && !quietAll(items)) { items = keepAll(l, items); }
+    const cols = list();
+    let i = 0;
+    while (i < len(shape)) {
+        let made = Expr(e.offset, "host", "IntBuffer", "newInts", list());
+        if (shape[i].ty == "NumBuffer") { made = Expr(e.offset, "host", "NumBuffer", "newNums", list()); }
+        let k = i;
+        if (shape[i].ty == "Vec") {
+            const held = list();
+            while (k < len(items)) {
+                push(held, items[k]);
+                k = k + len(shape);
+            }
+            made = Expr(e.offset, "array", "Vec", "", held);
+        }
+        if (len(items) > 0 || len(shape) > 1) { made = keepNew(l, made); }
+        while (k < len(items)) {
+            putElement(l, e.offset, made, false, items[k], false);
+            k = k + len(shape);
+        }
+        push(cols, made);
+        i = i + 1;
+    }
+    return cols;
+}
+function keepNew(l, e): Expr {
+    const id = fresh(l);
+    put(l, Expr(e.offset, "const", e.ty, id, list(e)));
+    return Expr(e.offset, "var", e.ty, id, list());
+}
+// The builtins that work on a list directly, or false for another call.
+function lowerListCall(l, e): Any {
+    if (e.value == "len") { return sizeOf(e.offset, lowerParts(l, e.args[0])[0]); }
+    if (e.value == "pop") { return lowerPop(l, e)[0]; }
+    if (e.value == "push") { return lowerPush(l, e); }
+    return false;
+}
+function cyclicList(l, ty): boolean { return reaches(l, element(ty), ty, list()); }
+function lowerPush(l, e): Expr {
+    const cols = columns(l, e.args[0], calmly(l, e.args[1]), "");
+    let values = lowerParts(l, e.args[1]);
+    // Adding to the first list changes the length that others may ask for.
+    if (len(values) > 1 && !fixedAll(values)) { values = keepAll(l, values); }
+    const cyclic = cyclicList(l, e.args[0].ty);
+    let i = 0;
+    while (i < len(cols)) {
+        putElement(l, e.offset, cols[i], false, values[i], cyclic);
+        i = i + 1;
+    }
+    return pop(l.out).args[0];
+}
+// The last element, which the list then no longer has.
+function lowerPop(l, e): Array {
+    const at = e.offset;
+    const cols = columns(l, e.args[0], true, "");
+    const shape = pieces(l, element(e.args[0].ty));
+    const size = keep(l, sizeOf(at, cols[0]));
+    const empty = node2(at, "Bool", "==", size, numeral(at, 0));
+    put(l, Expr(at, "if", "Unit", "", list(empty, list(failure(at, "cannot pop an empty list")), list())));
+    const less = node2(at, "Z", "-", size, numeral(at, 1));
+    const last = keep(l, Expr(at, "check", "N", "buffer index", list(less, "N")));
+    const out = list();
+    let i = 0;
+    while (i < len(cols)) {
+        push(out, keep(l, loaded(cellAt(at, cols[i], last, shape[i].ty), shape[i].ty)));
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(cols)) {
+        put(l, hostLine(at, "cut", list(cols[i], last)));
+        i = i + 1;
+    }
+    return out;
+}
+function lowerCut(l, e): Expr {
+    const cols = columns(l, e.args[0], calmly(l, e.args[1]), "");
+    const size = keep(l, lowerExpr(l, e.args[1]));
+    let i = 0;
+    while (i + 1 < len(cols)) {
+        put(l, hostLine(e.offset, "cut", list(cols[i], size)));
+        i = i + 1;
+    }
+    return Expr(e.offset, "host", "Unit", "cut", list(cols[i], size));
+}
+// for (const x of xs) reads the length before each pass, so it also visits
+// what the body adds.
+function lowerEach(l, e) {
+    const at = e.offset;
+    const cols = columns(l, e.args[0], false, "");
+    const shape = pieces(l, element(e.args[0].ty));
+    const id = fresh(l);
+    const index = Expr(at, "var", "N", id, list());
+    put(l, Expr(at, "let", "N", id, list(numeral(at, 0))));
+    const outer = l.out;
+    const outerSteps = l.steps;
+    const body = list();
+    l.out = body;
+    l.steps = false;
+    let i = 0;
+    while (i < len(cols)) {
+        const value = loaded(cellAt(at, cols[i], index, shape[i].ty), shape[i].ty);
+        put(l, Expr(at, "const", shape[i].ty, e.value + shape[i].name, list(value)));
+        i = i + 1;
+    }
+    putAll(l, lowerLines(l, e.args[1]));
+    l.out = outer;
+    l.steps = outerSteps;
+    const step = Expr(at, "assign", "N", id, list(node2(at, "Z", "+", index, numeral(at, 1))));
+    put(l, Expr(at, "while", "Unit", "", list(node2(at, "Bool", "<", index, sizeOf(at, cols[0])), body, list(step))));
+}
+
+// The places behind the target of an assignment. What leads there is
+// evaluated once, now. again says that the old value is read too.
+function placesOf(l, target, calm, again): Array {
+    const path = pathOf(l, target);
+    const e = path.root;
+    const names = pieces(l, e.ty);
+    const shape = alongPath(names, names, path.name);
+    if (e.kind == "var") { return alongPath(named(l, e), names, path.name); }
+    const out = list();
+    if (e.kind == "field") {
+        const from = keep(l, lowerExpr(l, e.args[0]));
+        let i = 0;
+        while (i < len(shape)) {
+            push(out, Expr(e.offset, "field", shape[i].ty, e.value + shape[i].name, list(from)));
+            i = i + 1;
+        }
+        return out;
+    }
+    const cols = columns(l, e.args[0], calm, path.name);
+    let index = lowerExpr(l, e.args[1]);
+    if (len(cols) > 1 || again || !calm) { index = keepIndex(l, index); }
+    let i = 0;
+    while (i < len(cols)) {
+        push(out, cellAt(e.offset, cols[i], index, shape[i].ty));
+        i = i + 1;
+    }
+    return out;
+}
+function usesOld(e): boolean {
+    if (e.kind == "var") { return e.value == "$old"; }
+    if (e.kind == "check") { return usesOld(e.args[0]); }
+    if (e.kind == "match") { return usesOld(e.args[0]); }
+    if (e.kind == "closure") { return false; }
+    let i = 0;
+    while (i < len(e.args)) {
+        if (usesOld(e.args[i])) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+// name = value, name.field = value, or an assignment to a longer path.
+function lowerStore(l, e) {
+    let places = list();
+    let value = e.args[0];
+    let cyclic = false;
+    const shape = pieces(l, e.ty);
+    let i = 0;
+    if (e.kind == "assign") { places = named(l, Expr(e.offset, "var", e.ty, e.value, list())); }
+    else if (e.kind == "set") {
+        const owner = Expr(e.offset, "var", "Any", e.value, list());
+        while (i < len(shape)) {
+            push(places, Expr(e.offset, "field", shape[i].ty, e.args[0] + shape[i].name, list(owner)));
+            i = i + 1;
+        }
+        value = e.args[1];
+    } else {
+        const target = e.args[0];
+        value = e.args[1];
+        places = placesOf(l, target, calmly(l, target) && calmly(l, value), usesOld(value));
+        const root = pathOf(l, target).root;
+        cyclic = root.kind == "at" && cyclicList(l, root.args[0].ty);
+        const old = list();
+        while (i < len(shape)) {
+            push(old, loaded(places[i], shape[i].ty));
+            i = i + 1;
+        }
+        push(l.renamed, Renamed("$old", old));
+    }
+    let values = lowerParts(l, value);
+    if (e.kind == "store") { pop(l.renamed); }
+    if (disturbed(places, values)) {
+        // Copies, because a variable can be one of the places.
+        const copies = list();
+        i = 0;
+        while (i < len(values)) {
+            push(copies, keepNew(l, values[i]));
+            i = i + 1;
+        }
+        values = copies;
+    }
+    i = 0;
+    while (i < len(places)) {
+        const place = places[i];
+        if (place.kind == "var") { put(l, Expr(e.offset, "assign", place.ty, place.value, list(values[i]))); }
+        else if (place.kind == "field") {
+            put(l, Expr(e.offset, "set", place.ty, place.args[0].value, list(place.value, values[i])));
+        } else { putElement(l, e.offset, place.args[0], place.args[1], values[i], cyclic); }
+        i = i + 1;
+    }
+}
+// Whether a value could read what the writes before it have changed. Two
+// lists of one struct are never the same list, unlike those of two structs.
+function disturbed(places, values): boolean {
+    let i = 1;
+    while (i < len(values)) {
+        let j = 0;
+        while (j < i) {
+            if (sees(values[i], places[j])) { return true; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+function lastPart(e): string {
+    let i = len(e.value);
+    while (i > 0 && e.value[i - 1] != "$") { i = i - 1; }
+    return slice(e.value, i, len(e.value));
+}
+function sees(e, place): boolean {
+    if (e.kind == "var" && place.kind == "var") { return e.value == place.value; }
+    if (stable(e)) { return false; }
+    if (!quiet(e)) { return true; }
+    if (e.kind == "check") { return sees(e.args[0], place); }
+    if (e.kind == "field" && place.kind == "field" && e.value == place.value) { return true; }
+    if ((e.kind == "at" || e.kind == "host") && (place.kind == "at" || place.kind == "host")
+        && lastPart(e.args[0]) == lastPart(place.args[0])) { return true; }
+    let i = 0;
+    while (i < len(e.args)) {
+        if (sees(e.args[i], place)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+// Only arithmetic on variables and literals.
+function fixedAll(items): boolean {
+    let i = 0;
+    while (i < len(items)) {
+        if (!fixed(items[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+function fixed(e): boolean {
+    if (stable(e)) { return true; }
+    if (e.kind == "check") { return fixed(e.args[0]); }
+    if (!contains(list("binary", "unary", "cases"), e.kind)) { return false; }
+    return fixedAll(e.args);
+}

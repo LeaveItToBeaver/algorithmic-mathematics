@@ -134,6 +134,51 @@ function find(names: Array<string>, id: string): Option<int> {
 - `Option<T>` is there in every program, with `Some(value)` and `None`. There is no null. A program can declare an `Option` of its own instead.
 - Functions, records and enums can be generic. Algorithms and exports to JavaScript cannot.
 
+### Structs
+
+```am
+struct Vec2(x: number, y: number);
+record Body(let at: Vec2, let speed: Vec2, name: string);
+
+operator +(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x + b.x, a.y + b.y); }
+operator *(a: Vec2, k: number): Vec2 { return Vec2(a.x * k, a.y * k); }
+
+function step(bodies: List<Body>, dt: number): void {
+    for (const b of bodies) {
+        b.at += b.speed * dt;
+        if (b.at.y < 0) { b.at.y = 0; b.speed.y = -b.speed.y; }
+    }
+}
+```
+
+- A `struct` is a value, like a number. An assignment, an argument and a field each hold a copy, so changing one never changes another. A `record` is an object that several names can share.
+- Change a field of any struct that you could assign as a whole: a `let` variable, a `let` field or an element of a `List`. `bodies[i].at.x += 1` works at any depth, and evaluates `bodies` and `i` once. Changing a field of a copy, as in `f().x = 1`, is an error.
+- `==` compares two structs field by field. It is an error if a field is a list or a record.
+- `text(v)` and `print(v)` show `Vec2(x: 1, y: 2)`. `encode(v)` gives JSON. Both also work for lists, enums and records.
+- `operator` gives `+`, `-`, `*`, `/`, `%` or a leading `-` a meaning for a struct, record or enum of the same file. Different operand types can have different operators. The choice is made while compiling.
+- A struct cannot contain itself. Use a record for a tree. A function that returns a struct cannot have `ensures`.
+- The compiler takes a struct apart into its fields, which become variables. So a struct costs nothing over separate numbers, and a loop that uses one still runs natively.
+
+### Lists
+
+```am
+function main() {
+    const path: List<Vec2> = [];
+    push(path, Vec2(3, 4));
+    push(path, Vec2(0, 1));
+    path[0].x += 10;
+    print(pop(path));                  // Vec2(x: 0, y: 1)
+    for (const p of path) { print(p); } // Vec2(x: 13, y: 4)
+}
+```
+
+- `List<T>` is a list that can grow and change, with elements of one type: scalars, text, structs, records, enums, functions or other lists. Two names for a list share it. Write `slice(xs, 0, len(xs))` for a copy.
+- `[1, 2, 3]` is a `List<int>` where a `List<int>` is wanted, and an immutable `Array<int>` otherwise. `List<T>()` makes an empty one.
+- `push(xs, x)`, `pop(xs)`, `xs[i]`, `xs[i] = x`, `len`, `slice`, `contains`, `join` for text, and `for`, which also visits what its body adds. An index that does not exist fails.
+- An `IntBuffer` is another name for `List<int>`, so everything in [Arrays](../std/README.md#collections-and-algorithms) works on it.
+- A list of structs keeps each field in a list of its own. Reading `path[i].x` never touches `y`, and numbers lie next to each other in memory. Lists of `number`, `int`, `boolean` and plain enums, and of structs made of those, run in native loops, including `push`.
+- A list that would contain itself fails with `cyclic reference`, as with [records](#sharing-and-lifetime).
+
 ### Functions as values
 
 ```am
@@ -165,7 +210,9 @@ function main() {
 | `boolean`, `string` | Boolean and text values |
 | `Array<T>` | Immutable snapshot. Elements can be `int`, `uint`, `number`, `boolean`, `string` a plain enum or another typed array, as in `Array<Array<int>>` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
-| `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
+| `List<T>` | [List](#lists) that can change, with elements of one type |
+| `IntBuffer` | The same as `List<int>`. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
+| `struct Vec2(x: number, y: number);` | [Value](#structs) with named fields that are copied |
 | `Result<T, E>` | A fallible function return. Match both outcomes or forward it. |
 | `void` | No return value |
 | `record Point(x: int, y: int);` | Named record with two read-only fields |
@@ -236,7 +283,7 @@ function main() {
 }
 ```
 
-An `IntBuffer` variable supports indexed reads, `=`, `+=`, `-=`, `*=`, `/=` and `%=`. A compound assignment evaluates the index once, reads the old element, then evaluates the right side and checks the result. The index must be a nonnegative integer below the length. Writing at the end fails. Use `Arrays.appendInt` to grow the buffer. A read-only buffer field of a variable accepts the same writes, as in `bodies.vx[i] = 0` or `run.lights[id] += 1`. A `let` field could be replaced by a call in the index or value while the statement runs, so bind it to a local variable first. Longer paths such as `a.b.c[i]` need a local binding too. A `const` binding keeps the same buffer identity while its elements can change. Typed array snapshots remain read-only.
+An `IntBuffer` variable supports indexed reads, `=`, `+=`, `-=`, `*=`, `/=` and `%=`. A compound assignment evaluates the index once, reads the old element, then evaluates the right side and checks the result. The index must be a nonnegative integer below the length. Writing at the end fails. Use `Arrays.appendInt` to grow the buffer. A read-only buffer field of a variable accepts the same writes, as in `bodies.vx[i] = 0` or `run.lights[id] += 1`. A longer path such as `a.b.c[i]` works too. If a call in the index or value replaces a `let` field on the way, the statement still changes the buffer it started with. A `const` binding keeps the same buffer identity while its elements can change. Typed array snapshots remain read-only.
 
 The Node and Linux backends share [loop eligibility checks](../compiler/analysis/IntegerLoops.am). Node can resolve a stable buffer's storage once per loop. It then settles the sign, the safe range and the bounds of an index such as `b[i + 1]` with one comparison, and works out which check failed only after a failure. Linux can keep intermediate integers in machine slots. The [Linux guide](native.md#checked-integer-loops) explains how failures preserve the ordinary loop's behavior. `am loops source.am` reports which loops qualify and the first reason each other loop does not. It visits the reference and each variant. Run `./am loops std/Spatial.am` to inspect both distance scans.
 
@@ -265,7 +312,7 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 | Input and output | `arg(index)` returns an argument or the empty string, `read(path)` reads UTF-8, `print(value)`, `fail(message)` |
 | Strings | `text(value)`, `quote(string)`, `join(list, separator)` |
 | Lists and strings | `len(xs)`, `slice(xs, start, end)`, `contains(xs, value)`, zero-based `xs[i]` |
-| Lists | `list(...values)`, `push(items, value)`, `pop(items)` |
+| Lists | `push(items, value)`, `pop(items)`. `list(...values)` makes a dynamic list without a type |
 | Math | `abs`, `sqrt`, `floor`, `min`, `max`, constants `pi`, `inf`, `NaN` |
 | Paths | `sibling(path, filename)` resolves a file beside a source file |
 
@@ -323,7 +370,9 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Calls, methods and inference for arguments | [Calls.am](../compiler/frontend/Calls.am) |
 | Functions as values | [Closures.am](../compiler/frontend/Closures.am) |
 | Which generic copies and function values a program uses | [Gather.am](../compiler/lowering/Gather.am) |
-| Rewriting enums, match and function values for the backends | [Lower.am](../compiler/lowering/Lower.am) |
+| Structs, lists and their builtins, text and JSON by type | [Lists.am](../compiler/frontend/Lists.am), [Prelude.am](../std/Prelude.am) |
+| Operators on declared types | [Operators.am](../compiler/frontend/Operators.am) |
+| Rewriting everything above for the backends | [LowerProgram.am](../compiler/lowering/LowerProgram.am), then [Lower.am](../compiler/lowering/Lower.am) for statements, [Shapes.am](../compiler/lowering/Shapes.am) for the fields of a struct, [LowerLists.am](../compiler/lowering/LowerLists.am), [LowerCalls.am](../compiler/lowering/LowerCalls.am) and [LowerEnums.am](../compiler/lowering/LowerEnums.am) |
 | Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
 | Operator precedence, names and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
 | Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |

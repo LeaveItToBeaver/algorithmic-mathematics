@@ -14,7 +14,8 @@ function checked(p, value, target, where): Expr {
     }
     if (target == "Any" || value.ty == target || (target == "Z" && value.ty == "N")) { return value; }
     if (target == "List" && typedList(value.ty)) { return value; }
-    if (typedList(target) && value.kind == "array") {
+    if ((typedList(target) || listed(target)) && value.kind == "array" && value.ty == "List") {
+        if (listed(target)) { raised(p); }
         const items = list();
         let i = 0;
         while (i < len(value.args)) {
@@ -43,18 +44,36 @@ function lookup(p, id) {
 function comparable(p, left, right) {
     if (!p.checking || left.ty == "Any" || right.ty == "Any") { return; }
     if (fallible(left.ty) || fallible(right.ty)) { complain(p, left.offset, "match a Result before using it"); }
+    if (slice(left.ty, 0, 4) == "Vec:") { complain(p, left.offset, "compare the elements of a List with Lists.equal"); }
     const a = find(p.world.types, left.ty);
     const b = find(p.world.types, right.ty);
     if ((a != false || b != false) && left.ty != right.ty) {
         complain(p, right.offset, "cannot compare " + typeName(left.ty) + " with " + typeName(right.ty));
     }
+    if (a != false && a.kind == "struct") { comparableFields(p, left.offset, a); }
     if (a != false && a.kind == "fn") { complain(p, left.offset, "cannot compare functions"); }
     if (a != false && a.kind == "enum" && !plainEnum(a)) {
         complain(p, left.offset, "use match to look into " + typeName(left.ty));
     }
 }
+// Two structs are equal if all of their fields are.
+function comparableFields(p, at, def) {
+    let i = 0;
+    while (i < len(def.members)) {
+        const field = def.members[i];
+        const inner = find(p.world.types, field.ty);
+        if (inner != false && inner.kind == "struct") { comparableFields(p, at, inner); }
+        else if (!numeric(field.ty) && !contains(list("String", "Bool"), field.ty)
+            && !(inner != false && inner.kind == "enum" && plainEnum(inner))) {
+            complain(p, at, "cannot compare " + typeName(def.name) + " because of its field " + field.name);
+        }
+        i = i + 1;
+    }
+}
 function bitwise(op): boolean { return contains(list("&", "|", "xor", "<<", ">>"), op); }
 function binary(p, left, op, right): Expr {
+    const own = operatorCall(p, left, op, list(left, right));
+    if (own != false) { return own; }
     if (op == "=" || op == "==" || op == "!=") {
         comparable(p, left, right);
         let compared = "==";
@@ -93,7 +112,7 @@ function binary(p, left, op, right): Expr {
 function fieldType(p, ty, key, writing): string {
     if (!p.checking || ty == "Any") { return "Any"; }
     const def = find(p.world.types, ty);
-    if (def == false || def.kind != "record") { error(p, typeName(ty) + " has no fields"); }
+    if (def == false || (def.kind != "record" && def.kind != "struct")) { error(p, typeName(ty) + " has no fields"); }
     const field = find(def.members, key);
     if (field == false) { error(p, "unknown field " + typeName(ty) + "." + key); }
     if (writing && !field.writable) { error(p, "read-only field " + typeName(ty) + "." + key); }

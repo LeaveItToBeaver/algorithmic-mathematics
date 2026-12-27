@@ -1,0 +1,137 @@
+// List<T>, and the text of values that the runtimes cannot describe.
+
+// Builtins that take a List<T> with the type of its elements.
+function listBuiltin(id): boolean { return contains(list("push", "pop", "contains", "slice", "join", "sys.cut"), id); }
+// The parameters of such a call once its first argument is known.
+function listParams(params, value, id, position): Array {
+    if (position > 0 || !listed(value.ty) || !listBuiltin(id)) { return params; }
+    const types = list(value.ty);
+    if (id == "push" || id == "contains") { push(types, element(value.ty)); }
+    if (id == "slice") { push(types, "Z"); push(types, "Z"); }
+    if (id == "join") { push(types, "String"); }
+    if (id == "sys.cut") { push(types, "N"); }
+    const out = list();
+    let i = 0;
+    while (i < len(types)) {
+        push(out, Binding("arg" + text(i + 1), types[i], false));
+        i = i + 1;
+    }
+    return out;
+}
+function listCall(p, start, id, args): Expr {
+    raised(p);
+    countArguments(p, start, id, len(listParams(list(), args[0], id, 0)), len(args));
+    if (id == "push") { return Expr(start, "call", "Unit", id, args); }
+    if (id == "pop") { return Expr(start, "call", element(args[0].ty), id, args); }
+    if (id == "sys.cut") { return Expr(start, "host", "Unit", "cut", args); }
+    if (id == "join" && element(args[0].ty) != "String") { complain(p, start, "join needs a List<string>"); }
+    if (id == "contains") { return preludeCall(p, start, "listContains", args); }
+    if (id == "slice") { return preludeCall(p, start, "listSlice", args); }
+    return preludeCall(p, start, "listJoin", args);
+}
+// The program has something that only the lowering pass knows.
+function raised(p) {
+    const world = p.world;
+    world.high = true;
+}
+
+// text, print and encode describe a value by its type while compiling. Types
+// can contain themselves, so each gets a function of its own from the prelude,
+// whose body asks for one level with sys.show or sys.showJson. sys.part is a
+// value inside another, where a string has quotes.
+function showing(id): boolean {
+    return contains(list("text", "print", "encode", "sys.show", "sys.showJson", "sys.part", "sys.partJson"), id);
+}
+function shownValue(p, e, id): Expr {
+    const def = find(p.world.types, e.ty);
+    const json = contains(list("encode", "sys.showJson", "sys.partJson"), id);
+    if (callableType(e.ty)) { complain(p, e.offset, "a function has no text"); }
+    if (def != false && def.kind == "enum" && plainEnum(def)) {
+        const shown = Expr(e.offset, "enumText", "String", "", list(e));
+        if (json) { return builtinCall(e.offset, "quote", shown); }
+        return shown;
+    }
+    if (listed(e.ty) || def != false) {
+        if (id == "sys.show" || id == "sys.showJson") { return showParts(p, e, def, json); }
+        // The runtimes write plain records as JSON on their own.
+        if (id == "encode" && def != false && def.kind == "record" && plainRecord(def)) { return e; }
+        if (json) { return preludeCall(p, e.offset, "jsonOf", list(e)); }
+        return preludeCall(p, e.offset, "textOf", list(e));
+    }
+    if (slice(id, 0, 4) != "sys.") { return e; }
+    if (e.ty == "String") { return builtinCall(e.offset, "quote", e); }
+    if (json || typedList(e.ty) || e.ty == "List") { return builtinCall(e.offset, "encode", e); }
+    return builtinCall(e.offset, "text", e);
+}
+function builtinCall(at, id, e): Expr { return Expr(at, "call", "String", id, list(e)); }
+function plainRecord(def): boolean {
+    let i = 0;
+    while (i < len(def.members)) {
+        const ty = def.members[i].ty;
+        if (!primitive(ty) || ty == "IntBuffer") { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+function glued(at, a, b): Expr { return Expr(at, "binary", "String", "+", list(a, b)); }
+function wording(at, s): Expr { return Expr(at, "literal", "String", quote(s), list()); }
+function showParts(p, e, def, json): Expr {
+    const at = e.offset;
+    if (def == false) {
+        if (json) { return preludeCall(p, at, "listJson", list(e)); }
+        return preludeCall(p, at, "listText", list(e));
+    }
+    if (def.kind != "enum") {
+        const values = list();
+        let i = 0;
+        while (i < len(def.members)) {
+            const field = def.members[i];
+            push(values, Expr(at, "field", field.ty, field.name, list(e)));
+            i = i + 1;
+        }
+        return showFields(p, at, typeName(typeHead(def.name)), def.members, values, true, json);
+    }
+    const arms = list();
+    let i = 0;
+    while (i < len(def.members)) {
+        const variant = def.members[i];
+        const names = list();
+        const values = list();
+        let j = 0;
+        while (j < len(variant.fields)) {
+            const id = "part" + text(j) + "$";
+            push(names, Binding(id, variant.fields[j].ty, false));
+            push(values, Expr(at, "var", variant.fields[j].ty, id, list()));
+            j = j + 1;
+        }
+        let shown = wording(at, variant.name);
+        if (len(names) > 0) { shown = showFields(p, at, variant.name, variant.fields, values, false, json); }
+        else if (json) { shown = wording(at, quote(variant.name)); }
+        if (json && len(names) > 0) {
+            shown = glued(at, glued(at, wording(at, "{" + quote(variant.name) + ":"), shown), wording(at, "}"));
+        }
+        push(arms, Arm(list(variant.name), names, list(shown)));
+        i = i + 1;
+    }
+    return Expr(at, "match", "String", "", list(e, arms));
+}
+// Point(x: 1, y: 2), Circle(2) or {"x":1,"y":2}.
+function showFields(p, at, id, fields, values, labels, json): Expr {
+    let open = id + "(";
+    let close = ")";
+    let shown = "sys.part";
+    if (json) { open = "{"; close = "}"; shown = "sys.partJson"; }
+    let out = wording(at, open);
+    let i = 0;
+    while (i < len(fields)) {
+        let label = "";
+        if (json) { label = quote(fields[i].name) + ":"; }
+        else if (labels) { label = fields[i].name + ": "; }
+        if (i > 0 && json) { label = "," + label; }
+        else if (i > 0) { label = ", " + label; }
+        if (label != "") { out = glued(at, out, wording(at, label)); }
+        out = glued(at, out, shownValue(p, values[i], shown));
+        i = i + 1;
+    }
+    return glued(at, out, wording(at, close));
+}

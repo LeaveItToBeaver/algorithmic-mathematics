@@ -48,7 +48,16 @@ function xLoopBlock(c, plan, body, stubs) {
         } else if (line.kind == "return") {
             // A writing callee has already returned the word to pass on.
             if (loopWriter(plan, line.args[0])) { xLoopCall(c, plan, line.args[0], "none", slow, true); }
-            else if (plan.output != "Unit") { xLoopScalar(c, plan, line.args[0], nativeKind(plan.output), slow); }
+            else if (plan.output != "Unit") {
+                let k = 1;
+                while (k < len(line.args)) {
+                    xLoopScalar(c, plan, line.args[k], nativeKind(line.args[k].ty), slow);
+                    xReturned(c, text(k));
+                    push(c.lines, "488901"); // mov [rcx],rax
+                    k = k + 1;
+                }
+                xLoopScalar(c, plan, line.args[0], nativeKind(plan.output), slow);
+            }
             xJump(c, "e9", plan.exit);
             return 0;
         } else if (contains(plan.builds, line.value)) {

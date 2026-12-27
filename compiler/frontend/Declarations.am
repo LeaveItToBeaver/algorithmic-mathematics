@@ -20,9 +20,12 @@ function declare(p, sig) {
 }
 function recordDef(p): Fn {
     const start = position(p);
+    const shared = p.tokens[p.pos - 1].raw == "record";
     const id = name(p);
     expect(p, "(");
-    const fields = parameters(p, true);
+    const fields = parameters(p, shared);
+    if (!shared && len(fields) == 0) { error(p, "a struct needs a field"); }
+    if (!shared && p.checking) { finite(p, start, p.prefix + id, p.prefix + id, list()); }
     expect(p, ";");
     const ty = p.prefix + id;
     if (!p.checking) {
@@ -35,6 +38,25 @@ function recordDef(p): Fn {
     }
     declare(p, Signature(id, fields, ty, "struct", false));
     return Fn(p.path, start, ty, "record", fields, ty, list(), list(), list(), list(), "");
+}
+
+// A struct is stored field by field, so it cannot be part of itself.
+function finite(p, start, whole, ty, seen) {
+    let inner = ty;
+    while (slice(inner, 0, 4) == "Vec:") { inner = slice(inner, 4, len(inner)); }
+    const def = find(p.world.types, inner);
+    if (def == false || def.kind != "struct" || contains(seen, inner)) { return; }
+    push(seen, inner);
+    let i = 0;
+    while (i < len(def.members)) {
+        const field = def.members[i];
+        if (contains(seen, field.ty) || field.ty == whole || field.ty == "Vec:" + whole) {
+            complain(p, start, "struct " + typeName(whole) + " contains itself. Make it a record");
+        }
+        finite(p, start, whole, field.ty, seen);
+        i = i + 1;
+    }
+    pop(seen);
 }
 
 function contracts(p, kind): Array {
@@ -80,14 +102,19 @@ function functionDef(p): Fn {
         p.math = false;
         return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list(), "");
     }
+    let op = "";
+    if (eat(p, "operator")) { op = take(p); }
     const math = eat(p, "@");
     const adaptive = !math && eat(p, "algorithm");
-    if (!math && !adaptive) { expect(p, "function"); }
-    const id = name(p);
+    if (!math && !adaptive && op == "") { expect(p, "function"); }
+    let id = op;
+    if (op == "") { id = name(p); }
+    else if (operatorWord(op) == "") { error(p, "only + - * / and % can be given a meaning"); }
     if (p.suffix != "") { typeParameters(p); }
     else if (peek(p) == "<") { error(p, "an algorithm cannot have type parameters"); }
     expect(p, "(");
     const params = parameters(p, false);
+    if (op != "") { id = operatorId(p, op, params); }
     let marker = ":";
     if (math) { marker = "->"; }
     const ty = functionOutput(p, marker);
@@ -127,6 +154,7 @@ function functionDef(p): Fn {
     p.pure = adaptive;
     const before = contracts(p, "requires");
     if (fallible(ty) && peek(p) == "ensures") { error(p, "match a Result before checking its payload"); }
+    if (inPieces(p.world, ty) && peek(p) == "ensures") { error(p, "a function that returns a struct cannot have ensures"); }
     if (peek(p) == "ensures") { bind(p, "result", ty, false); }
     const after = contracts(p, "ensures");
     if (len(after) > 0) { pop(p.locals); }

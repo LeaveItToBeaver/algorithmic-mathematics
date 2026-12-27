@@ -2,3 +2,4 @@
 /compiler/out/*
 !/compiler/out/amc.cjs
 .amlang_history
+__pycache__/

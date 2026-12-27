@@ -249,7 +249,7 @@ function genericValue(p, start, template, types, want): Expr {
     settle(p, start, template, known);
     const found = settledTypes(template, known);
     let target = "";
-    if (template.kind == "record") { target = madeType(p, template, found).name; }
+    if (template.kind != "function") { target = madeType(p, template, found).name; }
     else { target = madeFunction(p, template, found); }
     return Expr(start, "closure", filled(p, pattern, known), target, list(false, list()));
 }

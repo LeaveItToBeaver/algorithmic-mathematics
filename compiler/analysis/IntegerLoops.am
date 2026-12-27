@@ -6,7 +6,7 @@
 //
 // slots describes each name: its kind (int, real, flag or unit), a use count
 // weighted by loop depth, and the register and stack word the emitter picks.
-// appends names the buffers that grow and builds the string variables that
+// appends holds the lists that grow or shrink and builds the string variables that
 // change, which building says the region does itself. fields holds the record
 // fields the region reads once on entry. In a region that writes a field,
 // mutates is set and scalar fields are cells instead: the region keeps their
@@ -63,6 +63,8 @@ function loopType(ty): string {
     if (ty == "Bool") { return "boolean"; }
     if (ty == "String") { return "string"; }
     if (ty == "Number" || ty == "R") { return "number"; }
+    if (ty == "NumBuffer") { return "List<number>"; }
+    if (ty == "Vec") { return "List"; }
     if (typedList(ty)) { return "Array<" + loopType(element(ty)) + ">"; }
     return ty;
 }
@@ -130,6 +132,14 @@ function loopStatement(plan, line): boolean {
     // the position of a nested for loop in a slot of its own.
     if (plan.output != "" && line.kind == "return") {
         if (plan.output == "Unit") { return true; }
+        // The pieces of a struct after the first go to slots.
+        let i = len(line.args) - 1;
+        while (i > 0) {
+            const ty = line.args[i].ty;
+            if (!numeric(ty) && ty != "Bool") { return loopReject(plan, "returns " + loopTyped(ty)); }
+            if (!loopScalar(plan, line.args[i], loopKind(plan, ty))) { return false; }
+            i = i - 1;
+        }
         if (loopWriter(plan, line.args[0])) {
             return loopArguments(plan, line.args[0], find(plan.natives, line.args[0].value));
         }

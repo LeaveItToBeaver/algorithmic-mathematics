@@ -132,6 +132,11 @@ function xLoopFlag(c, plan, e, slow) {
         return 0;
     }
     if (loopNamed(e)) { xGet(c, plan, loopOwner(e)); return 0; }
+    if (e.kind == "slot") {
+        xReturned(c, e.value);
+        push(c.lines, "488b01"); // mov rax,[rcx]
+        return 0;
+    }
     if (e.kind == "call" && !textMember(e) && loopInlined(plan, e) == e) {
         xLoopCall(c, plan, e, "flag", slow, true);
         return 0;

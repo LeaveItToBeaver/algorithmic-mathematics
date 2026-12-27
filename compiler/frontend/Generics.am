@@ -53,7 +53,9 @@ function filled(p, ty, known): string {
             while (j < len(ty) && (letter(ty[j]) || digit(ty[j]))) { j = j + 1; }
             const bound = find(known, slice(ty, i + 1, j));
             if (bound == false) { out = out + slice(ty, i, j); }
-            else { out = out + bound.target; }
+            else if (bound.target == "Z" && i >= 4 && slice(ty, i - 4, i) == "Vec:") {
+                out = slice(out, 0, len(out) - 4) + listOf("Z");
+            } else { out = out + bound.target; }
             i = j;
         } else {
             out = out + ty[i];
@@ -65,7 +67,7 @@ function filled(p, ty, known): string {
 }
 // Enter the types that a filled type names for the first time.
 function present(p, ty) {
-    if (typedList(ty)) { present(p, element(ty)); }
+    if (typedList(ty) || listed(ty)) { present(p, element(ty)); }
     else if (fallible(ty)) {
         present(p, payloadType(ty, true));
         present(p, payloadType(ty, false));
@@ -99,7 +101,7 @@ function learn(pattern, actual, known, firm, inner) {
         }
         return;
     }
-    if (typedList(pattern) && typedList(actual)) {
+    if ((typedList(pattern) && typedList(actual)) || (listed(pattern) && listed(actual))) {
         learn(element(pattern), element(actual), known, inner, inner);
         return;
     }
@@ -119,7 +121,7 @@ function learn(pattern, actual, known, firm, inner) {
 }
 // A function value written in place follows the types around it.
 function learnValue(pattern, value, known) {
-    if (value.kind == "array" && typedList(pattern)) {
+    if (value.kind == "array" && value.ty == "List" && (typedList(pattern) || listed(pattern))) {
         let i = 0;
         while (i < len(value.args)) {
             learnValue(element(pattern), value.args[i], known);
@@ -148,7 +150,10 @@ function template(p, kind, i) {
 function templateNamed(p, id) {
     const def = find(p.defs, id);
     if (def == false) {
-        if (id == "Option") { return find(p.world.templates, "std$Option"); }
+        if (id == "Option") {
+            prelude(p.world);
+            return find(p.world.templates, "std$Option");
+        }
         return false;
     }
     if (def.kind != "template") { return false; }
@@ -230,7 +235,7 @@ function readMembers(q, template, members) {
     if (template.kind == "enum") { variants(q, members); }
     else {
         expect(q, "(");
-        const fields = parameters(q, true);
+        const fields = parameters(q, template.kind == "record");
         let i = 0;
         while (i < len(fields)) {
             push(members, fields[i]);
@@ -264,10 +269,28 @@ function signatureOf(p, template): Signature {
     }
     return template.sig;
 }
-// Declarations that every program has.
+// Generic declarations that every program has are in std/Prelude.am, which is
+// read when something first needs it.
 function prelude(world) {
-    push(world.homes, Home("std$", list(), list(), list(), list()));
-    outline(addFile(world, 0, "std.Option", "enum Option<T> { Some(value: T), None }"));
+    if (find(world.templates, "std$Option") != false) { return; }
+    const file = sibling(arg(2), "Prelude.am");
+    push(world.homes, Home("std$", builtins(), list(), list(), list()));
+    const p = addFile(world, len(world.homes) - 1, file, read(file));
+    systemBindings(p.defs);
+    outline(p);
+}
+// Call one of them with values whose types tell its parameters.
+function preludeCall(p, start, id, args): Expr {
+    prelude(p.world);
+    const generic = find(p.world.templates, "std$" + id);
+    const sig = signatureOf(p, generic);
+    const known = list();
+    let i = 0;
+    while (i < len(args)) {
+        learn(sig.params[i].ty, args[i].ty, known, false, true);
+        i = i + 1;
+    }
+    return Expr(start, "call", filled(p, sig.ty, known), madeFunction(p, generic, settledTypes(generic, known)), args);
 }
 // Leave out the rest of a declaration, up to the brace that closes its body.
 function skipBody(p) {
@@ -292,7 +315,7 @@ function skipTemplate(p) {
     const kind = take(p);
     name(p);
     typeParameters(p);
-    if (kind != "record") { skipBody(p); }
+    if (kind == "enum" || kind == "function") { skipBody(p); }
     else {
         while (peek(p) != ";") { take(p); }
         take(p);

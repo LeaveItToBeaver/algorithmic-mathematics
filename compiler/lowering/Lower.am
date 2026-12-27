@@ -1,45 +1,30 @@
 // Lowering rewrites a checked program into the smaller language that the
-// native analysis and the backends know: scalars, records, lists and plain
-// control flow. Nothing after this pass sees an enum, a match, a generic type
-// or a function value.
+// native analysis and the backends know: scalars, records, lists of scalars or
+// references, and plain control flow. Nothing after this pass sees an enum, a
+// match, a struct, a generic type or a function value.
 //
 // Some values need statements of their own. lowerExpr puts those in out,
 // before the statement being lowered, and returns what stands for the value.
 // Everything evaluated earlier in the same statement is then kept in a
 // constant first, so the order of effects stays the one in the source.
-record Lower(world: World, extras: Array, let out: Array, let steps: Any, let serial: int, let path: string, renamed: Array);
-
-record Renamed(name: string, value: Expr);
+//
+// lowerParts gives the pieces of a value (Shapes.am). There is more than one
+// only for a struct or a list of structs. renamed says what a name stands for
+// instead of itself, functions are those of the program before lowering,
+// inside names the calls being replaced by the body of their function, and
+// judged remembers which functions could assign to a field.
+record Lower(
+    world: World, functions: Array, extras: Array, shapes: Array, let out: Array, let steps: Any,
+    let serial: int, let path: string, renamed: Array, inside: Array, judged: Array
+);
+record Renamed(name: string, parts: Array);
 
 function put(l, node) { push(l.out, node); }
 function numeral(at, n): Expr { return Expr(at, "literal", "N", text(n), list()); }
 function node2(at, ty, op, a, b): Expr { return Expr(at, "binary", ty, op, list(a, b)); }
-function fresh(l): string { l.serial = l.serial + 1; return "$" + text(l.serial); }
-// A type as the backends know it.
-function coreType(l, ty): string {
-    if (typedList(ty)) { return "List:" + coreType(l, element(ty)); }
-    if (fallible(ty)) { return "Result|" + coreType(l, payloadType(ty, true)) + "|" + coreType(l, payloadType(ty, false)); }
-    if (primitive(ty)) { return ty; }
-    const def = find(l.world.types, ty);
-    if (def != false && def.kind != "record" && plainEnum(def)) { return "N"; }
-    return plainName(ty);
-}
-// A name such as Pair<Z,String> in letters that every target allows. No name
-// in a program has a digit after a '$'.
-function plainName(id): string {
-    if (id == "" || id[len(id) - 1] != ">") { return id; }
-    const marks = "<,>:|";
-    let out = "";
-    let i = 0;
-    while (i < len(id)) {
-        let j = 0;
-        while (j < len(marks) && marks[j] != id[i]) { j = j + 1; }
-        if (j < len(marks)) { out = out + "$" + text(j); }
-        else { out = out + id[i]; }
-        i = i + 1;
-    }
-    return out;
-}
+// A native loop hands over its variables when it returns to checked code. It
+// leaves out names that start with '$', which belong to one statement.
+function fresh(l): string { l.serial = l.serial + 1; return "t$" + text(l.serial); }
 // Reading it again later gives the same value: nothing in an expression can
 // assign to a variable.
 function stable(e): boolean {
@@ -68,16 +53,46 @@ function putAll(l, nodes) {
         i = i + 1;
     }
 }
+// An expression without effects that no other function can influence, apart
+// from what it reads from memory.
+function plainCall(id): boolean {
+    return contains(list("len", "min", "max", "abs", "floor", "sqrt", "half"), id);
+}
+function quiet(e): boolean {
+    if (stable(e)) { return true; }
+    if (e.kind == "check") { return quiet(e.args[0]); }
+    if (e.kind == "host" && !contains(list("intAt", "numAt", "codeUnit"), e.value)) { return false; }
+    if (e.kind == "call" && !plainCall(e.value)) { return false; }
+    if (!contains(list("host", "call", "field", "at", "binary", "unary", "cases"), e.kind)) { return false; }
+    return quietAll(e.args);
+}
+function quietAll(items): boolean {
+    let i = 0;
+    while (i < len(items)) {
+        if (!quiet(items[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+// Whether a value that is not used can be left out: reading it cannot fail in
+// a way that another piece of the same value does not.
+function harmless(e): boolean {
+    if (stable(e)) { return true; }
+    if (e.kind == "field") { return harmless(e.args[0]); }
+    return (e.kind == "at" || e.kind == "host") && quiet(e);
+}
+
 // Lower e with a list of its own for the statements it needs.
-record Apart(value: Expr, before: Array);
+record Apart(values: Array, before: Array);
 function apart(l, e): Apart {
     const outer = l.out;
     const before = list();
     l.out = before;
-    const value = lowerExpr(l, e);
+    const values = lowerParts(l, e);
     l.out = outer;
-    return Apart(value, before);
+    return Apart(values, before);
 }
+// The pieces of several values, one after the other.
 function lowerArgs(l, args): Array {
     let done = list();
     let i = 0;
@@ -87,250 +102,41 @@ function lowerArgs(l, args): Array {
             done = keepAll(l, done);
             putAll(l, next.before);
         }
-        push(done, next.value);
+        let j = 0;
+        while (j < len(next.values)) {
+            push(done, next.values[j]);
+            j = j + 1;
+        }
         i = i + 1;
     }
     return done;
 }
-
-// An enum with data is a record: the number of the variant, then one field per
-// value that the largest variant needs of each kind. An unused field is empty.
-function slotKind(l, ty): string {
-    const core = coreType(l, ty);
-    if (integer(core)) { return "z"; }
-    if (numeric(core)) { return "r"; }
-    if (core == "Bool") { return "b"; }
-    if (core == "String") { return "s"; }
-    return "a";
-}
-function slotType(kind): string {
-    if (kind == "z") { return "Z"; }
-    if (kind == "r") { return "R"; }
-    if (kind == "b") { return "Bool"; }
-    if (kind == "s") { return "String"; }
-    return "Any";
-}
-function emptyValue(at, ty): Expr {
-    if (integer(ty)) { return numeral(at, 0); }
-    if (numeric(ty)) { return Expr(at, "literal", "Number", "0.0", list()); }
-    if (ty == "Bool") { return Expr(at, "literal", "Bool", "false", list()); }
-    if (ty == "String") { return Expr(at, "literal", "String", "\"\"", list()); }
-    if (typedList(ty)) { return Expr(at, "array", ty, "", list()); }
-    return Expr(at, "empty", ty, "", list());
-}
-// The names of the fields that hold the values of one variant.
-function slotNames(l, fields): Array {
-    const names = list();
+// Variables for the pieces of a value that a branch decides on.
+function blanks(l, at, ty): Array {
+    const parts = pieces(l, ty);
+    const out = list();
     let i = 0;
-    while (i < len(fields)) {
-        const kind = slotKind(l, fields[i].ty);
-        let n = 0;
-        while (contains(names, kind + text(n))) { n = n + 1; }
-        push(names, kind + text(n));
+    while (i < len(parts)) {
+        const id = fresh(l);
+        put(l, Expr(at, "let", parts[i].ty, id, list(emptyValue(at, parts[i].ty))));
+        push(out, Expr(at, "var", parts[i].ty, id, list()));
         i = i + 1;
     }
-    return names;
+    return out;
 }
-function enumLayout(l, def): Array {
-    const fields = list(Binding("tag", "N", false));
+function fill(l, targets, values) {
     let i = 0;
-    while (i < len(def.members)) {
-        const names = slotNames(l, def.members[i].fields);
-        let j = 0;
-        while (j < len(names)) {
-            if (find(fields, names[j]) == false) { push(fields, Binding(names[j], slotType(names[j][0]), false)); }
-            j = j + 1;
-        }
+    while (i < len(targets)) {
+        put(l, Expr(values[i].offset, "assign", targets[i].ty, targets[i].value, list(values[i])));
         i = i + 1;
     }
-    return fields;
-}
-// A function value is an enum with a variant for each function it can be. The
-// data are the constants that the function uses.
-function lowerClosure(l, e): Expr {
-    const args = list();
-    const used = e.args[1];
-    let i = 0;
-    while (i < len(used)) {
-        push(args, Expr(e.offset, "var", used[i].ty, used[i].name, list()));
-        i = i + 1;
-    }
-    return lowerVariant(l, Expr(e.offset, "variant", e.ty, e.value, args));
-}
-// Call a function value: directly if there is only one it can be, or else
-// through a function that picks by its number.
-function lowerInvoke(l, e): Expr {
-    const def = find(l.world.types, e.args[0].ty);
-    const args = lowerArgs(l, e.args);
-    const ty = coreType(l, e.ty);
-    if (len(def.members) == 1 && plainEnum(def) && stable(args[0])) {
-        const rest = list();
-        let i = 1;
-        while (i < len(args)) {
-            push(rest, args[i]);
-            i = i + 1;
-        }
-        return Expr(e.offset, "call", ty, plainName(def.members[0].name), rest);
-    }
-    const id = plainName(def.name) + "$call";
-    if (find(l.extras, id) == false) { push(l.extras, dispatcher(l, def, id, ty)); }
-    return Expr(e.offset, "call", ty, id, args);
-}
-function dispatcher(l, def, id, ty): Fn {
-    const parts = typeParts(def.name);
-    const chosenOne = Expr(0, "var", coreType(l, def.name), "f", list());
-    const params = list(Binding("f", chosenOne.ty, false));
-    let i = 0;
-    while (i + 1 < len(parts)) {
-        push(params, Binding("a" + text(i), coreType(l, parts[i]), false));
-        i = i + 1;
-    }
-    let chain = list(Expr(0, "eval", "Unit", "", list(Expr(0, "call", "Unit", "fail", list(
-        Expr(0, "literal", "String", quote("no function of type " + typeName(def.name) + " was made"), list()))))));
-    i = len(def.members);
-    while (i > 0) {
-        i = i - 1;
-        const member = def.members[i];
-        const slots = slotNames(l, member.fields);
-        const args = list();
-        let j = 0;
-        while (j < len(slots)) {
-            push(args, Expr(0, "field", coreType(l, member.fields[j].ty), slots[j], list(chosenOne)));
-            j = j + 1;
-        }
-        j = 1;
-        while (j < len(params)) {
-            push(args, Expr(0, "var", params[j].ty, params[j].name, list()));
-            j = j + 1;
-        }
-        const value = Expr(0, "call", ty, plainName(member.name), args);
-        let body = list(Expr(0, "return", ty, "", list(value)));
-        if (ty == "Unit") { body = list(Expr(0, "eval", ty, "", list(value))); }
-        if (i == len(def.members) - 1) { chain = body; }
-        else {
-            let tag = chosenOne;
-            if (!plainEnum(def)) { tag = Expr(0, "field", "N", "tag", list(chosenOne)); }
-            chain = list(Expr(0, "if", "Unit", "", list(node2(0, "Bool", "==", tag, numeral(0, i)), body, chain)));
-        }
-    }
-    return Fn(l.path, 0, id, "function", params, ty, list(), list(), chain, list(), "");
-}
-function lowerVariant(l, e): Expr {
-    const def = find(l.world.types, e.ty);
-    const variant = find(def.members, e.value);
-    if (plainEnum(def)) { return numeral(e.offset, variant.tag); }
-    let args = lowerArgs(l, e.args);
-    // The fields of the record can be in another order than the values.
-    if (len(args) > 1) { args = keepAll(l, args); }
-    const names = slotNames(l, variant.fields);
-    const layout = enumLayout(l, def);
-    const values = list(numeral(e.offset, variant.tag));
-    let i = 1;
-    while (i < len(layout)) {
-        let value = emptyValue(e.offset, layout[i].ty);
-        let j = 0;
-        while (j < len(names)) {
-            if (names[j] == layout[i].name) { value = args[j]; }
-            j = j + 1;
-        }
-        push(values, value);
-        i = i + 1;
-    }
-    const id = plainName(def.name);
-    return Expr(e.offset, "call", id, id, values);
-}
-// A list of all names or values of a plain enum, built when first used.
-function enumTable(l, e, ty, what): Expr {
-    const def = find(l.world.types, ty);
-    const id = plainName(def.name) + "$" + what;
-    let listed = "List:N";
-    if (what == "names") { listed = "List:String"; }
-    if (find(l.extras, id) == false) {
-        const items = list();
-        let i = 0;
-        while (i < len(def.members)) {
-            if (what == "names") { push(items, Expr(e.offset, "literal", "String", quote(def.members[i].name), list())); }
-            else { push(items, numeral(e.offset, i)); }
-            i = i + 1;
-        }
-        push(l.extras, Fn(l.path, e.offset, id, "constant", list(), listed, list(), list(),
-            list(Expr(e.offset, "return", listed, "", list(Expr(e.offset, "array", listed, "", items)))), list(), ""));
-    }
-    return Expr(e.offset, "call", listed, id, list());
-}
-
-// Whether subject is one of the patterns of a case.
-function armTest(l, subject, def, tests): Expr {
-    let test = oneTest(l, subject, def, tests[0]);
-    let i = 1;
-    while (i < len(tests)) {
-        test = node2(subject.offset, "Bool", "||", test, oneTest(l, subject, def, tests[i]));
-        i = i + 1;
-    }
-    return test;
-}
-function oneTest(l, subject, def, test): Expr {
-    if (def == false) { return node2(test.offset, "Bool", "==", subject, lowerExpr(l, test.args[1])); }
-    const tag = numeral(subject.offset, find(def.members, test).tag);
-    if (plainEnum(def)) { return node2(subject.offset, "Bool", "==", subject, tag); }
-    return node2(subject.offset, "Bool", "==", Expr(subject.offset, "field", "N", "tag", list(subject)), tag);
-}
-function armNames(l, subject, def, arm) {
-    if (len(arm.names) == 0) { return; }
-    const slots = slotNames(l, find(def.members, arm.tests[0]).fields);
-    let i = 0;
-    while (i < len(arm.names)) {
-        const item = arm.names[i];
-        const ty = coreType(l, item.ty);
-        if (item.name != "_") {
-            put(l, Expr(subject.offset, "const", ty, item.name, list(Expr(subject.offset, "field", ty, slots[i], list(subject)))));
-        }
-        i = i + 1;
-    }
-}
-// A match becomes a chain of if. The last case needs no test, because the
-// front end made sure that there is no other.
-function lowerMatch(l, e, target) {
-    const source = e.args[0];
-    let subject = lowerExpr(l, source);
-    if (subject.kind != "var") { subject = keep(l, subject); }
-    const found = find(l.world.types, source.ty);
-    const arms = e.args[1];
-    let chain = list();
-    let i = len(arms);
-    while (i > 0) {
-        i = i - 1;
-        const arm = arms[i];
-        const outer = l.out;
-        const body = list();
-        l.out = body;
-        armNames(l, subject, found, arm);
-        if (target == "") { putAll(l, lowerLines(l, arm.nodes)); }
-        else {
-            const value = lowerExpr(l, arm.nodes[0]);
-            put(l, Expr(value.offset, "assign", coreType(l, e.ty), target, list(value)));
-        }
-        l.out = outer;
-        if (i == len(arms) - 1) { chain = body; }
-        else { chain = list(Expr(e.offset, "if", "Unit", "", list(armTest(l, subject, found, arm.tests), body, chain))); }
-    }
-    if (len(arms) == 1) { put(l, Expr(e.offset, "scope", "Unit", "", list(chain))); }
-    else { putAll(l, chain); }
-}
-function lowerMatchValue(l, e): Expr {
-    const ty = coreType(l, e.ty);
-    const id = fresh(l);
-    put(l, Expr(e.offset, "let", ty, id, list(emptyValue(e.offset, ty))));
-    lowerMatch(l, e, id);
-    return Expr(e.offset, "var", ty, id, list());
 }
 
 // test ? a : b, a && b and a || b. A side that needs statements runs them
-// only if it is chosen.
-function lowerCases(l, e): Expr {
-    const ty = coreType(l, e.ty);
+// only if it is chosen, and so does one with several pieces.
+function lowerCases(l, e): Array {
     const parts = list();
-    let simple = true;
+    let simple = !inPieces(l.world, e.ty);
     let i = 0;
     while (i < len(e.args)) {
         const part = apart(l, e.args[i]);
@@ -343,19 +149,22 @@ function lowerCases(l, e): Expr {
         const args = list();
         i = 0;
         while (i < len(parts)) {
-            push(args, parts[i].value);
+            push(args, parts[i].values[0]);
             i = i + 1;
         }
-        return Expr(e.offset, "cases", ty, "", args);
+        return list(Expr(e.offset, "cases", coreType(l, e.ty), "", args));
     }
-    const id = fresh(l);
-    put(l, Expr(e.offset, "let", ty, id, list(emptyValue(e.offset, ty))));
+    // The test comes before the variables that it decides on.
+    const first = keep(l, parts[0].values[0]);
+    const targets = blanks(l, e.offset, e.ty);
     i = len(parts) - 1;
-    let chain = chosen(parts[i], ty, id);
+    let chain = chosen(l, parts[i], targets);
     while (i > 0) {
         i = i - 2;
         const test = parts[i];
-        const branchNode = Expr(e.offset, "if", "Unit", "", list(test.value, chosen(parts[i + 1], ty, id), chain));
+        let condition = test.values[0];
+        if (i == 0) { condition = first; }
+        const branchNode = Expr(e.offset, "if", "Unit", "", list(condition, chosen(l, parts[i + 1], targets), chain));
         chain = list();
         if (i > 0) {
             let j = 0;
@@ -367,51 +176,163 @@ function lowerCases(l, e): Expr {
         push(chain, branchNode);
     }
     putAll(l, chain);
-    return Expr(e.offset, "var", ty, id, list());
+    return targets;
 }
-function chosen(part, ty, id): Array {
+function chosen(l, part, targets): Array {
+    const outer = l.out;
     const lines = list();
-    let i = 0;
-    while (i < len(part.before)) {
-        push(lines, part.before[i]);
-        i = i + 1;
-    }
-    push(lines, Expr(part.value.offset, "assign", ty, id, list(part.value)));
+    l.out = lines;
+    putAll(l, part.before);
+    fill(l, targets, part.values);
+    l.out = outer;
     return lines;
 }
 function lowerLogic(l, e): Expr {
     const left = lowerExpr(l, e.args[0]);
     const right = apart(l, e.args[1]);
-    if (len(right.before) == 0) { return node2(e.offset, e.ty, e.value, left, right.value); }
+    if (len(right.before) == 0) { return node2(e.offset, e.ty, e.value, left, right.values[0]); }
     const id = fresh(l);
     put(l, Expr(e.offset, "let", "Bool", id, list(left)));
     const result = Expr(e.offset, "var", "Bool", id, list());
-    const more = chosen(right, "Bool", id);
+    const more = chosen(l, right, list(result));
     if (e.value == "&&") { put(l, Expr(e.offset, "if", "Unit", "", list(result, more, list()))); }
     else { put(l, Expr(e.offset, "if", "Unit", "", list(result, list(), more))); }
     return result;
 }
-function lowerLet(l, e): Expr {
-    const value = lowerExpr(l, e.args[0]);
-    const inner = apart(l, e.args[1]);
-    if (len(inner.before) == 0) { return Expr(e.offset, "letIn", coreType(l, e.ty), e.value, list(value, inner.value)); }
+function lowerLet(l, e): Array {
+    const values = lowerParts(l, e.args[0]);
+    const count = len(l.renamed);
+    if (!inPieces(l.world, e.args[0].ty) && !inPieces(l.world, e.ty)) {
+        const inner = apart(l, e.args[1]);
+        if (len(inner.before) == 0) {
+            return list(Expr(e.offset, "letIn", coreType(l, e.ty), e.value, list(values[0], inner.values[0])));
+        }
+    }
     // Its statements use the name, so it becomes a constant of its own.
-    const kept = keep(l, value);
-    push(l.renamed, Renamed(e.value, kept));
-    const result = lowerExpr(l, e.args[1]);
-    pop(l.renamed);
+    push(l.renamed, Renamed(e.value, keepAll(l, values)));
+    const result = keepAll(l, lowerParts(l, e.args[1]));
+    while (len(l.renamed) > count) { pop(l.renamed); }
     return result;
 }
+// a == b for two structs compares each piece.
+function lowerEqual(l, e): Expr {
+    let parts = lowerArgs(l, e.args);
+    if (!quietAll(parts)) { parts = keepAll(l, parts); }
+    const n = half(len(parts));
+    let same = node2(e.offset, "Bool", "==", parts[0], parts[n]);
+    let i = 1;
+    while (i < n) {
+        same = node2(e.offset, "Bool", "&&", same, node2(e.offset, "Bool", "==", parts[i], parts[n + i]));
+        i = i + 1;
+    }
+    if (e.value == "!=") { return Expr(e.offset, "unary", "Bool", "!", list(same)); }
+    return same;
+}
+// The pieces of a variable.
+function named(l, e): Array {
+    const other = find(l.renamed, e.value);
+    if (other != false) { return other.parts; }
+    const parts = pieces(l, e.ty);
+    const out = list();
+    let i = 0;
+    while (i < len(parts)) {
+        push(out, Expr(e.offset, "var", parts[i].ty, e.value + parts[i].name, e.args));
+        i = i + 1;
+    }
+    return out;
+}
+// In bodies[i].at.x the fields of structs form a path, here $at$x, which says
+// which pieces of bodies[i] are meant.
+record Path(root: Expr, name: string);
+function pathOf(l, e): Path {
+    let root = e;
+    let id = "";
+    while (root.kind == "field" && inPieces(l.world, root.args[0].ty)) {
+        id = "$" + root.value + id;
+        root = root.args[0];
+    }
+    return Path(root, id);
+}
+function onPath(id, path): boolean {
+    return path == "" || id == path || slice(id, 0, len(path) + 1) == path + "$";
+}
+function alongPath(parts, names, path): Array {
+    const out = list();
+    let i = 0;
+    while (i < len(parts)) {
+        if (onPath(names[i].name, path)) { push(out, parts[i]); }
+        i = i + 1;
+    }
+    return out;
+}
+// The pieces of a field. The other pieces of a struct count only if finding
+// them out can fail or does something.
+function fieldParts(l, e): Array {
+    const owner = e.args[0];
+    const out = list();
+    let i = 0;
+    if (inPieces(l.world, owner.ty)) {
+        const path = pathOf(l, e);
+        if (path.root.kind == "at" && listed(path.root.args[0].ty)) { return elementParts(l, path.root, path.name); }
+        let parts = lowerParts(l, path.root);
+        let whole = true;
+        while (i < len(parts)) {
+            whole = whole && harmless(parts[i]);
+            i = i + 1;
+        }
+        if (!whole) { parts = keepAll(l, parts); }
+        return alongPath(parts, pieces(l, path.root.ty), path.name);
+    }
+    let from = lowerExpr(l, owner);
+    const parts = pieces(l, e.ty);
+    if (len(parts) > 1) { from = keep(l, from); }
+    while (i < len(parts)) {
+        push(out, Expr(e.offset, "field", parts[i].ty, e.value + parts[i].name, list(from)));
+        i = i + 1;
+    }
+    return out;
+}
+// The pieces of a struct that a Result or a dynamic value holds as a record.
+function unboxed(l, e): Array {
+    const ty = coreType(l, e.ty);
+    const whole = keep(l, Expr(e.offset, e.kind, ty, e.value, list(lowerExpr(l, e.args[0]), e.args[1])));
+    const parts = pieces(l, e.ty);
+    const out = list();
+    let i = 0;
+    while (i < len(parts)) {
+        push(out, Expr(e.offset, "field", parts[i].ty, slice(parts[i].name, 1, len(parts[i].name)), list(whole)));
+        i = i + 1;
+    }
+    return out;
+}
 
+function lowerParts(l, e): Array {
+    const k = e.kind;
+    if (k == "var") { return named(l, e); }
+    if (k == "field") { return fieldParts(l, e); }
+    if (k == "cases") { return lowerCases(l, e); }
+    if (k == "match") { return lowerMatchValue(l, e); }
+    if (k == "letIn") { return lowerLet(l, e); }
+    if (k == "at" && listed(e.args[0].ty)) { return elementParts(l, e, ""); }
+    if (k == "array" && listed(e.ty)) { return listMade(l, e); }
+    if (k == "invoke" && e.ty != "Unit") { return received(l, e.offset, e.ty, lowerInvoke(l, e)); }
+    if (!inPieces(l.world, e.ty)) { return list(lowerExpr(l, e)); }
+    if (k == "call") { return lowerCallParts(l, e); }
+    if (k == "empty") { return blanks(l, e.offset, e.ty); }
+    return unboxed(l, e);
+}
+// e as one value. That of a struct is a record.
 function lowerExpr(l, e): Expr {
     const k = e.kind;
-    if (k == "var") {
-        const other = find(l.renamed, e.value);
-        if (other != false) { return other.value; }
-        return Expr(e.offset, k, coreType(l, e.ty), e.value, e.args);
-    }
     if (k == "literal" || k == "constant") { return e; }
+    if (inPieces(l.world, e.ty)) {
+        const id = coreType(l, e.ty);
+        return Expr(e.offset, "call", id, id, lowerParts(l, e));
+    }
+    if (contains(list("var", "field", "cases", "match", "letIn"), k)) { return lowerParts(l, e)[0]; }
+    if ((k == "at" && listed(e.args[0].ty)) || (k == "array" && listed(e.ty))) { return lowerParts(l, e)[0]; }
     if (k == "empty") { return Expr(e.offset, k, coreType(l, e.ty), e.value, e.args); }
+    if (k == "box") { return lowerExpr(l, e.args[0]); }
     if (k == "check") {
         const ty = coreType(l, e.args[1]);
         return Expr(e.offset, k, coreType(l, e.ty), e.value, list(lowerExpr(l, e.args[0]), ty));
@@ -419,11 +340,25 @@ function lowerExpr(l, e): Expr {
     if (k == "variant") { return lowerVariant(l, e); }
     if (k == "closure") { return lowerClosure(l, e); }
     if (k == "invoke") { return lowerInvoke(l, e); }
+    if (k == "call" && len(e.args) > 0 && listed(e.args[0].ty)) {
+        const own = lowerListCall(l, e);
+        if (own != false) { return own; }
+    }
+    if (k == "host" && e.value == "cut") { return lowerCut(l, e); }
     if (k == "call") { return Expr(e.offset, k, coreType(l, e.ty), plainName(e.value), lowerArgs(l, e.args)); }
-    if (k == "match") { return lowerMatchValue(l, e); }
-    if (k == "cases") { return lowerCases(l, e); }
-    if (k == "letIn") { return lowerLet(l, e); }
+    if (k == "array") {
+        // A dynamic Array holds a struct as a record.
+        const items = list();
+        let i = 0;
+        while (i < len(e.args)) {
+            if (inPieces(l.world, e.args[i].ty)) { push(items, Expr(e.offset, "box", "Any", "", list(e.args[i]))); }
+            else { push(items, e.args[i]); }
+            i = i + 1;
+        }
+        return Expr(e.offset, k, coreType(l, e.ty), "", lowerArgs(l, items));
+    }
     if (k == "binary" && (e.value == "&&" || e.value == "||")) { return lowerLogic(l, e); }
+    if (k == "binary" && inPieces(l.world, e.args[0].ty)) { return lowerEqual(l, e); }
     if (k == "enumIndex") { return lowerExpr(l, e.args[0]); }
     if (k == "enumAll") { return enumTable(l, e, element(e.ty), "all"); }
     if (k == "enumText") {
@@ -454,7 +389,7 @@ function lowerLoop(l, e) {
     const test = apart(l, a[0]);
     let steps = lowerLines(l, a[2]);
     l.steps = false;
-    if (len(steps) != len(a[2])) {
+    if (!plainSteps(steps)) {
         l.steps = a[2];
         steps = list();
     }
@@ -465,25 +400,34 @@ function lowerLoop(l, e) {
     }
     l.steps = outerSteps;
     if (len(test.before) == 0) {
-        put(l, Expr(e.offset, "while", "Unit", "", list(test.value, body, steps)));
+        put(l, Expr(e.offset, "while", "Unit", "", list(test.values[0], body, steps)));
         return;
     }
     const lines = test.before;
-    push(lines, Expr(e.offset, "if", "Unit", "", list(test.value, list(), list(Expr(e.offset, "break", "Unit", "", list())))));
+    push(lines, Expr(e.offset, "if", "Unit", "", list(test.values[0], list(), list(Expr(e.offset, "break", "Unit", "", list())))));
     push(lines, Expr(e.offset, "scope", "Unit", "", list(body)));
     const always = Expr(e.offset, "literal", "Bool", "true", list());
     put(l, Expr(e.offset, "while", "Unit", "", list(always, lines, steps)));
+}
+function plainSteps(steps): boolean {
+    let i = 0;
+    while (i < len(steps)) {
+        if (steps[i].kind != "assign" && steps[i].kind != "set") { return false; }
+        i = i + 1;
+    }
+    return true;
 }
 function lowerLine(l, e) {
     const k = e.kind;
     const a = e.args;
     const ty = coreType(l, e.ty);
     if (k == "while") { lowerLoop(l, e); }
-    else if (k == "match") { lowerMatch(l, e, ""); }
+    else if (k == "match") { lowerMatch(l, e, list()); }
     else if (k == "if") {
         const test = lowerExpr(l, a[0]);
         put(l, Expr(e.offset, k, ty, "", list(test, lowerLines(l, a[1]), lowerLines(l, a[2]))));
-    } else if (k == "for") {
+    } else if (k == "for" && listed(a[0].ty)) { lowerEach(l, e); }
+    else if (k == "for") {
         const items = lowerExpr(l, a[0]);
         const outerSteps = l.steps;
         l.steps = false;
@@ -493,103 +437,22 @@ function lowerLine(l, e) {
     else if (k == "break" || k == "continue") {
         if (k == "continue" && l.steps != false) { put(l, Expr(e.offset, "scope", "Unit", "", list(lowerLines(l, l.steps)))); }
         put(l, e);
-    } else if (k == "set") { put(l, Expr(e.offset, k, ty, e.value, list(a[0], lowerExpr(l, a[1])))); }
-    else { put(l, Expr(e.offset, k, ty, e.value, list(lowerExpr(l, a[0])))); }
-}
-// Contracts, guards and constants have no place for statements. One that
-// needs them becomes a function of its own.
-function lowerAlone(l, f, e, params): Expr {
-    const outer = l.out;
-    const lines = list();
-    l.out = lines;
-    const value = lowerExpr(l, e);
-    l.out = outer;
-    if (len(lines) == 0) { return value; }
-    push(lines, Expr(value.offset, "return", value.ty, "", list(value)));
-    const id = plainName(f.name) + "$when" + text(len(l.extras));
-    push(l.extras, Fn(f.path, value.offset, id, "function", params, value.ty, list(), list(), lines, list(), ""));
-    const args = list();
-    let i = 0;
-    while (i < len(params)) {
-        push(args, Expr(value.offset, "var", params[i].ty, params[i].name, list()));
-        i = i + 1;
-    }
-    return Expr(value.offset, "call", value.ty, id, args);
-}
-function lowerAll(l, f, items, params): Array {
-    const out = list();
-    let i = 0;
-    while (i < len(items)) {
-        push(out, lowerAlone(l, f, items[i], params));
-        i = i + 1;
-    }
-    return out;
-}
-function lowerFunction(l, f): Fn {
-    l.path = f.path;
-    l.serial = 0;
-    const params = list();
-    const ty = coreType(l, f.ty);
-    let i = 0;
-    while (i < len(f.params)) {
-        const param = f.params[i];
-        push(params, Binding(param.name, coreType(l, param.ty), param.writable));
-        i = i + 1;
-    }
-    if (f.kind == "record") { return Fn(f.path, f.offset, plainName(f.name), f.kind, params, ty, list(), list(), list(), list(), f.scan); }
-    const after = list();
-    i = 0;
-    while (i < len(params)) {
-        push(after, params[i]);
-        i = i + 1;
-    }
-    push(after, Binding("result", ty, false));
-    const pre = lowerAll(l, f, f.pre, params);
-    const post = lowerAll(l, f, f.post, after);
-    let body = list();
-    if (f.kind == "constant") {
-        const value = lowerAlone(l, f, f.body[0].args[0], list());
-        body = list(Expr(value.offset, "return", ty, "", list(value)));
-    } else { body = lowerLines(l, f.body); }
-    const alternatives = list();
-    i = 0;
-    while (i < len(f.alternatives)) {
-        const alt = f.alternatives[i];
-        push(alternatives, Alternative(alt.name, lowerAlone(l, f, alt.guard, params), lowerLines(l, alt.body)));
-        i = i + 1;
-    }
-    return Fn(f.path, f.offset, plainName(f.name), f.kind, params, ty, pre, post, body, alternatives, f.scan);
-}
-// Most programs, such as the compiler itself, have nothing to lower.
-function lowered(world, program): Program {
-    if (len(world.types) == 0) { return program; }
-    const l = Lower(world, list(), list(), false, 0, "", list());
-    const functions = list();
-    let high = false;
-    let i = 0;
-    while (i < len(world.types)) {
-        const def = world.types[i];
-        high = high || def.made || def.kind == "enum";
-        if (!openType(def.name)) {
-            const id = plainName(def.name);
-            if (def.kind == "record" && def.made) {
-                push(functions, lowerFunction(l, Fn(def.path, 0, id, "record", def.members, id, list(), list(), list(), list(), "")));
-            } else if (def.kind != "record" && !plainEnum(def)) {
-                push(functions, Fn(def.path, 0, id, "record", enumLayout(l, def), id, list(), list(), list(), list(), "enum"));
-            }
+    } else if (k == "set" || k == "assign" || k == "store") { lowerStore(l, e); }
+    else if (k == "return") { lowerReturn(l, e); }
+    else if (k == "const" || k == "let") {
+        const values = lowerParts(l, a[0]);
+        const parts = pieces(l, e.ty);
+        let i = 0;
+        while (i < len(parts)) {
+            put(l, Expr(e.offset, k, parts[i].ty, e.value + parts[i].name, list(values[i])));
+            i = i + 1;
         }
-        i = i + 1;
-    }
-    if (!high) { return program; }
-    i = 0;
-    while (i < len(program.functions)) {
-        push(functions, lowerFunction(l, program.functions[i]));
-        i = i + 1;
-    }
-    i = 0;
-    while (i < len(l.extras)) {
-        push(functions, l.extras[i]);
-        i = i + 1;
-    }
-    return Program(functions, program.exports, program.entry);
+    } else if (inPieces(l.world, a[0].ty)) {
+        const values = lowerParts(l, a[0]);
+        let i = 0;
+        while (i < len(values)) {
+            if (!stable(values[i])) { put(l, Expr(e.offset, "eval", values[i].ty, "", list(values[i]))); }
+            i = i + 1;
+        }
+    } else { put(l, Expr(e.offset, k, ty, e.value, list(lowerExpr(l, a[0])))); }
 }

@@ -72,6 +72,15 @@ function $word(xs, i) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length) $outside(i);
     return xs[i];
 }
+// A List of numbers or references is a plain array that only compiled code
+// holds. A struct is returned as its first piece with the rest in slots.
+function $list() { return []; }
+function $append(xs, value) { xs.push(value); }
+function $cut(xs, size) {
+    if ($Handle.is(xs)) xs = $store(xs);
+    if (size < xs.length) xs.length = size;
+}
+const $numbers = new Float64Array(256), $others = [];
 function $setWord(xs, i, value) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length) am_fail("index out of bounds: " + i);
     xs[i] = value;
@@ -83,6 +92,10 @@ function $badIndex(i) {
     $uint($int(i), "buffer index");
     $outside(i);
 }
+function $badValue(i, value, where) {
+    $uint($int(i), "buffer index");
+    $real(value, where);
+}
 function $wordAt(xs, i) {
     if (!(i >= 0 && i < xs.length)) $badIndex(i);
     return xs[i];
@@ -90,6 +103,10 @@ function $wordAt(xs, i) {
 function $setWordAt(xs, i, value) {
     if (!(i >= 0 && i < xs.length)) $badIndex(i);
     xs[i] = value;
+}
+function $real(value, where) {
+    if (!Number.isFinite(value)) am_fail(where + " expected number");
+    return value;
 }
 function $uint(value, where) {
     if (!Number.isSafeInteger(value) || value < 0) am_fail(where + " expected uint");
@@ -116,7 +133,7 @@ function $check(x, ty, where) {
         case "Z": if (Number.isSafeInteger(x)) return x; break;
         case "String": if (typeof x === "string") return x; break;
         case "Bool": if (typeof x === "boolean") return x; break;
-        case "List": if (Array.isArray(x)) return x; break;
+        case "List": case "Vec": case "NumBuffer": if (Array.isArray(x)) return x; break;
         case "Unit": if (x === undefined) return x; break;
         default: if ($Record.has(x) && x.$type === ty) return x;
     }

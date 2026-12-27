@@ -15,9 +15,10 @@ record Link(name: string, target: string);
 record Source(path: string, text: string, tokens: Array);
 record Home(let prefix: string, defs: Array, uses: Array, files: Array, let exports: Array);
 // root is the path of the program. Modules in folders are found from there.
+// high says that the program has something only the lowering pass knows.
 // templates are the generic declarations and instances the functions that
 // calls asked them for.
-record World(homes: Array, types: Array, templates: Array, instances: Array, root: string);
+record World(homes: Array, types: Array, templates: Array, instances: Array, root: string, let high: boolean);
 // What a function value written inside another function can see of it.
 record Frame(locals: Array, captures: Array, up: Any);
 // scratch holds the bindings an algorithm body allocated itself, by identity.

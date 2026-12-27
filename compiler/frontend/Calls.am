@@ -36,18 +36,20 @@ function callWith(p, start, id, def, target, first, want): Expr {
     if (def != false && def.kind == "template") { return genericCall(p, start, def.origin, list(), first, want, handled); }
     if (def != false && def.kind == "test") { complain(p, start, "test blocks are not callable"); }
     // The first pass has not declared later functions yet. The checking pass has.
-    if (p.pure && p.checking && !pureCall(target) && !(def != false && def.kind == "algorithm")) {
+    if (p.pure && p.checking && !pureCall(target) && !(def != false && (def.kind == "algorithm" || (def.kind == "struct" && inPieces(p.world, def.ty))))) {
         complain(p, start, "algorithm or contract cannot call " + id);
     }
     let params = list();
     if (def != false) { params = def.params; }
-    const args = arguments(p, params, first, id);
     const own = def != false && def.kind == "builtin";
-    if (own && len(args) == 1 && (id == "text" || id == "print")) {
-        const shown = shownEnum(p, args[0]);
+    const args = arguments(p, params, first, id);
+    if (own && p.checking && len(args) == 1 && showing(id)) {
+        const shown = shownValue(p, args[0], id);
+        if (id != "print" && shown != args[0]) { return shown; }
         pop(args);
         push(args, shown);
     }
+    if (own && len(args) > 0 && listed(args[0].ty) && listBuiltin(id)) { return listCall(p, start, id, args); }
     let ty = "Any";
     if (def != false) {
         if (!(own && id == "list")) { countArguments(p, start, id, len(params), len(args)); }
@@ -69,10 +71,12 @@ function countArguments(p, start, id, wanted, got) {
         complain(p, start, id + " expects " + text(wanted) + " arguments, got " + text(got));
     }
 }
-function arguments(p, params, first, id): Array {
+function arguments(p, declared, first, id): Array {
     const args = list();
+    let params = declared;
     let i = 0;
     while (i < len(first)) {
+        params = listParams(params, first[i], id, i);
         push(args, argument(p, params, i, first[i], id));
         i = i + 1;
     }
@@ -81,7 +85,9 @@ function arguments(p, params, first, id): Array {
     while (more) {
         const n = len(args);
         if (n < len(params)) { p.expected = params[n].ty; }
-        push(args, argument(p, params, n, expression(p, 1), id));
+        const value = expression(p, 1);
+        params = listParams(params, value, id, n);
+        push(args, argument(p, params, n, value, id));
         more = eat(p, ",");
         if (!more) { expect(p, ")"); }
     }
@@ -89,6 +95,10 @@ function arguments(p, params, first, id): Array {
 }
 function argument(p, params, n, value, id): Expr {
     if (n >= len(params)) { return value; }
+    if (params[n].ty == "Any" && inPieces(p.world, value.ty) && !showing(id) && id != "len" && !(listed(value.ty) && listBuiltin(id))) {
+        // One value that stands for all fields. See Lower.am.
+        return Expr(value.offset, "box", "Any", "", list(value));
+    }
     return checked(p, value, params[n].ty, id + "." + params[n].name);
 }
 
@@ -239,7 +249,7 @@ function genericCall(p, start, template, types, first, want, handled): Expr {
     const known = givenTypes(p, template, types);
     const args = inferred(p, start, template, sig, first, known, want);
     const found = settledTypes(template, known);
-    if (template.kind == "record") {
+    if (template.kind != "function") {
         const made = madeType(p, template, found).name;
         return Expr(start, "call", made, made, args);
     }
@@ -260,7 +270,7 @@ function methodCall(p, value, key, start): Expr {
     const def = find(p.world.types, value.ty);
     if (def != false) {
         const field = find(def.members, key);
-        if (def.kind == "record" && field != false) {
+        if ((def.kind == "record" || def.kind == "struct") && field != false) {
             p.subject = handled;
             return invoke(p, Expr(value.offset, "field", field.ty, key, list(value)));
         }

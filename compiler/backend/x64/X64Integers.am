@@ -52,6 +52,22 @@ function xLoopPair(c, plan, args, slow, exactLeft, exactRight) {
     push(c.lines, "4889c158"); // mov rcx,rax / pop rax
     return 0;
 }
+// The address of a slot in rcx.
+function xReturned(c, index) {
+    push(c.lines, "488d0d"); // lea rcx,[rip+rt_slots]
+    push(c.lines, "@rt_slots");
+    push(c.lines, "4881c1"); // add rcx,imm32
+    push(c.lines, "#" + text(digitsOf(index) * 8));
+}
+function digitsOf(value): int {
+    let n = 0;
+    let i = 0;
+    while (i < len(value)) {
+        n = n * 10 + digitValue(value[i]);
+        i = i + 1;
+    }
+    return n;
+}
 function xLoopValue(c, plan, e, slow) { xLoopInteger(c, plan, e, slow, true); }
 function xLoopInteger(c, plan, e, slow, exact) {
     const op = e.value;
@@ -64,7 +80,11 @@ function xLoopInteger(c, plan, e, slow, exact) {
         }
         push(c.lines, "66480f6ec0f2480f2cc0"); // movq xmm0,rax / cvttsd2si rax,xmm0
     } else if (loopNamed(e)) { xGet(c, plan, loopOwner(e)); }
-    else if (e.kind == "letIn") {
+    else if (e.kind == "slot") {
+        xReturned(c, op);
+        push(c.lines, "488b014883f801"); // mov rax,[rcx] / cmp rax,1
+        xJump(c, "0f80", slow); // negative zero
+    } else if (e.kind == "letIn") {
         xLoopLet(c, plan, e, slow);
         xLoopInteger(c, plan, e.args[1], slow, exact);
     } else if (e.kind == "call" && op == "len") { xWord(c, "488b85", xViewSlot(plan, e.args[0]) + 1); }

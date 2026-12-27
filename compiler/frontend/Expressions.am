@@ -63,13 +63,19 @@ function sharedType(p, yes, no): string {
     return ty;
 }
 
-function bracket(p): Expr {
+function bracket(p, want): Expr {
     const start = previous(p);
     if (eat(p, "]")) { return Expr(start, "array", "List", "", list()); }
+    let item = "Any";
+    if (typedList(want) || listed(want)) { item = element(want); }
+    p.expected = item;
     const first = expression(p, 1);
     if (!eat(p, "->")) {
         const items = list(first);
-        while (eat(p, ",")) { push(items, expression(p, 1)); }
+        while (eat(p, ",") && peek(p) != "]") {
+            p.expected = item;
+            push(items, expression(p, 1));
+        }
         expect(p, "]");
         return Expr(start, "array", "List", "", items);
     }
@@ -100,7 +106,7 @@ function primary(p): Expr {
         expect(p, ")");
         return value;
     }
-    if (eat(p, "[")) { return bracket(p); }
+    if (eat(p, "[")) { return bracket(p, want); }
     if (eat(p, "!")) {
         return Expr(start, "unary", "Bool", "!", list(checked(p, expression(p, 11), "Bool", "!")));
     }
@@ -109,6 +115,8 @@ function primary(p): Expr {
     }
     if (eat(p, "-")) {
         const operand = expression(p, 11);
+        const own = operatorCall(p, operand, "-", list(operand));
+        if (own != false) { return own; }
         if (integer(operand.ty)) { return Expr(start, "unary", "Z", "-", list(operand)); }
         return Expr(start, "unary", "Number", "-", list(checked(p, operand, "Number", "-")));
     }
@@ -164,6 +172,13 @@ function nameValue(p, start, want): Expr {
 }
 function declaredValue(p, start, id, want): Expr {
     const def = find(p.defs, id);
+    if (id == "List" && def == false && peek(p) == "<") {
+        const ty = listType(p);
+        expect(p, "(");
+        expect(p, ")");
+        raised(p);
+        return Expr(start, "array", ty, "", list());
+    }
     const generic = templateNamed(p, id);
     if (generic != false) {
         let types = list();
@@ -208,6 +223,9 @@ function atom(p): Expr {
             if (value.ty == "IntBuffer") {
                 const index = checked(p, offset, "N", "buffer index");
                 value = Expr(value.offset, "host", "Z", "intAt", list(value, index));
+            } else if (listed(value.ty)) {
+                const index = checked(p, offset, "N", "buffer index");
+                value = Expr(value.offset, "at", element(value.ty), "", list(value, index));
             } else {
                 const index = checked(p, offset, "Number", "index");
                 if (p.checking && !typedList(value.ty) && !contains(list("String", "List", "Any"), value.ty)) {

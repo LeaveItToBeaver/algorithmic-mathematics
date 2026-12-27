@@ -2,12 +2,65 @@
 
 Usage: python3 tests/fuzz-regions.py SDK/am FIRST_SEED END_SEED OUTPUT_DIR
 Each seed is one source file with 25 programs. Failing seeds stay in OUTPUT_DIR.
+A mistake in the lowering pass gives both targets the same wrong answer. So Node
+also runs each program with its struct written as an immutable record, which the
+compiler never splits into fields. The answers must be the same.
 """
 import random, subprocess, sys, os, collections, concurrent.futures as cf
 SDK=sys.argv[1]; AM=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..','am.cjs'); OUT=sys.argv[4]
 M=9007199254740991
 class G:
-    def __init__(s,r): s.r=r; s.n=0; s.ctr=[]; s.depth=0; s.calls=[]; s.writers=[]; s.reals=[]; s.flags=[]; s.bufs=['a','b','p.f']; s.pure=False; s.texts=['s0','s1']; s.jumps=[]
+    def __init__(s,r): s.r=r; s.n=0; s.ctr=[]; s.depth=0; s.calls=[]; s.writers=[]; s.reals=[]; s.flags=[]; s.bufs=['a','b','p.f']; s.pure=False; s.texts=['s0','s1']; s.jumps=[]; s.whole=False; s.focus=False
+    # A field of a struct changes in place, and one of a record with the record.
+    def part(s,p,place,f,op,e):
+        if not s.whole: return ['%s%s.%s %s %s;'%(p,place,f,op,e)]
+        new=e if op=='=' else '%s.%s %s %s'%(place,f,op[0],e)
+        return ['%s%s = Vec2(%s);'%(p,place,'%s, %s.y'%(new,place) if f=='x' else '%s.x, %s'%(place,new))]
+    def alike(s,a,b,op): return '%s %s %s'%(a,op,b) if not s.whole else ('' if op=='==' else '!')+'alike(%s, %s)'%(a,b)
+    # Structs, lists of numbers, structs and booleans, and enums with data. The
+    # function tame keeps numbers finite, because fields and lists need that.
+    # An index of a list, nearly always one that exists.
+    def spot(s,name):
+        r=s.r;k=r.random()
+        if k<.45 and s.ctr: return '%s %% len(%s)'%(r.choice(s.ctr),name)
+        if k<.6: return 'abs(%s) %% len(%s)'%(r.choice(s.outer),name)
+        if k<.75: return 'len(%s) - 1'%name
+        if k<.95: return r.choice(['0','1','2','3'])
+        return s.idx()
+    def cell(s,*names):
+        name=s.r.choice(names); return '%s[%s]'%(name,s.spot(name))
+    def vec(s,d=0):
+        r=s.r;k=r.random()
+        if d>1 or k<.35: return r.choice(['v','v','pj.at','pk.at',s.cell('vs'),s.cell('pk.vs')])
+        if k<.5: return 'Vec2(tame(%s), tame(%s))'%(s.re(2),s.re(2))
+        if k<.65: return '(%s %s %s)'%(s.vec(d+1),r.choice('+-'),s.vec(d+1))
+        if k<.75: return '(%s * tame(%s))'%(s.vec(d+1),s.re(2))
+        if k<.85: return '%s(%s)'%(r.choice(['turn','calm']),s.vec(d+1))
+        if k<.93: return 'bend(%s, %s)'%(s.vec(d+1),s.ex(2))
+        return '(%s ? %s : %s)'%(s.cond(1),s.vec(d+1),s.vec(d+1))
+    def item(s):
+        r=s.r
+        return r.choice(['Item.None','Item.Count(%s)'%s.ex(1),'Item.Spot(%s, tame(%s))'%(s.vec(1),s.re(1)),'Item.Both(%s, %s, %s)'%(s.ex(2),s.cond(1),s.vec(1))])
+    def lists(s,p):
+        r=s.r;k=r.random(); vs=r.choice(['vs','vs','pk.vs']); rs=r.choice(['rs','rs','ra']); op=r.choice(['=','+=','-=','*='])
+        if k<.1: return ['%s%s %s tame(%s);'%(p,s.cell(rs),r.choice(['=','=','+=']),s.re(1))]
+        if k<.18: return ['%spush(%s, tame(%s));'%(p,rs,s.re(1))]
+        if k<.26: return ['%sif (len(%s) > %d) { z = pop(%s); }'%(p,rs,r.choice([5,5,5,5,0]),rs)]
+        if k<.36: return s.part(p,s.cell(vs),r.choice('xy'),op,'0.5' if op=='*=' else 'tame(%s)'%s.re(1))
+        if k<.38: return ['%s%s = Vec2(renew(pk, %s), 1);'%(p,s.cell('pk.vs','pk.vs','vs'),s.ex(2))]
+        if k<.39: return ['%spush(pk.vs, Vec2(1, renew(pk, %s)));'%(p,s.ex(2))]
+        if k<.46: return ['%s%s %s %s;'%(p,s.cell(vs),r.choice(['=','=','+=','-=']),s.vec())]
+        if k<.52: return ['%spush(%s, %s);'%(p,vs,s.vec())]
+        if k<.57: return ['%sif (len(%s) > 5) { v = pop(%s); }'%(p,vs,vs)]
+        if k<.65: return ['%sv %s %s;'%(p,r.choice(['=','=','+=','-=']),s.vec())]
+        if k<.7: return s.part(p,r.choice(['v','v','pj.at','pk.at']),r.choice('xy'),r.choice(['=','=','+=']),'tame(%s)'%s.re(1))
+        if k<.75: return ['%s%s %s %s;'%(p,r.choice(['pj.at','pk.at']),r.choice(['=','+=']),s.vec())]
+        if k<.8: return ['%s%s = %s;'%(p,r.choice([s.cell('fl'),'g']),r.choice([s.cond(1),s.cell('fl')]))]
+        if k<.83: return ['%spush(fl, %s);'%(p,s.cond(1))]
+        if k<.9: return ['%s%s = %s;'%(p,r.choice(['it',s.cell('its')]),r.choice([s.item(),s.cell('its')]))]
+        at=r.choice(['it',s.cell('its')])
+        if k<.95: return ['%s%s = match (%s) { None => %s, Count(k1) => k1 %% 7, Spot(k2, k3) => floor(tame(k2.x + k3)) == 1 ? 1 : 0, Both(k1, k4, k2) => k4 ? k1 : %s };'%(p,r.choice(s.outer),at,s.ex(1),s.ex(1))]
+        return ['%smatch (%s) { Count(k1) { x = k1; } Spot(k2, k3) { v += k2 * k3; } else { %s } }'%(p,at,s.lists('')[0])]
     def lit(s):
         r=s.r
         return str(r.choice([0,1,2,3,5,7,10,64]) if r.random()<.93 else r.choice([97,1000003,4294967295,2147483648,1073741824,9007199254740991]))
@@ -58,6 +111,7 @@ class G:
         return '%s(%s)'%(n,', '.join(arg(p) for p in ps))
     def re(s,d=0):
         r=s.r;k=r.random()
+        if not s.pure and r.random()<.12: return r.choice(['v.x','v.y','pj.at.x',s.cell('rs','ra'),s.cell('rs','ra'),s.cell('vs')+'.y',s.cell('pk.vs')+'.x','dot(v, %s)'%s.cell('vs'),'bend(v, %s).x'%s.rd()])
         if d>2 or k<.3: return r.choice(['0.5','1.25','3.0','1000000.5','0.0','NaN','inf']+(['z','z','z'] if 'z' in s.reals else [])+s.reals)
         if k<.45: return s.ex(d+1)
         if k<.55: return '%s(%s)'%(r.choice(['abs','floor','sqrt']),s.re(d+1))
@@ -199,6 +253,7 @@ class G:
         if d<2 and k<.4: return '!(%s)'%s.cond(d+1)
         if not s.pure and r.random()<.2: return s.textual()
         if r.random()<.12 and s.calls: return s.call(1,'boolean')
+        if not s.pure and r.random()<.06: return r.choice([s.cell('fl'),s.alike('v',s.cell('vs'),'=='),s.alike('v','pj.at','!='),'len(rs) > len(vs)'])
         if r.random()<.1 and s.flags: return r.choice(s.flags+([] if s.pure else ['m.b','n.b']))
         if r.random()<.12: return '%s %s %s'%(s.re(1),r.choice(['<','<=','>','>=','==','!=']),s.re(1))
         a,b=s.ex(1),s.ex(1)
@@ -211,6 +266,7 @@ class G:
         # continue would skip the last line of a while loop, which counts.
         if s.jumps and r.random()<.07: return ['%sif (%s) { %s%s; }'%(p,s.cond(),'%s = %s; '%(r.choice(s.outer),s.ex(1)) if r.random()<.4 else '',r.choice(['break']+(['continue']*2 if s.jumps[-1] else [])))]
         if r.random()<.03: return [p+'{']+s.block(ind+1,2)+[p+'}']
+        if not s.pure and r.random()<(.65 if s.focus else .18): return s.lists(p)
         if not s.pure and r.random()<.14: return [p+s.write()]
         if not s.pure and r.random()<.12:
             a=r.choice(['m','n'])
@@ -275,7 +331,7 @@ class G:
         s.depth-=1
         return out
     def fn(s,k):
-        s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z','m.r','n.r']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2; s.texts=['s0','s1','t','t2']
+        s.focus=s.r.random()<.5; s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z','m.r','n.r']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2; s.texts=['s0','s1','t','t2']
         r=s.r
         val=(lambda: r.randint(-9,30)) if r.random()<.8 else lambda: r.choice([0,1,-1,2,-3,7,12,-40,M,-M,M-1,3037000499,-94906267,1<<31])
         vals=lambda n:'['+', '.join(str(val()) for _ in range(n))+']'
@@ -284,7 +340,13 @@ class G:
         o+=['    const b = %s;'%r.choice(['a','Arrays.filled(5, 1)','Arrays.filled(4, -2)']),'    const o = Arrays.ints();','    const al = %s;'%r.choice(['a','b','o','Arrays.ints()'])]
         o+=['    const m = Body(%d, %s, true, 3, 5); const n = %s;'%(val(),r.choice(['0.5','-4.0']),r.choice(['m','Body(2, 0.25, false, 0, 7)']))]
         o+=['    const p = P(%s, %d);'%(r.choice(['a','b','Arrays.filled(4, 3)']),val()),'    const xs: Array<int> = %s;'%vals(r.choice([3,4,5]))]
+        num=lambda: r.choice(['0.5','2','-1.25','0','1000.5','-0.0'])
+        two=lambda: 'Vec2(%s, %s)'%(num(),num())
+        o+=['    let v = %s; const rs: List<number> = [%s]; const ra = %s; const vs: List<Vec2> = [%s];'%(two(),', '.join(num() for _ in range(7)),r.choice(['rs','slice(rs, 0, 9)']),', '.join(two() for _ in range(7)))]
+        o+=['    const fl: List<boolean> = [true, false, false, true, true, false, true]; const pk = Pack(%s, %s); const pj = %s;'%(two(),r.choice(['vs','slice(vs, 0, 9)']),r.choice(['pk','Pack(%s, vs)'%two()]))]
+        o+=['    let it = Item.Count(%d); const its: List<Item> = [Item.None, Item.Count(2), Item.Spot(v, 0.5), Item.Both(%d, true, Vec2(1, 2)), Item.None, it];'%(val(),val())]
         for _ in range(r.randint(1,2)): o+=s.loop(1,False)
+        o+=['    print(v); print(rs); print(ra); print(vs); print(fl); print(pk); print(pj); print(it); print(its); print(1 / v.x); for (const d0 of vs) { print(1 / d0.y); }']
         o+=['    print(x); print(1 / x); print(y); print(1 / y); print(u); print(1 / u); print(z); print(1 / z); print(g); print(quote(c)); print(quote(d)); print(quote(s0)); print(quote(s1)); print(quote(t)); print(quote(t2)); print(encode(Arrays.toStrings(w)));','    for (const e of list(m, n)) { print(e.h); print(1 / e.h); print(e.r); print(e.b); print(e.u); }']
         for b in ['a','b','o','p.f']: 
             o+=['    { ' if 0 else '    show(%s);'%b]
@@ -310,9 +372,39 @@ function mark(b: IntBuffer, s: string, t: string): int {
 FIELDS='''function hit(m: Body, by: int): void { m.h += by; }
 function both(m: Body, i: int): int { return m.h * 2 - m.k + i; }
 '''
-def prog(seed,n):
-    r=random.Random(seed); g=G(r)
-    s='import std.Arrays\nimport std.Text\n'+TEXT+FIELDS+'record P(f: IntBuffer, w: int);\nrecord Body(let h: int, let r: number, let b: boolean, let u: uint, k: int);\nfunction show(z: IntBuffer): void { print(encode(Arrays.toInts(z))); for (const q of Arrays.toInts(z)) { if (q == 0) { print(1 / q); } } }\n'
+LISTS='''struct Vec2(x: number, y: number);
+function alike(a: Vec2, b: Vec2): boolean { return a.x == b.x && a.y == b.y; }
+record Pack(let at: Vec2, let vs: List<Vec2>);
+enum Item { None, Count(n: int), Spot(at: Vec2, r: number), Both(n: int, b: boolean, at: Vec2) }
+operator +(a: Vec2, b: Vec2): Vec2 { return Vec2(tame(a.x + b.x), tame(a.y + b.y)); }
+operator -(a: Vec2, b: Vec2): Vec2 { return Vec2(tame(a.x - b.x), tame(a.y - b.y)); }
+operator *(a: Vec2, k: number): Vec2 { return Vec2(tame(a.x * k), tame(a.y * k)); }
+function tame(x: number): number { return x > -1000000 && x < 1000000 ? x : 1; }
+function dot(a: Vec2, b: Vec2): number { return tame(a.x * b.x + a.y * b.y); }
+function turn(a: Vec2): Vec2 { return Vec2(-a.y, a.x); }
+function calm(a: Vec2): Vec2 {
+    const n = sqrt(dot(a, a));
+    if (!(n > 1)) { return a; }
+    return a * (1 / n);
+}
+function bend(a: Vec2, k: int): Vec2 {
+    let out = a;
+    for (let i = 0; i < abs(k) % 4; i += 1) {
+        out = turn(out) + a * 0.5;
+        if (out.x > 50) { return calm(turn(out)); }
+    }
+    return Vec2(out.y, tame(out.x));
+}
+'''
+LISTS+='''// Replaces a list while the statement that called this may be using it.
+function renew(p: Pack, k: int): int {
+    if (k % 3 == 0) { p.vs = slice(p.vs, 0, 5); push(p.vs, p.at); push(p.vs, p.at); }
+    return k % 5;
+}
+'''
+def prog(seed,n,whole=False):
+    r=random.Random(seed); g=G(r); g.whole=whole
+    s='import std.Arrays\nimport std.Text\n'+TEXT+FIELDS+(LISTS.replace('struct Vec2','record Vec2') if whole else LISTS)+'record P(f: IntBuffer, w: int);\nrecord Body(let h: int, let r: number, let b: boolean, let u: uint, k: int);\nfunction show(z: IntBuffer): void { print(encode(Arrays.toInts(z))); for (const q of Arrays.toInts(z)) { if (q == 0) { print(1 / q); } } }\n'
     s+='function whole(v: number): int { return v; }\n'
     s+='\n'.join(g.helper(k) for k in range(7))+'\n'
     s+='\n'.join(g.writer(k) for k in range(6))+'\n'
@@ -328,10 +420,11 @@ def norm(e):
     return e
 def case(seed,n=25):
     d=OUT; os.makedirs(d,exist_ok=True)
-    f=f'{d}/{seed}.am'; open(f,'w').write(prog(seed,n))
-    for x in (f'{d}/{seed}.cjs',f'{d}/{seed}.bin'):
+    f=f'{d}/{seed}.am'; open(f,'w').write(prog(seed,n)); w=f'{d}/{seed}-whole.am'; open(w,'w').write(prog(seed,n,True))
+    for x in (f'{d}/{seed}.cjs',f'{d}/{seed}-whole.cjs',f'{d}/{seed}.bin'):
         if os.path.exists(x): os.remove(x)
-    a=sh(['node',AM,'build',f,f'{d}/{seed}.cjs']); b=sh([SDK,'build',f,f'{d}/{seed}.bin'])
+    a=sh(['node',AM,'build',f,f'{d}/{seed}.cjs']); b=sh([SDK,'build',f,f'{d}/{seed}.bin']); t=sh(['node',AM,'build',w,f'{d}/{seed}-whole.cjs'])
+    if t[0]: return collections.Counter({'build-fail-whole':1}),[(seed,'build',t[2][-300:],'')]
     c=collections.Counter(); bad=[]
     if a[0] or b[0]:
         return collections.Counter({'build-fail-node' if a[0] else 'build-fail-native-only':1}),[(seed,'build',a[2][-300:],b[2][-300:])]
@@ -339,10 +432,12 @@ def case(seed,n=25):
     for k in range(n):
         x=sh(['node',f'{d}/{seed}.cjs',str(k)]); y=sh([f'{d}/{seed}.bin',str(k)])
         c['ok' if x[0]==0 else 'err']+=1
+        z=sh(['node',f'{d}/{seed}-whole.cjs',str(k)])
+        if x[:2]!=z[:2]: bad.append((seed,k,'struct',x,'record',z)); c['LOWERING MISMATCH']+=1
         if x[0]!=y[0] or x[1]!=y[1]: bad.append((seed,k,x,y)); c['MISMATCH']+=1
         elif norm(x[2])!=norm(y[2]): c['same failure, different message']+=1
     if not bad:
-        for ext in ('am','cjs','bin'): os.remove(f'{d}/{seed}.{ext}')
+        for end in ('.am','.cjs','.bin','-whole.am','-whole.cjs'): os.remove(f'{d}/{seed}{end}')
     return c,bad
 if __name__=='__main__':
     a,b=int(sys.argv[2]),int(sys.argv[3]); T=collections.Counter(); B=[]

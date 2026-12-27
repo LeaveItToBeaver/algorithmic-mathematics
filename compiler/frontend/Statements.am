@@ -31,14 +31,15 @@ function bufferWrite(p, start, target): Block {
     if (p.pure && !(target.kind == "host" && target.value == "intAt" && scratch(p, target.args[0]))) {
         error(p, "an algorithm can only write to a scratch buffer it allocated");
     }
+    if (p.checking && (target.kind != "host" || target.value != "intAt" || !bufferOwner(p, target.args[0]))) {
+        const write = placeWrite(p, start, target);
+        expect(p, ";");
+        return Block(list(write), false);
+    }
     const op = takeAssignment(p);
     const value = expression(p, 1);
     expect(p, ";");
     if (!p.checking) { return single(start, "eval", value.ty, "", list(value), false); }
-    if (target.kind != "host" || target.value != "intAt" || !bufferOwner(p, target.args[0])) {
-        complain(p, start,
-            "indexed assignment requires an IntBuffer variable or read-only field of one (typed arrays are immutable)");
-    }
     const buffer = target.args[0];
     const index = target.args[1];
     let slot = index;
@@ -53,6 +54,35 @@ function bufferWrite(p, start, target): Block {
     return single(start, "eval", "Unit", "", list(write), false);
 }
 function compoundOf(op): string { return slice(op, 0, len(op) - 1); }
+// A write to any other place: a field of a struct, or an element or field at the
+// end of a longer path, such as w.bodies[i].at.x += 1. What leads to the place
+// is evaluated once. $old stands for the value before a compound assignment.
+function placeWrite(p, start, target): Expr {
+    raised(p);
+    writable(p, start, target);
+    const op = takeAssignment(p);
+    p.expected = target.ty;
+    let value = expression(p, 1);
+    if (op != "=") { value = binary(p, Expr(start, "var", target.ty, "$old", list()), compoundOf(op), value); }
+    return Expr(start, "store", target.ty, "", list(target, checked(p, value, target.ty, "assignment")));
+}
+function writable(p, start, e) {
+    if (e.kind == "var") {
+        if (!lookup(p, e.value).writable) { complain(p, start, "immutable binding " + e.value + " (use let)"); }
+        return;
+    }
+    if (e.kind == "field") {
+        const owner = e.args[0];
+        const def = find(p.world.types, owner.ty);
+        if (def == false) { complain(p, start, "cannot assign to a field of a value of unknown type"); }
+        if (def.kind == "struct") { writable(p, start, owner); }
+        else if (!find(def.members, e.value).writable) { complain(p, start, "read-only field " + typeName(owner.ty) + "." + e.value); }
+        return;
+    }
+    if (e.kind == "host" || (e.kind == "at" && listed(e.args[0].ty))) { return; }
+    if (e.kind == "at") { complain(p, start, "indexed assignment requires a List or an IntBuffer (typed arrays are immutable)"); }
+    complain(p, start, "this would change a copy. Assign to a variable, a field or an element");
+}
 // name = value or name.field = value, plain or compound.
 function assignment(p, start): Expr {
     const id = name(p);
@@ -60,6 +90,11 @@ function assignment(p, start): Expr {
     if (eat(p, ".")) {
         if (p.pure) { error(p, "algorithm cannot mutate a field"); }
         const key = name(p);
+        const def = find(p.world.types, local.ty);
+        if (def != false && def.kind == "struct") {
+            const owner = Expr(start, "var", local.ty, id, list());
+            return placeWrite(p, start, Expr(start, "field", fieldType(p, local.ty, key, false), key, list(owner)));
+        }
         const ty = fieldType(p, local.ty, key, true);
         const op = takeAssignment(p);
         p.expected = ty;
@@ -138,10 +173,11 @@ function statement(p): Block {
         expect(p, "of");
         const items = expression(p, 1);
         expect(p, ")");
-        if (p.checking && !typedList(items.ty) && !contains(list("String", "List", "Any"), items.ty)) {
+        if (p.checking && !typedList(items.ty) && !listed(items.ty) && !contains(list("String", "List", "Any"), items.ty)) {
             error(p, "expected List or String in for loop");
         }
         const ty = element(items.ty);
+        if (listed(items.ty)) { raised(p); }
         bind(p, id, ty, false);
         const body = loopBody(p);
         pop(p.locals);
@@ -187,8 +223,9 @@ function statement(p): Block {
         return Block(list(change), false);
     }
     const value = expression(p, 1);
-    if (p.tokens[p.pos - 1].raw == "]" && assignmentAt(p, p.pos) != "") {
-        return bufferWrite(p, start, value);
+    if (assignmentAt(p, p.pos) != "") {
+        const last = p.tokens[p.pos - 1].raw;
+        if (last == "]" || (p.checking && value.kind == "field")) { return bufferWrite(p, start, value); }
     }
     expect(p, ";");
     return single(start, "eval", value.ty, "", list(value), false);

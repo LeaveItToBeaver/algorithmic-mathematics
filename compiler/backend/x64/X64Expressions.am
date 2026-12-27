@@ -40,6 +40,15 @@ function xBranch(c, label, positive) {
     else { xJump(c, "0f84", label); }
 }
 
+// A struct is returned as its first piece on the value stack and the others in
+// slots: words for scalars, and references. The caller reads them at once.
+function xSlotAt(c, op, ty, index) {
+    let kind = "4";
+    if (numeric(ty) || ty == "Bool") { kind = xKindCode(nativeKind(ty)); }
+    push(c.lines, "be"); // mov esi,kind
+    push(c.lines, "#" + kind);
+    xInt(c, op, index);
+}
 function xArgs(c, args) {
     let i = 0;
     while (i < len(args)) {
@@ -58,6 +67,8 @@ function xExpr(c, e) {
     else if (k == "check") {
         xExpr(c, a[0]);
         if (!(e.ty == "Number" && numeric(a[0].ty))) { xString(c, "check", a[1]); }
+    } else if (k == "slot") {
+        xSlotAt(c, "slot", e.ty, v);
     } else if (k == "host") {
         xArgs(c, a);
         xOp(c, "sys_" + v);

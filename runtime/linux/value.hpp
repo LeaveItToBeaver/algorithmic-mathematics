@@ -119,7 +119,7 @@ inline Value check(Value v, const string& type) {
         if (!isfinite(num(v))) fail("expected finite number");
     } else if (type == "Unit") {
         if (v.index() != 0) fail("expected void");
-    } else if (type == "List") arrayOf(v);
+    } else if (type == "List" || type == "Vec") arrayOf(v);
     else if (type.rfind("List:",0) == 0) {
         auto xs = arrayOf(v);
         if (xs->type != type) {

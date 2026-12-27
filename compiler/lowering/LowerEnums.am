@@ -1,0 +1,170 @@
+// Enums, function values and match.
+//
+// An enum with data is a record: the number of the variant, then one field per
+// value that the largest variant needs of each kind. An unused field is empty.
+function slotKind(core): string {
+    if (integer(core)) { return "z"; }
+    if (numeric(core)) { return "r"; }
+    if (core == "Bool") { return "b"; }
+    if (core == "String") { return "s"; }
+    return "a";
+}
+function slotType(kind): string {
+    if (kind == "z") { return "Z"; }
+    if (kind == "r") { return "R"; }
+    if (kind == "b") { return "Bool"; }
+    if (kind == "s") { return "String"; }
+    return "Any";
+}
+// The names of the fields that hold the pieces of one variant's values.
+function slotNames(parts): Array {
+    const names = list();
+    let i = 0;
+    while (i < len(parts)) {
+        const kind = slotKind(parts[i].ty);
+        let n = 0;
+        while (contains(names, kind + text(n))) { n = n + 1; }
+        push(names, kind + text(n));
+        i = i + 1;
+    }
+    return names;
+}
+function enumLayout(l, def): Array {
+    const fields = list(Binding("tag", "N", false));
+    let i = 0;
+    while (i < len(def.members)) {
+        const names = slotNames(spread(l, def.members[i].fields));
+        let j = 0;
+        while (j < len(names)) {
+            if (find(fields, names[j]) == false) { push(fields, Binding(names[j], slotType(names[j][0]), false)); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return fields;
+}
+// A function value is an enum with a variant for each function it can be. The
+// data are the constants that the function uses.
+function lowerClosure(l, e): Expr {
+    const args = list();
+    const used = e.args[1];
+    let i = 0;
+    while (i < len(used)) {
+        push(args, Expr(e.offset, "var", used[i].ty, used[i].name, list()));
+        i = i + 1;
+    }
+    return lowerVariant(l, Expr(e.offset, "variant", e.ty, e.value, args));
+}
+function lowerVariant(l, e): Expr {
+    const def = find(l.world.types, e.ty);
+    const variant = find(def.members, e.value);
+    if (plainEnum(def)) { return numeral(e.offset, variant.tag); }
+    let args = lowerArgs(l, e.args);
+    // The fields of the record can be in another order than the values.
+    if (len(args) > 1) { args = keepAll(l, args); }
+    const names = slotNames(spread(l, variant.fields));
+    const layout = enumLayout(l, def);
+    const values = list(numeral(e.offset, variant.tag));
+    let i = 1;
+    while (i < len(layout)) {
+        let value = emptyValue(e.offset, layout[i].ty);
+        let j = 0;
+        while (j < len(names)) {
+            if (names[j] == layout[i].name) { value = args[j]; }
+            j = j + 1;
+        }
+        push(values, value);
+        i = i + 1;
+    }
+    const id = plainName(def.name);
+    return Expr(e.offset, "call", id, id, values);
+}
+// A list of all names or values of a plain enum, built when first used.
+function enumTable(l, e, ty, what): Expr {
+    const def = find(l.world.types, ty);
+    const id = plainName(def.name) + "$" + what;
+    let made = "List:N";
+    if (what == "names") { made = "List:String"; }
+    if (find(l.extras, id) == false) {
+        const items = list();
+        let i = 0;
+        while (i < len(def.members)) {
+            if (what == "names") { push(items, Expr(e.offset, "literal", "String", quote(def.members[i].name), list())); }
+            else { push(items, numeral(e.offset, i)); }
+            i = i + 1;
+        }
+        push(l.extras, Fn(l.path, e.offset, id, "constant", list(), made, list(), list(),
+            list(Expr(e.offset, "return", made, "", list(Expr(e.offset, "array", made, "", items)))), list(), ""));
+    }
+    return Expr(e.offset, "call", made, id, list());
+}
+
+// Whether subject is one of the patterns of a case.
+function armTest(l, subject, def, tests): Expr {
+    let test = oneTest(l, subject, def, tests[0]);
+    let i = 1;
+    while (i < len(tests)) {
+        test = node2(subject.offset, "Bool", "||", test, oneTest(l, subject, def, tests[i]));
+        i = i + 1;
+    }
+    return test;
+}
+function oneTest(l, subject, def, test): Expr {
+    if (def == false) { return node2(test.offset, "Bool", "==", subject, lowerExpr(l, test.args[1])); }
+    const tag = numeral(subject.offset, find(def.members, test).tag);
+    if (plainEnum(def)) { return node2(subject.offset, "Bool", "==", subject, tag); }
+    return node2(subject.offset, "Bool", "==", Expr(subject.offset, "field", "N", "tag", list(subject)), tag);
+}
+function armNames(l, subject, def, arm) {
+    if (len(arm.names) == 0) { return; }
+    const slots = slotNames(spread(l, find(def.members, arm.tests[0]).fields));
+    let n = 0;
+    let i = 0;
+    while (i < len(arm.names)) {
+        const item = arm.names[i];
+        const parts = pieces(l, item.ty);
+        let j = 0;
+        while (j < len(parts)) {
+            const ty = parts[j].ty;
+            if (item.name != "_") {
+                const value = Expr(subject.offset, "field", ty, slots[n], list(subject));
+                put(l, Expr(subject.offset, "const", ty, item.name + parts[j].name, list(value)));
+            }
+            n = n + 1;
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}
+// A match becomes a chain of if. The last case needs no test, because the
+// front end made sure that there is no other. targets receive the value of
+// one used as an expression.
+function lowerMatch(l, e, targets) {
+    const source = e.args[0];
+    let subject = lowerExpr(l, source);
+    if (subject.kind != "var") { subject = keep(l, subject); }
+    const found = find(l.world.types, source.ty);
+    const arms = e.args[1];
+    let chain = list();
+    let i = len(arms);
+    while (i > 0) {
+        i = i - 1;
+        const arm = arms[i];
+        const outer = l.out;
+        const body = list();
+        l.out = body;
+        armNames(l, subject, found, arm);
+        if (len(targets) == 0) { putAll(l, lowerLines(l, arm.nodes)); }
+        else { fill(l, targets, lowerParts(l, arm.nodes[0])); }
+        l.out = outer;
+        if (i == len(arms) - 1) { chain = body; }
+        else { chain = list(Expr(e.offset, "if", "Unit", "", list(armTest(l, subject, found, arm.tests), body, chain))); }
+    }
+    if (len(arms) == 1) { put(l, Expr(e.offset, "scope", "Unit", "", list(chain))); }
+    else { putAll(l, chain); }
+}
+function lowerMatchValue(l, e): Array {
+    const targets = blanks(l, e.offset, e.ty);
+    lowerMatch(l, e, targets);
+    return targets;
+}

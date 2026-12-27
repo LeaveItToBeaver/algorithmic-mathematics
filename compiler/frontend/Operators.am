@@ -1,0 +1,74 @@
+// operator +(a: Vec2, b: Vec2): Vec2 { ... } gives an operator a meaning for
+// types of the module it is in. The types of the operands pick the function.
+function operatorWord(op): string {
+    const words = list("+", "add", "-", "subtract", "*", "multiply", "/", "divide", "%", "remainder");
+    let i = 0;
+    while (i < len(words)) {
+        if (words[i] == op) { return words[i + 1]; }
+        i = i + 2;
+    }
+    return "";
+}
+// No name in a program starts with '$'.
+function operatorName(op, types): string { return "$" + operatorWord(op) + "<" + join(types, ",") + ">"; }
+function operatorId(p, op, params): string {
+    const types = list();
+    let own = false;
+    let i = 0;
+    while (i < len(params)) {
+        const def = find(p.world.types, params[i].ty);
+        own = own || (def != false && def.kind != "fn" && def.home == p.home);
+        push(types, params[i].ty);
+        i = i + 1;
+    }
+    if (len(params) != 2 && !(len(params) == 1 && op == "-")) { error(p, "operator " + op + " needs two parameters"); }
+    if (!own) { error(p, "an operator needs a parameter of a type from its own module"); }
+    return operatorName(op, types);
+}
+function operandTypes(args, wide): Array {
+    const types = list();
+    let i = 0;
+    while (i < len(args)) {
+        let ty = args[i].ty;
+        if (wide && numeric(ty)) { ty = "R"; }
+        push(types, ty);
+        i = i + 1;
+    }
+    return types;
+}
+// The call that an operator stands for, or false for the ordinary ones.
+function operatorCall(p, left, op, args) {
+    if (!p.checking || operatorWord(op) == "") { return false; }
+    let known = false;
+    let i = 0;
+    while (i < len(args)) {
+        const def = find(p.world.types, args[i].ty);
+        if (def != false && def.kind != "fn") {
+            known = true;
+            const home = p.world.homes[def.home];
+            let id = operatorName(op, operandTypes(args, false));
+            let sig = find(home.defs, id);
+            if (sig == false) {
+                id = operatorName(op, operandTypes(args, true));
+                sig = find(home.defs, id);
+            }
+            if (sig != false) {
+                if (p.pure) { complain(p, left.offset, "algorithm or contract cannot use operator " + op + " of " + typeName(def.name)); }
+                const checkedArgs = list();
+                let j = 0;
+                while (j < len(args)) {
+                    push(checkedArgs, checked(p, args[j], sig.params[j].ty, op));
+                    j = j + 1;
+                }
+                return Expr(left.offset, "call", sig.ty, home.prefix + id, checkedArgs);
+            }
+        }
+        i = i + 1;
+    }
+    if (known && !(op == "+" && (args[0].ty == "Any" || args[len(args) - 1].ty == "Any"))) {
+        let shown = typeName(args[0].ty);
+        if (len(args) == 2) { shown = shown + " and " + typeName(args[1].ty); }
+        complain(p, left.offset, "no operator " + op + " for " + shown);
+    }
+    return false;
+}

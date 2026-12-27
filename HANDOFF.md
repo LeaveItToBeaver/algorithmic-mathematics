@@ -26,7 +26,25 @@
 
 **Evidence.** [types.am](tests/types.am) runs each construct, including the order of effects, and [language.test.cjs](tests/language.test.cjs) has about 60 programs that must be refused, on both targets.
 
-**Limits.** The body of a generic function is checked only for the types it is used with. A function value cannot use a `let`. `Array<T>` still holds only scalars, plain enums and arrays of them, so a generic collection of records has to wait for `List<T>`.
+**Limits.** The body of a generic function is checked only for the types it is used with. A function value cannot use a `let`.
+
+### Structs, lists and operators · 2026-12-27
+
+**Problem.** A body with a position and a speed was either a boxed record, which no native loop could keep in a list, or six `IntBuffer`s passed around by hand. Vector math had to be written one coordinate at a time. No list could hold numbers without boxing them.
+
+**What shipped.** [Structs](docs/compiler.md#structs), [`List<T>`](docs/compiler.md#lists), operators on declared types, assignments to any path such as `bodies[i].at.x += 1`, and `text`, `print` and `encode` for every type.
+
+**How it works.** The lowering pass takes a struct apart into its fields, wherever it is. A list of structs is one packed list per field. The native analysis and both backends see only variables, scalar fields and lists of numbers. Native regions can now append to the lists they read.
+
+**Evidence.** A step of 10,000 bodies with 3D positions and speeds takes about 90 µs on Linux and 100 µs on Node. The same loop over objects in handwritten JavaScript takes about 32 µs, so there is a factor of three left. [lists.am](tests/lists.am) has 16 tests with twins, and [language.test.cjs](tests/language.test.cjs) covers what is refused and what fails, on both targets. The fuzzer now writes lists, structs and enums with data. It also compares each program with a twin that never takes its struct apart, because the two targets share the lowering pass and its mistakes. 5,000 programs had no mismatch. It found all five planted bugs, two of them only after the generator learned to use indices that exist.
+
+**Bugs found on the way.** All three were in code from earlier on this branch or from this step.
+
+- A temporary of `match` or `? :` could be missing after a native loop gave up on a statement, which ended in `unbound local` on Linux.
+- `&` of two negative ints can give −2^53, which is outside the range. Node reported it. Linux checked code did not.
+- Node used the storage of a buffer that was never looked up when a list was written at an index such as `len(a) - 1 - i`.
+
+**Limits.** A loop over a list of records stays on the ordinary path. Only structs are packed. A struct of more than 200 scalars is refused. `Array<T>` still holds only scalars, plain enums and arrays of them.
 
 ### 0.2 and 0.3
 

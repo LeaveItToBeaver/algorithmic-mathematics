@@ -19,11 +19,12 @@ function plainEnum(def): boolean {
     return true;
 }
 // Whether a value of the type carries no mark of it at run time, so that
-// nothing could check a dynamic value: plain enums and functions.
+// nothing could check a dynamic value: plain enums, functions, structs, lists.
 function unmarked(world, ty): boolean {
     if (typedList(ty)) { return unmarked(world, element(ty)); }
+    if (listed(ty)) { return ty != "IntBuffer"; }
     const def = find(world.types, ty);
-    return def != false && (def.kind == "fn" || (def.kind == "enum" && plainEnum(def)));
+    return def != false && (def.kind == "fn" || def.kind == "struct" || (def.kind == "enum" && plainEnum(def)));
 }
 function enumDef(p) {
     const id = name(p);
@@ -84,12 +85,6 @@ function genericVariant(p, start, template, types, want): Expr {
     if (openType(want) && len(variant.fields) == 0) { return Expr(start, "empty", sig.ty, "", list()); }
     const args = inferred(p, start, template, Signature(variant.name, variant.fields, sig.ty, "", false), list(), known, want);
     return Expr(start, "variant", madeType(p, template, settledTypes(template, known)).name, variant.name, args);
-}
-// The name of a plain enum value, for text and print.
-function shownEnum(p, e): Expr {
-    if (!p.checking || !unmarked(p.world, e.ty) || typedList(e.ty)) { return e; }
-    if (callableType(e.ty)) { complain(p, e.offset, "a function has no text"); }
-    return Expr(e.offset, "enumText", "String", "", list(e));
 }
 
 function pattern(p, subject, arm) {

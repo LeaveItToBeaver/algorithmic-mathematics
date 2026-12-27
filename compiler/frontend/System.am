@@ -2,6 +2,13 @@
 // global builtin list. Policies and public signatures belong in std/*.am.
 function systemBindings(defs) {
     collectionBindings(defs);
+    // Text of a value by its type. See Lists.am.
+    builtin(defs, "sys.show", list("Any"), "String");
+    builtin(defs, "sys.showJson", list("Any"), "String");
+    builtin(defs, "sys.part", list("Any"), "String");
+    builtin(defs, "sys.partJson", list("Any"), "String");
+    // Keep only the first n elements of a list.
+    builtin(defs, "sys.cut", list("Any", "N"), "Unit");
     builtin(defs, "sys.split", list("String", "String"), "List:String");
     builtin(defs, "sys.indexOf", list("String", "String", "N"), "Z");
     builtin(defs, "sys.decimal", list("String"), "Number");

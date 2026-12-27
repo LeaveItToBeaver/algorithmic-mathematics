@@ -298,7 +298,7 @@ test("a direct Node loop views read-only record fields and swaps through the buf
         assert.equal(ok(node(cli,"run",file)), "[3,6,9,0]");
     });
 });
-test("am loops accepts record fields, abs and swaps, and rejects appends to a field", () => {
+test("am loops accepts record fields, abs, swaps and appends to a field", () => {
     fixture([
         "import std.Arrays record P(xs:IntBuffer,w:int);",
         "function a(p:P):int{let s=0;let i=0;while(i<len(p.xs)){if(abs(p.xs[i])>p.w){s+=1;}i+=1;}return s;}",
@@ -312,7 +312,7 @@ test("am loops accepts record fields, abs and swaps, and rejects appends to a fi
         assert.deepEqual(lines, [
             "2:37: native integer loop",
             "3:29: native integer loop",
-            "4:29: checked loop: calls Arrays.appendInt",
+            "4:29: native integer loop",
             "5:37: native integer loop",
             "6:37: native integer loop"
         ]);
@@ -366,7 +366,7 @@ test("am loops accepts nested loops, appends and exact quotients, and names what
             "2:39: native integer loop",
             "2:58: native integer loop",
             "3:52: native integer loop",
-            "4:38: checked loop: appends to xs while reading it",
+            "4:38: native integer loop",
             "5:39: native integer loop",
             "6:39: native integer loop",
             "7:31: native integer loop, except a branch that contains a return statement"
@@ -924,9 +924,6 @@ for (const [label, code, pattern] of [
         /scalar or typed array element/],
     ["an untyped inner array", "function g(){const a:Array<Array>=[];}", /scalar or typed array element/],
     ["a mixed nested literal", 'function g(){const a:Array<Array<int>>=[[1,"x"]];}', /expected int, got string/],
-    ["a write through a let buffer field", "record P(let xs:IntBuffer); function g(p:P){p.xs[0]=1;}", /read-only field of one/],
-    ["a write through a nested field", "record P(xs:IntBuffer); record Q(p:P); function g(q:Q){q.p.xs[0]=1;}",
-        /read-only field of one/],
     ["a write through a typed array field", "record Row(xs:Array<int>); function g(r:Row){r.xs[0]=1;}", /typed arrays are immutable/],
     ["an algorithm writing a field of its scratch record", "import std.Arrays record P(xs:IntBuffer);" +
         " algorithm f(n:int):int{const a=Arrays.ints();const p=P(a);p.xs[0]=n;return 0;}", /cannot call P|scratch buffer/]

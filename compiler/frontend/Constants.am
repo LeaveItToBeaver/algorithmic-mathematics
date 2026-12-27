@@ -45,7 +45,7 @@ function constantValue(p, sig, offset): Expr {
         q.expected = ty;
         const value = foldInteger(checked(q, expression(q, 1), ty, id));
         expect(q, ";");
-        if (!contains(list("Z", "N", "R", "Number", "Bool", "String"), value.ty) && !typedList(value.ty) && !unmarked(p.world, value.ty)) {
+        if (!contains(list("Z", "N", "R", "Number", "Bool", "String"), value.ty) && !typedList(value.ty) && (listed(value.ty) || !unmarked(p.world, value.ty))) {
             complain(q, value.offset, "a constant needs a scalar or a typed array, as in const xs: Array<int> = [1, 2];");
         }
         origin.value = value;

@@ -77,7 +77,8 @@ function nativeWrites(body, writers): boolean {
     return false;
 }
 function nativeStores(e, writers): boolean {
-    if (matchesNode(e, "host", "setInt") || loopCalls(e, "std$Arrays$swap")) { return true; }
+    if (e.kind == "host" && contains(list("setInt", "setNum", "setAt", "appendInt", "appendNum", "append", "cut"), e.value)) { return true; }
+    if (loopCalls(e, "std$Arrays$swap")) { return true; }
     if (e.kind == "call" && contains(writers, e.value)) { return true; }
     let i = 0;
     while (i < len(e.args) && !(e.kind == "check" && i == 1)) {
@@ -208,18 +209,19 @@ function loopInlined(plan, e): Expr {
 // small, does not call itself and names remain available. The write is the
 // last thing the statement does, so a failed check can still repeat it.
 function inlineBodyFits(f): boolean {
-    if (len(f.pre) > 0 || len(f.post) > 0 || len(f.body) != 1) { return false; }
+    if (len(f.pre) > 0 || len(f.post) > 0 || len(f.body) != 1 || len(f.body[0].args) > 2) { return false; }
+    if (f.body[0].kind == "return" && len(f.body[0].args) != 1) { return false; }
     const line = f.body[0];
     if (line.kind == "eval") {
         let e = line.args[0];
         if (matchesNode(e, "letIn", "$index")) { e = e.args[1]; }
-        if (!matchesNode(e, "host", "setInt") && !loopCalls(e, "std$Arrays$swap")) { return false; }
+        if (!matchesNode(e, "host", "setInt") && !matchesNode(e, "host", "setNum") && !loopCalls(e, "std$Arrays$swap")) { return false; }
     } else if (line.kind == "set") { return inlineSize(line.args[1], f.name) <= 40; }
     else if (line.kind != "return") { return false; }
     return inlineSize(line.args[0], f.name) <= 40;
 }
 function nativeInline(plan, target): boolean {
-    return plan.depth < 4 && len(plan.names) < 40 && inlineBodyFits(target.fn);
+    return plan.depth < 4 && len(plan.names) < 150 && inlineBodyFits(target.fn);
 }
 function inlineSize(e, self): int {
     if (loopCalls(e, self)) { return 1000; }

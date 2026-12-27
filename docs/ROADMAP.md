@@ -60,7 +60,7 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | Text with values in it, `` `score ${n}` `` | ✅ | |
 | Destructuring, `const Point(x, y) = p` | ⬜ | |
 | Methods, `p.length()` | ✅ | A call syntax for ordinary functions. No inheritance |
-| Operators on user types | ⬜ | `a + b` for vectors, resolved at compile time |
+| Operators on user types | ✅ | `a + b` for vectors, resolved at compile time |
 | Interfaces or traits | ⬜ | Only if generics alone turn out not to be enough |
 | `defer` or scoped cleanup | ⬜ | Files, mappings and sockets close on every path |
 | Compile-time evaluation | ⬜ | Tables computed by AMLang while compiling |
@@ -73,11 +73,11 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | --- | --- | --- |
 | Checked 53-bit `int` and `uint`, `number`, `boolean`, `string` | ✅ | |
 | Immutable `Array<T>` of scalars | ✅ | |
-| Immutable `Array<T>` of records and enums | ⬜ | |
+| Immutable `Array<T>` of records and enums | 🟡 | Plain enums only. `List<T>` holds everything |
 | Mutable `IntBuffer` | ✅ | |
-| Mutable typed list, `List<T>` | ⬜ | Read, write, append, remove. Holds numbers, records, enums and functions |
-| Packed lists of `number` and `boolean` | ⬜ | Native loops read and write them without boxing |
-| Records stored inline in a list | ⬜ | 10,000 moving bodies update in well under a millisecond |
+| Mutable typed list, `List<T>` | ✅ | Read, write, append, remove. Holds numbers, records, enums and functions |
+| Packed lists of `number` and `boolean` | ✅ | Native loops read and write them without boxing |
+| Structs, stored inline in lists and records | ✅ | 10,000 moving bodies update in well under a millisecond. They take 0.1 ms |
 | Raw memory, `Bytes` | ⬜ | Reads and writes of 8 to 64 bits and floats, bounds checked, native |
 | Slices that share storage | ⬜ | A view cannot outlive or resize what it looks at |
 | Fixed-width and wrapping arithmetic: `u8`, `i32`, `u32`, `u64`, `f32` | ⬜ | Needed by codecs, hashes and GPU data |
@@ -91,7 +91,7 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | Item | State | Done when |
 | --- | --- | --- |
 | Native integer, number and string loops | ✅ | |
-| Native access to records in lists | ⬜ | See section 2 |
+| Native access to records in lists | 🟡 | Structs only |
 | Native code for whole programs, not only eligible loops | ⬜ | The boxed value stack is gone from typed code |
 | Register allocation across a function | 🟡 | Per loop, no spilling policy |
 | Common subexpressions, invariant code motion, inlining across modules | 🟡 | Small functions only |
@@ -221,7 +221,7 @@ Each step makes the next one possible.
 1. ✅ Control flow, operators, literals and constants
 2. ✅ The math library, so sine and cosine give the same bits everywhere
 3. ✅ Enums and `match`, then function values, then generics
-4. `List<T>` with packed numbers and records, native
+4. ✅ `List<T>` with packed numbers and records, native
 5. `Bytes` and system calls
 6. X11, a rasterizer, input, and Lantern Run in a window
 7. Images, fonts and sound

@@ -33,7 +33,7 @@ function fixture(files, use) {
 }
 const files = (src, others) => ({ "test.am": src, ...others });
 
-for (const file of ["language.am", "math.am", "types.am"]) for (const [name, backend] of backends) {
+for (const file of ["language.am", "math.am", "types.am", "lists.am"]) for (const [name, backend] of backends) {
     test(`${file} passes on ${name}`, () => {
         const r = backend("test", path.join(__dirname, file));
         assert.equal(r.status, 0, r.stderr);
@@ -262,6 +262,10 @@ for (const [label, src, pattern] of [
 fails("a shift past the largest int", main("let x = 1; for (let i = 0; i < 60; i += 1) { x = x << 1; } print(x);"), /safe range/);
 fails("a shift that loses every bit", main("let x = 1; let n = 38; while (n < 41) { x = (1 << 40) << n; n += 1; } print(x);"), /safe range/);
 fails("a flipped bit below the least int", main("let x = 0; for (let i = 3; i > -1; i -= 1) { x = (i * 4 - 9007199254740991) xor 1; } print(x);"), /safe range/);
+// The least int with its lowest bit masked off. Checked code gets it from an
+// untyped call, and from a native loop that gives up on the same expression.
+fails("a masked bit below the least int", "function low(a, b) { const x: int = a; const y: int = b; return x & y; }\n" + main("print(low(-9007199254740991, -2));"), /safe range/);
+fails("a mask that a native loop hands over", main("let n = 0; const u = -9007199254740991; for (let i = -2; i < 1; i += 1) { if ((u & i) < 0) { n += 1; } } print(n);"), /safe range/);
 fails("a negative shift", main("let n = 2; while (n > -3) { n -= 1; print(8 >> n); }"), /shift/);
 fails("a shift by 64", main("let n = 60; while (n < 70) { n += 1; print(8 >> n); }"), /shift/);
 fails("a bitwise result assigned to uint", main("let u: uint = 5; let i = 0; while (i < 3) { u = ~i; i += 1; } print(u);"), /expected uint/);
@@ -271,6 +275,56 @@ fails("bits of an untyped fraction", "function f(x) { return x & 1; } " + main("
 for (const call of ["log(0)", "log(-1)", "asin(1.5)", "pow(-8, 0.5)", "pow(0, -1)", "exp(710)"]) {
     fails("Math." + call, "import std.Math\n" + main(`print(Math.${call});`), /requires|expected number|finite/);
 }
+
+// Structs, lists, operators and assignments to longer paths.
+const V = `struct Vec2(x: number, y: number);
+record Body(let at: Vec2, id: int, name: string);
+record World(bodies: List<Body>, let spots: List<Vec2>, ids: List<int>);
+enum Item { Sword(power: int), Shield }
+operator +(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x + b.x, a.y + b.y); }
+operator *(a: Vec2, k: number): Vec2 { return Vec2(a.x * k, a.y * k); }
+`;
+prints("collections show their contents", V + main(`const w = World([Body(Vec2(1, 2), 3, "a")], [], [4]);
+    print(w); print(encode(w)); print([Item.Sword(2), Item.Shield][0] == 1);`.replace("[Item.Sword(2), Item.Shield][0] == 1", "w.ids")),
+    'World(bodies: [Body(at: Vec2(x: 1, y: 2), id: 3, name: "a")], spots: [], ids: [4])\n'
+    + '{"bodies":[{"at":{"x":1,"y":2},"id":3,"name":"a"}],"spots":[],"ids":[4]}\n[4]');
+prints("lists of every kind of element", V + main(`const xs: List<Item> = [Item.Shield]; push(xs, Item.Sword(3)); print(xs);
+    const fs: List<(int) => int> = [x => x + 1]; push(fs, x => x * 10); let n = 1; for (const f of fs) { n = f(n); } print(n);
+    const os: List<Option<Vec2>> = [Option.None, Option.Some(Vec2(1, 2))]; print(os);`),
+    '[Shield, Sword(3)]\n20\n[None, Some(Vec2(x: 1, y: 2))]');
+
+rejects("a field of a constant struct", V + main("const v = Vec2(1, 2); v.x = 3;"), /immutable binding v \(use let\)/);
+rejects("a field of a struct parameter", V + "function f(v: Vec2) { v.x = 1; } " + main(""), /immutable binding v/);
+rejects("a field of a struct in a read-only field", "struct V(x: int); record P(at: V); " + main("const p = P(V(1)); p.at.x = 2;"), /read-only field P\.at/);
+rejects("a field of a copy", V + "function f(): Vec2 { return Vec2(1, 2); } " + main("f().x = 2;"), /would change a copy/);
+rejects("an element of a typed array", main("const xs: Array<int> = [1]; xs[0] = 2;"), /typed arrays are immutable/);
+rejects("a value of another type in a list", main("const xs: List<int> = [1]; push(xs, true);"), /push\.arg2 expected int, got boolean/);
+rejects("a mixed list", main('const xs: List<int> = [1, "a"];'), /expected int, got string/);
+rejects("a list for another list", main("const xs: List<int> = [1]; const ys: List<number> = xs;"), /expected List<number>, got IntBuffer|expected List<number>, got List<int>/);
+rejects("a list without a type", main("const xs = List();"), /List/);
+rejects("a list of dynamic values", main("const xs = List<Array>();"), /a List needs one type for its elements/);
+rejects("comparing lists", main("const xs: List<string> = []; print(xs == xs);"), /compare the elements/);
+rejects("comparing structs with lists inside", "struct S(xs: List<int>); " + main("const a = S([1]); print(a == a);"), /because of its field xs/);
+rejects("an operator without a meaning", V + main("print(Vec2(1, 2) - Vec2(1, 2));"), /no operator - for Vec2 and Vec2/);
+rejects("an operator on a record", V + main('const b = Body(Vec2(1, 2), 3, "a"); print(b + b);'), /no operator \+ for Body and Body/);
+rejects("an operator for scalars", "operator +(a: int, b: int): int { return a; } " + main(""), /type from its own module/);
+rejects("an operator that cannot have a meaning", V + "operator ==(a: Vec2, b: Vec2): boolean { return true; } " + main(""), /only \+ - \* \/ and %/);
+rejects("an operator with one operand", V + "operator *(a: Vec2): Vec2 { return a; } " + main(""), /needs two parameters/);
+rejects("a struct that contains itself", "struct Node(n: int, next: List<Node>); " + main(""), /struct Node contains itself\. Make it a record/);
+rejects("structs that contain each other", "struct A(b: B); struct B(a: A); " + main(""), /contains itself/);
+rejects("a struct without fields", "struct Empty(); " + main(""), /a struct needs a field/);
+rejects("ensures about a struct", V + "function f(): Vec2 ensures(true) { return Vec2(1, 2); } " + main(""), /cannot have ensures/);
+rejects("a struct from an untyped value", V + "function id(x) { return x; } function f(v: Vec2) {} " + main("f(id(1));"), /value of unknown type/);
+
+fails("an index past the end of a list", main("const xs: List<number> = [1.5]; print(xs[1]);"), /index out of bounds: 1/);
+fails("a write past the end of a list", V + main("const xs: List<Vec2> = []; xs[0].x = 1;"), /index out of bounds: 0/);
+fails("a negative index", main("const xs: List<string> = [\"a\"]; let i = 0; i -= 1; print(xs[i]);"), /expected uint/);
+fails("pop from an empty list", V + main("const xs: List<Vec2> = []; print(pop(xs));"), /cannot pop an empty list/);
+fails("an infinite number in a list", main("const xs: List<number> = [1]; let i = 0; while (i < 2) { xs[0] = 1 / xs[0] - i; xs[0] = 1 / (xs[0] - xs[0]); i += 1; }"),
+    /expected (finite )?number/);
+fails("a cycle through a list", "record Node(kids: List<Node>); " + main("const n = Node([]); push(n.kids, n);"), /cyclic reference/);
+fails("a cycle through a function value", "record Hook(let run: List<() => int>); "
+    + main("const h = Hook([]); push(h.run, () => len(h.run)); print(1);"), /cyclic reference/);
 
 test("the Rust emitter runs the same control flow and bits", t => {
     if (spawnSync("rustc", ["--version"]).error) return t.skip("rustc is not installed");

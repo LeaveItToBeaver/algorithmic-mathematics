@@ -1,7 +1,8 @@
 // Types as the compiler spells them, and the records and enums of a program.
 // Z, N, R, Bool and String are int, uint, number, boolean and string. Number
-// is a result that may also be infinite. List:T is an immutable Array<T>. A
-// declared type has its full name everywhere, such as Motion$Body.
+// is a result that may also be infinite. List:T is an immutable Array<T> and
+// Vec:T a List<T>, which can change. A List<int> is an IntBuffer. A declared
+// type has its full name everywhere, such as Motion$Body.
 // members are the fields of a record or the variants of an enum. made marks a
 // type that a generic declaration gave, such as Pair<Z,String>. Function types
 // are here too, as Fn<Z,Bool> for (int) => boolean. Their members are the
@@ -9,18 +10,32 @@
 record TypeDef(name: string, kind: string, members: Array, path: string, home: int, made: boolean);
 
 function typedList(ty): boolean { return slice(ty, 0, 5) == "List:"; }
+function listed(ty): boolean { return ty == "IntBuffer" || slice(ty, 0, 4) == "Vec:"; }
+function listOf(item): string {
+    if (item == "Z") { return "IntBuffer"; }
+    return "Vec:" + item;
+}
 function element(ty): string {
     if (ty == "String") { return "String"; }
+    if (ty == "IntBuffer") { return "Z"; }
+    if (listed(ty)) { return slice(ty, 4, len(ty)); }
     if (typedList(ty)) { return slice(ty, 5, len(ty)); }
     return "Any";
+}
+// A struct, or a list of them, which lowering takes apart. See Shapes.am.
+function inPieces(world, ty): boolean {
+    let inner = ty;
+    while (slice(inner, 0, 4) == "Vec:") { inner = slice(inner, 4, len(inner)); }
+    const def = find(world.types, inner);
+    return def != false && def.kind == "struct";
 }
 function numeric(ty): boolean { return contains(list("N", "Z", "R", "Number"), ty); }
 function integer(ty): boolean { return ty == "Z" || ty == "N"; }
 function collection(ty): boolean {
-    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer"), ty);
+    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer", "NumBuffer"), ty);
 }
 function primitive(ty): boolean {
-    return fallible(ty) || typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
+    return fallible(ty) || typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Vec", "Any", "Unit"), ty);
 }
 function canonical(ty): string {
     if (ty == "int") { return "Z"; }
@@ -36,6 +51,7 @@ function canonical(ty): string {
 function typeName(ty): string {
     if (fallible(ty)) { return "Result<" + typeName(payloadType(ty, true)) + ", " + typeName(payloadType(ty, false)) + ">"; }
     if (typedList(ty)) { return "Array<" + typeName(element(ty)) + ">"; }
+    if (listed(ty) && ty != "IntBuffer") { return "List<" + typeName(element(ty)) + ">"; }
     if (ty != "" && ty[len(ty) - 1] == ">") { return madeName(ty); }
     if (ty == "Z") { return "int"; }
     if (ty == "N") { return "uint"; }
@@ -83,8 +99,8 @@ function outline(p) {
         if (raw == "{" || raw == "(") { depth = depth + 1; }
         else if (raw == "}" || raw == ")") { depth = depth - 1; }
         else if (depth == 0 && i + 2 < len(p.tokens) && p.tokens[i + 2].raw == "<"
-            && contains(list("record", "enum", "function"), raw)) { template(p, raw, i); }
-        else if (depth == 0 && (raw == "record" || (raw == "enum" && p.tokens[i + 2].raw == "{"))) {
+            && contains(list("record", "struct", "enum", "function"), raw)) { template(p, raw, i); }
+        else if (depth == 0 && (raw == "record" || (raw == "struct" && p.tokens[i + 2].raw == "(") || (raw == "enum" && p.tokens[i + 2].raw == "{"))) {
             const id = p.prefix + p.tokens[i + 1].raw;
             if (find(p.world.types, id) == false) { push(p.world.types, TypeDef(id, raw, list(), p.path, p.home, false)); }
         }
@@ -133,6 +149,7 @@ function annotation(p, marker): string {
 function typeExpression(p): string {
     if (peek(p) == "(") { return functionType(p); }
     let ty = name(p);
+    if (ty == "List" && peek(p) == "<") { return listType(p); }
     while (eat(p, ".")) { ty = ty + "." + name(p); }
     const bound = find(p.types, ty);
     if (bound != false) { return bound.target; }
@@ -149,6 +166,16 @@ function typeExpression(p): string {
         if (p.checking) { error(p, "unknown type " + ty); }
     }
     return ty;
+}
+// List<T> with the cursor after the name.
+function listType(p): string {
+    const at = position(p);
+    const types = typeArguments(p);
+    if (len(types) != 1) { complain(p, at, "List takes 1 type, got " + text(len(types))); }
+    if (fallible(types[0]) || contains(list("Any", "List", "Unit"), types[0])) {
+        complain(p, at, "a List needs one type for its elements, not " + typeName(types[0]));
+    }
+    return listOf(types[0]);
 }
 // Typed array elements are scalars, plain enums or further typed arrays, as in
 // Array<Array<int>>. Consume the closing '>' of the enclosing array.

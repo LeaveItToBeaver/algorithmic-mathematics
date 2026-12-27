@@ -18,13 +18,29 @@ function jsView(owner): string {
 // The index of a buffer access in a direct loop, without the checks of the sum
 // or the sign. $wordAt and $setWordAt make them when the bounds check fails,
 // which it does for every index that is not a safe, nonnegative integer.
-function jsIndex(e): string {
+function jsIndex(e, direct): string {
     let index = e;
     if (index.kind == "check" && index.value == "buffer index" && integer(index.args[0].ty)) { index = index.args[0]; }
     if (index.kind == "binary" && index.ty == "Z") {
-        return jsValue(index.args[0], true) + index.value + jsValue(index.args[1], true);
+        return jsValue(index.args[0], direct) + index.value + jsValue(index.args[1], direct);
     }
-    return jsValue(index, true);
+    return jsValue(index, direct);
+}
+// Numbers and references in a list that can change are in a plain array.
+function jsList(e): string {
+    const names = list("newNums", "$list", "numAt", "$item", "setNum", "$setWord", "setAt", "$setWord",
+        "appendNum", "$append", "append", "$append", "link", "$checkEdge", "cut", "$cut");
+    let i = 0;
+    while (i < len(names)) {
+        if (names[i] == e.value) { return names[i + 1]; }
+        i = i + 2;
+    }
+    return "$sys." + e.value;
+}
+// Where a function leaves the pieces of a struct after the first one.
+function jsSlot(ty, index): string {
+    if (numeric(ty)) { return "$numbers[" + index + "]"; }
+    return "$others[" + index + "]";
 }
 function jsValue(e, direct): string {
     const a = e.args;
@@ -49,22 +65,24 @@ function jsValue(e, direct): string {
         if (e.ty == "Number" && numeric(a[0].ty)) { return jsValue(a[0], direct); }
         if (e.ty == "Z" && a[0].ty == "N") { return jsValue(a[0], direct); }
         if (e.ty == "N") { return "$uint(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
+        if (e.ty == "R" && numeric(a[0].ty)) { return "$real(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
         return "$check(" + jsValue(a[0], direct) + "," + quote(a[1]) + "," + quote(v) + ")";
     }
     // In a direct loop every buffer read, write or length names a view. Other
     // uses, such as appending, still pass the buffer itself.
-    if (k == "host" && direct && v == "intAt") { return "$wordAt(" + jsView(a[0]) + "," + jsIndex(a[1]) + ")"; }
+    if (k == "host" && direct && v == "intAt") { return "$wordAt(" + jsView(a[0]) + "," + jsIndex(a[1], direct) + ")"; }
     if (k == "host" && direct && v == "setInt") {
         // A bad index is reported before the value is evaluated.
         if (a[2].kind == "var" || a[2].kind == "literal") {
-            return "$setWordAt(" + jsView(a[0]) + "," + jsIndex(a[1]) + "," + jsValue(a[2], direct) + ")";
+            return "$setWordAt(" + jsView(a[0]) + "," + jsIndex(a[1], direct) + "," + jsValue(a[2], direct) + ")";
         }
         return "$setWord(" + jsView(a[0]) + "," + jsValue(a[1], direct) + "," + jsValue(a[2], direct) + ")";
     }
-    if (k == "host") { return "$sys." + v + "(" + jsArgs(a, direct) + ")"; }
+    if (k == "host") { return jsList(e) + "(" + jsArgs(a, direct) + ")"; }
+    if (k == "slot") { return jsSlot(e.ty, v); }
     if (k == "call") {
         if (v == "len" && direct && a[0].ty == "IntBuffer") { return jsView(a[0]) + ".length"; }
-        if (v == "len" && (typedList(a[0].ty) || a[0].ty == "String")) {
+        if (v == "len" && (typedList(a[0].ty) || contains(list("String", "Vec", "NumBuffer"), a[0].ty))) {
             return "(" + jsValue(a[0], direct) + ").length";
         }
         return "am_" + v + "(" + jsArgs(a, direct) + ")";
@@ -78,7 +96,7 @@ function jsValue(e, direct): string {
     if (k == "field" && !primitive(a[0].ty)) { return "(" + jsValue(a[0], direct) + ").am_" + v; }
     if (k == "field") { return "$get(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
     if (k == "at") {
-        if (typedList(a[0].ty)) { return "$item(" + jsArgs(a, direct) + ")"; }
+        if (typedList(a[0].ty) || a[0].ty == "Vec") { return "$item(" + jsArgs(a, direct) + ")"; }
         if (a[0].ty == "String") { return "$index(" + jsArgs(a, direct) + ")"; }
         return "$at(" + jsArgs(a, direct) + ")";
     }

@@ -20,20 +20,26 @@ function loopName(plan, id, kind): boolean {
     if (i == len(plan.names)) {
         push(plan.names, id);
         push(plan.slots, LoopSlot(id, kind, 0, -1, 0));
-        if (len(plan.names) > 64) { return loopReject(plan, "uses more than 64 integer variables"); }
+        if (!loopFits(plan)) { return loopReject(plan, "uses too many variables and lists"); }
     }
     const slot = plan.slots[i];
     if (slot.kind != kind) { return loopReject(plan, "uses " + id + " with two different types"); }
     slot.uses = slot.uses + plan.weight;
     return true;
 }
+// A native function's frame stays below the size that rt_depth assumes.
+function loopFits(plan): boolean {
+    const words = len(plan.names) + 3 * len(plan.views);
+    if (plan.output != "") { return words <= 75; }
+    return words <= 400;
+}
 function loopCount(plan): boolean {
     plan.nodes = plan.nodes + 1;
-    if (plan.nodes > 1024) { return loopReject(plan, "has more than 1024 operations in its expressions"); }
+    if (plan.nodes > 4096) { return loopReject(plan, "has more than 4096 operations in its expressions"); }
     return true;
 }
 function wordLiteral(e): boolean {
-    return e.kind == "literal" && e.ty == "Z"
+    return e.kind == "literal" && integer(e.ty)
         && (len(e.value) < 10 || (len(e.value) == 10 && e.value <= "4294967295"));
 }
 // A variable, or a field of a record variable, such as b.x.
@@ -62,7 +68,9 @@ function loopCell(plan, e): boolean { return plan.mutates && e.kind == "field"; 
 function loopTarget(e): Expr {
     return Expr(e.offset, "field", e.ty, e.args[0], list(Expr(e.offset, "var", "Any", e.value, list())));
 }
-function loopViewed(ty): boolean { return contains(list("IntBuffer", "List:Z", "List:N", "String"), ty); }
+function loopViewed(ty): boolean { return contains(list("IntBuffer", "NumBuffer", "List:Z", "List:N", "String"), ty); }
+// A list of words that can change: integers, or the bits of numbers.
+function loopWords(ty): boolean { return ty == "IntBuffer" || ty == "NumBuffer"; }
 function loopViews(plan, id): boolean {
     let i = 0;
     while (i < len(plan.views)) {
@@ -75,7 +83,7 @@ function loopView(plan, owner): boolean {
     if (owner.kind == "call") { return loopRefuse(plan, owner); }
     if (!loopNamed(owner)) { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
     if (!loopViewed(owner.ty) || (owner.ty == "String" && !plan.wide)) {
-        return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than an IntBuffer or integer array");
+        return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than a List of numbers or an integer array");
     }
     if (contains(plan.names, loopOwner(owner))) { return loopReject(plan, "stores a string in " + loopOwner(owner) + " while reading it"); }
     let i = 0;
@@ -86,12 +94,28 @@ function loopView(plan, owner): boolean {
         }
         i = i + 1;
     }
-    if (contains(plan.appends, loopOwner(owner))) { return loopReject(plan, "appends to " + loopOwner(owner) + " while reading it"); }
     // A native function only sees the views its caller passed.
     if (plan.output != "") { return loopReject(plan, "reads " + loopOwner(owner) + ", which is not a parameter"); }
     push(plan.views, owner);
-    if (len(plan.views) <= 8) { return true; }
-    return loopReject(plan, "uses more than 8 buffers or lists");
+    if (loopFits(plan)) { return true; }
+    return loopReject(plan, "uses too many variables and lists");
+}
+// A list that the region makes longer or shorter. Its view is renewed after
+// each change. The runtime makes sure that no other view is of the same list.
+function loopResize(plan, owner): boolean {
+    if (plan.output != "" || !loopNamed(owner)) { return loopReject(plan, "changes the length of a list it cannot follow"); }
+    if (!loopView(plan, owner)) { return false; }
+    let i = 0;
+    while (i < len(plan.appends)) {
+        if (loopOwner(plan.appends[i]) == loopOwner(owner)) { return true; }
+        i = i + 1;
+    }
+    push(plan.appends, owner);
+    return true;
+}
+// owner and value of Arrays.appendInt(b, value) and of what push becomes.
+function loopAppends(e): boolean {
+    return loopCalls(e, "std$Arrays$appendInt") || matchesNode(e, "host", "appendInt") || matchesNode(e, "host", "appendNum");
 }
 function loopCalls(e, id): boolean { return matchesNode(e, "call", id); }
 // Whether a value of type number is certainly an integer, so that native code
@@ -152,6 +176,7 @@ function loopOperand(plan, e): boolean {
         return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
     }
     if (loopNamed(e)) { return loopRead(plan, e, "int"); }
+    if (plan.wide && e.kind == "slot") { return true; }
     // JavaScript shares this rule with the 32-bit words of the object format.
     if (e.kind == "literal") {
         if (plan.wide || wordLiteral(e)) { return true; }
@@ -181,6 +206,8 @@ function loopReal(plan, e): boolean {
     if (!numeric(e.ty)) { return loopRefuse(plan, e); }
     if (e.kind == "check") { return loopReal(plan, e.args[0]); }
     if (loopNamed(e)) { return loopRead(plan, e, "real"); }
+    if (e.kind == "slot") { return true; }
+    if (matchesNode(e, "host", "numAt")) { return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]); }
     if (e.kind == "literal" || e.kind == "constant") { return true; }
     if (e.kind == "cases") { return loopChoice(plan, e, "real"); }
     if (e.kind == "unary") { return loopReal(plan, e.args[0]); }
@@ -212,7 +239,7 @@ function loopCondition(plan, condition): boolean {
         return loopOperand(plan, a) && loopOperand(plan, b);
     }
     if (plan.wide && condition.ty == "Bool") {
-        if (condition.kind == "literal") { return true; }
+        if (condition.kind == "literal" || condition.kind == "slot") { return true; }
         if (condition.kind == "cases") { return loopChoice(plan, condition, "flag"); }
         if (textMember(condition)) { return loopMember(plan, condition); }
         if (loopNamed(condition)) { return loopRead(plan, condition, "flag"); }
@@ -243,19 +270,16 @@ function loopStore(plan, e): boolean {
         if (e.value == "") { return loopReject(plan, "writes a field of an expression"); }
         return loopScalar(plan, e.args[1], kind) && loopRead(plan, loopTarget(e), kind);
     }
-    // Appending to a buffer the region does not read cannot move a view.
-    // The runtime still refuses an append to an aliased view.
+    if (plan.wide && loopAppends(e)) {
+        if (e.args[0].ty == "NumBuffer") { return loopReal(plan, e.args[1]) && loopResize(plan, e.args[0]); }
+        return loopOperand(plan, e.args[1]) && loopResize(plan, e.args[0]);
+    }
+    if (plan.wide && matchesNode(e, "host", "cut") && loopWords(e.args[0].ty)) {
+        return loopOperand(plan, e.args[1]) && loopResize(plan, e.args[0]);
+    }
+    // In JavaScript the storage of a buffer stays the same when it grows.
     if (loopCalls(e, "std$Arrays$appendInt") && e.args[0].kind == "var" && plan.output == "") {
-        if (!loopOperand(plan, e.args[1])) { return false; }
-        let i = 0;
-        while (i < len(plan.views)) {
-            if (loopOwner(plan.views[i]) == e.args[0].value) {
-                return loopReject(plan, "appends to " + e.args[0].value + " while reading it");
-            }
-            i = i + 1;
-        }
-        if (!contains(plan.appends, e.args[0].value)) { push(plan.appends, e.args[0].value); }
-        return true;
+        return loopOperand(plan, e.args[1]);
     }
     if (loopCalls(e, "std$Arrays$appendString") && e.args[0].kind == "var" && plan.output == "") {
         return loopPieces(plan, textJoined(e.args[1]));
@@ -282,6 +306,9 @@ function loopStore(plan, e): boolean {
         if (bound == "" || !loopScalar(plan, e.args[0], bound) || !loopName(plan, e.value, bound)) { return false; }
         push(plan.locals, e.value);
         return loopStore(plan, e.args[1]);
+    }
+    if (plan.wide && matchesNode(e, "host", "setNum")) {
+        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopReal(plan, e.args[2]);
     }
     if (!matchesNode(e, "host", "setInt") || e.args[0].ty != "IntBuffer") {
         if (e.kind == "call" || e.kind == "host") { return loopRefuse(plan, e); }

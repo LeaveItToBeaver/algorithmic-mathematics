@@ -83,6 +83,57 @@ void rt_sys_setInt() {
     buffer->words[i]=word;
     rt_unit();
 }
+// A list of numbers keeps their bits in words. One of references is an array.
+void rt_sys_newNums() { give(make_shared<Collection>("NumBuffer")); }
+void rt_sys_appendNum() {
+    int64_t word;
+    const double d=num(take());
+    memcpy(&word,&d,8);
+    collection("NumBuffer")->words.push_back(word);
+    rt_unit();
+}
+void rt_sys_numAt() {
+    size_t i=intIndex();
+    auto buffer=collection("NumBuffer");
+    if (i>=buffer->words.size()) fail("index out of bounds: "+to_string(i));
+    double d;
+    memcpy(&d,&buffer->words[i],8);
+    give(d);
+}
+void rt_sys_setNum() {
+    const double d=num(take());
+    size_t i=intIndex();
+    auto buffer=collection("NumBuffer");
+    if (i>=buffer->words.size()) fail("index out of bounds: "+to_string(i));
+    memcpy(&buffer->words[i],&d,8);
+    rt_unit();
+}
+void rt_sys_append() {
+    auto item=take();
+    arrayOf(take())->items.push_back(move(item));
+    rt_unit();
+}
+void rt_sys_setAt() {
+    auto item=take();
+    size_t i=intIndex();
+    auto xs=arrayOf(take());
+    if (i>=xs->items.size()) fail("index out of bounds: "+to_string(i));
+    xs->items[i]=move(item);
+    rt_unit();
+}
+void rt_sys_link() {
+    auto item=take();
+    checkEdge(arrayOf(take()).get(),item);
+    rt_unit();
+}
+void rt_sys_cut() {
+    size_t n=intIndex();
+    auto value=take();
+    if (auto h=get_if<Handle>(&value)) {
+        if (n<(*h)->words.size()) (*h)->words.resize(n);
+    } else if (auto xs=arrayOf(value); n<xs->items.size()) xs->items.resize(n);
+    rt_unit();
+}
 void rt_sys_ints() {
     auto xs=make_shared<Array>();
     xs->type="List:Z";

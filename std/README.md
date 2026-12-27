@@ -86,7 +86,7 @@ Use literals, starting `^`, ending `$`, dot (one scalar except CR/LF), `*`, `+`,
 
 ## Collections and algorithms
 
-Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. Typed arrays can nest, as in `Array<Array<int>>`. There are no generic collection type parameters yet.
+Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. Typed arrays can nest, as in `Array<Array<int>>`. Use a [`List<T>`](../docs/compiler.md#lists) for anything else.
 
 | Module | Calls and behavior |
 | --- | --- |

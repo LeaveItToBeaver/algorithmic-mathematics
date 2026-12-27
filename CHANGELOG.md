@@ -15,6 +15,11 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 - [Enums](docs/compiler.md#enums-and-match) with and without data. `match` works on enums and scalars, as a statement or an expression, and must cover every case. A plain enum is an integer in native loops.
 - [Generic](docs/compiler.md#generic-functions-and-types) functions, records and enums, compiled once per set of types, and an `Option<T>` in every program.
 - [Functions as values](docs/compiler.md#functions-as-values): function types, `x => x + k`, functions in fields and constants, and `value.name(args)` for ordinary functions.
+- [Structs](docs/compiler.md#structs): values with named fields, copied like numbers. They cost nothing over separate variables, and loops that use them run natively.
+- [`List<T>`](docs/compiler.md#lists): typed lists of anything that can grow and change. Numbers, booleans and the fields of structs are packed, and native loops read, write and append to them. An `IntBuffer` is a `List<int>`.
+- `operator +(a: Vec2, b: Vec2): Vec2 { ... }` for `+ - * / %` on declared types.
+- Assignments to longer paths, such as `bodies[i].at.x += 1`.
+- `print`, `text` and `encode` show structs, enums, records and lists.
 - A `Result` can carry records, enums and functions. Modules can export any record or enum to each other. The stricter rules now apply only to what a JavaScript library exports.
 - Creating a record takes less time on both targets.
 - [`std.Math`](std/README.md#mathematics) has the elementary functions, written in AMLang, with the same bits on every backend. `std.Bits` has 32-bit wrapping arithmetic, bit counts and hashes.
@@ -44,6 +49,7 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 
 ### Fixed
 
+- On Linux, `&` of two negative integers could give −9007199254740992, which is not a valid `int`, when the types were only known at run time. It now fails as on Node.
 - On Linux, arithmetic between an integer and an infinity failed when the types were only known at run time, and `1 ^ NaN` and `1 ^ Infinity` were 1. Both now match Node.
 - `min` and `max` on Linux returned the other operand for NaN and ignored the sign of zero. They now match Node.
 - Linux wrote out every digit of numbers from 2^53 to 10^21, such as 1152921504606846976 where Node prints 1152921504606847000.

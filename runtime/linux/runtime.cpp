@@ -59,7 +59,7 @@ static double power(double x,double y) {
 // The bits of an int in two's complement. A 64-bit word holds every result.
 static double bits(char op, double x, double y) {
     const auto a=static_cast<int64_t>(integer(x)), b=static_cast<int64_t>(integer(y));
-    if (op=='&') return double(a&b);
+    if (op=='&') return integer(double(a&b)); // Two negative operands can give -2^53.
     if (op=='|') return integer(double(a|b));
     if (op=='x') return integer(double(a^b));
     if (b<0 || b>63) fail("shift count must be 0 to 63");
@@ -224,18 +224,13 @@ static Value& variable(unsigned slot) {
     if (i>=locals.size()) locals.resize(i+1);
     return locals[i];
 }
-static Handle& intBuffer(unsigned slot) {
-    auto handle=get_if<Handle>(&local(slot));
-    if (!handle || (*handle)->type!="IntBuffer") fail("expected IntBuffer");
-    return *handle;
-}
 static constexpr size_t frameLimit=8192;
 // Write the base, the count and the address of a collection to view. The
 // caller must keep the owner alive and exclude resizing during use.
-static bool viewWords(const Value& v, bool buffer, int64_t* view) {
+static bool viewWords(const Value& v, unsigned buffer, int64_t* view) {
     auto handle=get_if<Handle>(&v);
     auto list=get_if<List>(&v);
-    if (buffer ? !handle || (*handle)->type!="IntBuffer" : !list || !(*list)->packed()) return false;
+    if (buffer ? !handle || (*handle)->type!=(buffer==1 ? "IntBuffer" : "NumBuffer") : !list || !(*list)->packed()) return false;
     const Words& words=buffer ? (*handle)->words : (*list)->words;
     view[0]=reinterpret_cast<int64_t>(words.data());
     view[1]=static_cast<int64_t>(words.size());
@@ -303,7 +298,7 @@ int64_t rt_args_native(int64_t* words, const char* kinds) {
             break;
         }
         default:
-            if (!viewWords(v,kinds[i]=='b',words)) return 0;
+            if (!viewWords(v,kinds[i]=='b' ? 1 : kinds[i]=='n' ? 2 : 0,words)) return 0;
             words+=3;
         }
     }
@@ -336,7 +331,7 @@ int rt_retry(unsigned loop) {
     return 0;
 }
 void rt_view_i64(unsigned buffer, int64_t* view) {
-    if (!viewWords(take(),buffer,view)) fail(buffer ? "expected IntBuffer" : "expected an integer snapshot");
+    if (!viewWords(take(),buffer,view)) fail(buffer ? "expected a List of numbers" : "expected an integer snapshot");
 }
 void rt_view_text(int64_t* view) {
     const auto s=viewText(stringOf(top()));
@@ -355,16 +350,48 @@ int64_t rt_unbox_unit() {
 }
 void rt_box_buffer(Collection* owner) { give(owner->shared_from_this()); }
 void rt_box_list(Array* owner) { give(owner->shared_from_this()); }
-// A native region appends only to buffers it does not view. Before entering,
-// it pushes each appended and viewed buffer pair to rule out aliases.
+// A native region renews only the view of the list it changes. Before entering,
+// it pushes each pair of such a list and another it views to rule out aliases.
 int rt_alias_i64() {
     auto viewed=take(), appended=take();
     auto a=get_if<Handle>(&appended), b=get_if<Handle>(&viewed);
     if (!a || !b) fail("expected IntBuffer");
     return *a==*b;
 }
-// The word is a safe integer other than negative zero.
-void rt_append_i64(unsigned buffer, int64_t word) { intBuffer(buffer)->words.push_back(word); }
+// Add a word to a list, or keep only the first ones, and renew its view.
+static void renew(int64_t* view, const Words& words) {
+    view[0]=reinterpret_cast<int64_t>(words.data());
+    view[1]=static_cast<int64_t>(words.size());
+}
+void rt_append_word(int64_t* view, int64_t word) {
+    Words& words=reinterpret_cast<Collection*>(view[2])->words;
+    words.push_back(word);
+    renew(view,words);
+}
+void rt_cut_words(int64_t* view, int64_t size) {
+    Words& words=reinterpret_cast<Collection*>(view[2])->words;
+    if (size>=0 && size_t(size)<words.size()) words.resize(size_t(size));
+    renew(view,words);
+}
+// The pieces of a returned struct after the first. Kinds are those of
+// rt_return_native, and 4 for a reference. Native code uses the words directly.
+int64_t rt_slots[256];
+static Value references[256];
+void rt_put_slot(unsigned index, unsigned kind) {
+    Value v=take();
+    if (index>=256) fail("too many values in a struct");
+    if (kind==0) rt_slots[index]=pack(num(v));
+    else if (kind==1) { const double d=num(v); memcpy(&rt_slots[index],&d,8); }
+    else if (kind==2) rt_slots[index]=boolean(v);
+    else references[index]=move(v);
+}
+void rt_slot(unsigned index, unsigned kind) {
+    if (index>=256) fail("too many values in a struct");
+    if (kind==0) stack.emplace_back(unpack(rt_slots[index]));
+    else if (kind==1) { double d; memcpy(&d,&rt_slots[index],8); stack.emplace_back(d); }
+    else if (kind==2) give(rt_slots[index]!=0);
+    else { give(move(references[index])); references[index]=monostate{}; }
+}
 void rt_drop() { take(); }
 void rt_dup() { Value v=take(); give(v); give(v); }
 void rt_unit() { give(monostate{}); }
@@ -512,7 +539,7 @@ void rt_read() {
 void rt_len() {
     Value& value=top();
     auto h=get_if<Handle>(&value);
-    const double n=h && (*h)->type=="IntBuffer" ? (*h)->words.size() : length(value);
+    const double n=h && ((*h)->type=="IntBuffer" || (*h)->type=="NumBuffer") ? (*h)->words.size() : length(value);
     value=n;
 }
 void rt_list(unsigned n) {

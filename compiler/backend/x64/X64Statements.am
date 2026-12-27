@@ -126,6 +126,14 @@ function xStatement(c, item, exitLabel) {
         xArgs(c, pieces);
         xBuild(c, id, len(pieces), true);
     } else {
+        if (k == "return") {
+            let i = 1;
+            while (i < len(a)) {
+                xExpr(c, a[i]);
+                xSlotAt(c, "put_slot", a[i].ty, i);
+                i = i + 1;
+            }
+        }
         xExpr(c, a[0]);
         if (k == "return") { xJump(c, "e9", exitLabel); }
         else if (k == "eval") { xOp(c, "drop"); }

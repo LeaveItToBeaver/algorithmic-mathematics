@@ -1,0 +1,44 @@
+// Generic declarations that every program can use without an import. The
+// compiler reads this file when something first needs it. Names other than
+// Option are for the compiler only: text(xs) calls listText, for example.
+enum Option<T> { Some(value: T), None }
+
+function textOf<T>(x: T): string { return sys.show(x); }
+function jsonOf<T>(x: T): string { return sys.showJson(x); }
+function listText<T>(xs: List<T>): string {
+    let out = "[";
+    for (let i = 0; i < len(xs); i += 1) {
+        if (i > 0) { out += ", "; }
+        out += sys.part(xs[i]);
+    }
+    return out + "]";
+}
+function listJson<T>(xs: List<T>): string {
+    let out = "[";
+    for (let i = 0; i < len(xs); i += 1) {
+        if (i > 0) { out += ","; }
+        out += sys.partJson(xs[i]);
+    }
+    return out + "]";
+}
+function listContains<T>(xs: List<T>, x: T): boolean {
+    for (let i = 0; i < len(xs); i += 1) { if (xs[i] == x) { return true; } }
+    return false;
+}
+// Like slice on other sequences, a negative bound counts from the end.
+function listSlice<T>(xs: List<T>, start: int, end: int): List<T> {
+    const n = len(xs);
+    const from = max(0, start < 0 ? n + start : start);
+    const to = min(n, end < 0 ? n + end : end);
+    const out = List<T>();
+    for (let i: int = from; i < to; i += 1) { push(out, xs[i]); }
+    return out;
+}
+function listJoin<T>(xs: List<T>, between: string): string {
+    let out = "";
+    for (let i = 0; i < len(xs); i += 1) {
+        if (i > 0) { out += between; }
+        out += xs[i];
+    }
+    return out;
+}

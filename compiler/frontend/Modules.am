@@ -2,8 +2,8 @@
 function pass(p, program) {
     while (peek(p) != "") {
         const generic = p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "<";
-        if (generic && contains(list("record", "enum", "function"), peek(p))) { skipTemplate(p); }
-        else if (eat(p, "record")) { push(program.functions, recordDef(p)); }
+        if (generic && contains(list("record", "struct", "enum", "function"), peek(p))) { skipTemplate(p); }
+        else if (eat(p, "record") || eat(p, "struct")) { push(program.functions, recordDef(p)); }
         else if (peek(p) == "enum" && enumNamed(p, p.tokens[p.pos + 1].raw) != false) {
             take(p);
             enumDef(p);
