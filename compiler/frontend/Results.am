@@ -4,26 +4,29 @@
 function fallible(ty): boolean { return slice(ty, 0, 7) == "Result|"; }
 function payloadType(ty, success): string {
     if (!fallible(ty)) { return "Any"; } // unresolved forward call in pass one
+    // A function in the payload can have a Result of its own.
     let i = 7;
-    while (ty[i] != "|") { i = i + 1; }
+    let depth = 0;
+    while (ty[i] != "|" || depth > 0) {
+        if (ty[i] == "<") { depth = depth + 1; }
+        if (ty[i] == ">") { depth = depth - 1; }
+        i = i + 1;
+    }
     if (success) { return slice(ty, 7, i); }
     return slice(ty, i + 1, len(ty));
 }
 function payloadAnnotation(p): string {
-    const ty = canonical(name(p));
-    if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
-    if (!contains(list("Z", "N", "R", "String", "Bool"), ty)) {
-        error(p, "Result payload must be a scalar or typed array");
-    }
+    const ty = typeExpression(p);
+    if (fallible(ty) || contains(list("List", "Any", "Unit"), ty)) { error(p, "Result payload needs a type of its own"); }
     return ty;
 }
 function functionOutput(p, marker): string {
-    // A plain record named Result remains legal.
-    if (peek(p) != marker || p.pos + 2 >= len(p.tokens) ||
-        p.tokens[p.pos + 1].raw != "Result" || p.tokens[p.pos + 2].raw != "<") {
-        return annotation(p, marker);
-    }
-    expect(p, marker);
+    if (!eat(p, marker)) { return "Any"; }
+    return outputType(p);
+}
+// What a function returns. A plain record named Result remains legal.
+function outputType(p): string {
+    if (peek(p) != "Result" || p.tokens[p.pos + 1].raw != "<") { return typeExpression(p); }
     expect(p, "Result");
     expect(p, "<");
     const success = payloadAnnotation(p);
@@ -32,23 +35,21 @@ function functionOutput(p, marker): string {
     expect(p, ">");
     return "Result|" + success + "|" + failure;
 }
-function handledCall(p): Expr {
-    let id = name(p);
-    if (eat(p, ".")) { id = id + "." + name(p); }
-    const value = resolvedCall(p, id, true);
-    if (p.checking && !fallible(value.ty)) { error(p, "expected a Result call"); }
-    return value;
-}
 function resultReturn(p): Expr {
     const start = position(p);
     if (peek(p) != "Ok" && peek(p) != "Err") {
-        const next = handledCall(p);
+        p.subject = true;
+        const next = expression(p, 1);
+        p.subject = false;
+        if (p.checking && !fallible(next.ty)) { error(p, "expected a Result call"); }
         if (p.checking && next.ty != p.output) { error(p, "forwarded Result types must agree"); }
         return next;
     }
     const tag = take(p);
+    const payload = payloadType(p.output, tag == "Ok");
     expect(p, "(");
-    const value = checked(p, expression(p, 1), payloadType(p.output, tag == "Ok"), tag);
+    p.expected = payload;
+    const value = checked(p, expression(p, 1), payload, tag);
     expect(p, ")");
     let flag = "false";
     if (tag == "Ok") { flag = "true"; }

@@ -1,7 +1,9 @@
 // Resolve dependencies, then collect and check declarations across a unit.
 function pass(p, program) {
     while (peek(p) != "") {
-        if (eat(p, "record")) { push(program.functions, recordDef(p)); }
+        const generic = p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "<";
+        if (generic && contains(list("record", "enum", "function"), peek(p))) { skipTemplate(p); }
+        else if (eat(p, "record")) { push(program.functions, recordDef(p)); }
         else if (peek(p) == "enum" && enumNamed(p, p.tokens[p.pos + 1].raw) != false) {
             take(p);
             enumDef(p);
@@ -138,7 +140,7 @@ function header(p, modules, program) {
     return exports;
 }
 function unit(world, path, source, requested, modules, program) {
-    push(world.homes, Home("", builtins(), list(), list()));
+    push(world.homes, Home("", builtins(), list(), list(), list()));
     const p = addFile(world, len(world.homes) - 1, path, source);
     let id = "";
     if (eat(p, "module")) {
@@ -160,6 +162,8 @@ function unit(world, path, source, requested, modules, program) {
     const current = Module(id, list(), false);
     push(modules, current);
     const exports = header(p, modules, program);
+    const shared = world.homes[p.home];
+    shared.exports = exports;
     checkParts(p, program);
     let i = 0;
     while (i < len(exports)) {

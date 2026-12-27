@@ -16,6 +16,18 @@
 
 **Limits.** The compiler's own sources cannot use any of this until the Rust seed is replaced.
 
+### Enums, generics and function values · 2026-12-27
+
+**Problem.** A game has states, events and messages of several kinds. Each needed a record with a kind number and fields for every case, and nothing noticed a missing case. Any helper over a list had to be written again for each element type, or give up its types.
+
+**What shipped.** [Enums and match](docs/compiler.md#enums-and-match), [generics](docs/compiler.md#generic-functions-and-types) with `Option<T>`, [function values](docs/compiler.md#functions-as-values), method calls and wider `Result` payloads.
+
+**How it works.** The front end checks the program as written. A generic declaration is read again from its source for each set of types ([Generics.am](compiler/frontend/Generics.am)). [Gather.am](compiler/lowering/Gather.am) finds the copies and function values that the program really uses. [Lower.am](compiler/lowering/Lower.am) then rewrites enums, `match` and function values into integers, records, `if` and calls. The native analysis and the backends never see them. A program without any of it skips the pass.
+
+**Evidence.** [types.am](tests/types.am) runs each construct, including the order of effects, and [language.test.cjs](tests/language.test.cjs) has about 60 programs that must be refused, on both targets.
+
+**Limits.** The body of a generic function is checked only for the types it is used with. A function value cannot use a `let`. `Array<T>` still holds only scalars, plain enums and arrays of them, so a generic collection of records has to wait for `List<T>`.
+
 ### 0.2 and 0.3
 
 **0.2 and 0.3 are complete as development milestones on `feature/self-hosted-compiler`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.

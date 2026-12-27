@@ -12,6 +12,11 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 - Hexadecimal and binary literals, `1_000_000`, `1e-3` and text with values in it, `` `score ${n}` ``.
 - Constants outside functions, which modules can export.
 - `import game.world.Map` finds modules in folders.
+- [Enums](docs/compiler.md#enums-and-match) with and without data. `match` works on enums and scalars, as a statement or an expression, and must cover every case. A plain enum is an integer in native loops.
+- [Generic](docs/compiler.md#generic-functions-and-types) functions, records and enums, compiled once per set of types, and an `Option<T>` in every program.
+- [Functions as values](docs/compiler.md#functions-as-values): function types, `x => x + k`, functions in fields and constants, and `value.name(args)` for ordinary functions.
+- A `Result` can carry records, enums and functions. Modules can export any record or enum to each other. The stricter rules now apply only to what a JavaScript library exports.
+- Creating a record takes less time on both targets.
 - [`std.Math`](std/README.md#mathematics) has the elementary functions, written in AMLang, with the same bits on every backend. `std.Bits` has 32-bit wrapping arithmetic, bit counts and hashes.
 
 ### Safer libraries (0.2)

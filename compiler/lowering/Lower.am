@@ -1,6 +1,7 @@
 // Lowering rewrites a checked program into the smaller language that the
 // native analysis and the backends know: scalars, records, lists and plain
-// control flow. Nothing after this pass sees an enum or a match.
+// control flow. Nothing after this pass sees an enum, a match, a generic type
+// or a function value.
 //
 // Some values need statements of their own. lowerExpr puts those in out,
 // before the statement being lowered, and returns what stands for the value.
@@ -17,9 +18,27 @@ function fresh(l): string { l.serial = l.serial + 1; return "$" + text(l.serial)
 // A type as the backends know it.
 function coreType(l, ty): string {
     if (typedList(ty)) { return "List:" + coreType(l, element(ty)); }
+    if (fallible(ty)) { return "Result|" + coreType(l, payloadType(ty, true)) + "|" + coreType(l, payloadType(ty, false)); }
     if (primitive(ty)) { return ty; }
-    if (unmarked(l.world, ty)) { return "N"; }
-    return ty;
+    const def = find(l.world.types, ty);
+    if (def != false && def.kind != "record" && plainEnum(def)) { return "N"; }
+    return plainName(ty);
+}
+// A name such as Pair<Z,String> in letters that every target allows. No name
+// in a program has a digit after a '$'.
+function plainName(id): string {
+    if (id == "" || id[len(id) - 1] != ">") { return id; }
+    const marks = "<,>:|";
+    let out = "";
+    let i = 0;
+    while (i < len(id)) {
+        let j = 0;
+        while (j < len(marks) && marks[j] != id[i]) { j = j + 1; }
+        if (j < len(marks)) { out = out + "$" + text(j); }
+        else { out = out + id[i]; }
+        i = i + 1;
+    }
+    return out;
 }
 // Reading it again later gives the same value: nothing in an expression can
 // assign to a variable.
@@ -126,6 +145,76 @@ function enumLayout(l, def): Array {
     }
     return fields;
 }
+// A function value is an enum with a variant for each function it can be. The
+// data are the constants that the function uses.
+function lowerClosure(l, e): Expr {
+    const args = list();
+    const used = e.args[1];
+    let i = 0;
+    while (i < len(used)) {
+        push(args, Expr(e.offset, "var", used[i].ty, used[i].name, list()));
+        i = i + 1;
+    }
+    return lowerVariant(l, Expr(e.offset, "variant", e.ty, e.value, args));
+}
+// Call a function value: directly if there is only one it can be, or else
+// through a function that picks by its number.
+function lowerInvoke(l, e): Expr {
+    const def = find(l.world.types, e.args[0].ty);
+    const args = lowerArgs(l, e.args);
+    const ty = coreType(l, e.ty);
+    if (len(def.members) == 1 && plainEnum(def) && stable(args[0])) {
+        const rest = list();
+        let i = 1;
+        while (i < len(args)) {
+            push(rest, args[i]);
+            i = i + 1;
+        }
+        return Expr(e.offset, "call", ty, plainName(def.members[0].name), rest);
+    }
+    const id = plainName(def.name) + "$call";
+    if (find(l.extras, id) == false) { push(l.extras, dispatcher(l, def, id, ty)); }
+    return Expr(e.offset, "call", ty, id, args);
+}
+function dispatcher(l, def, id, ty): Fn {
+    const parts = typeParts(def.name);
+    const chosenOne = Expr(0, "var", coreType(l, def.name), "f", list());
+    const params = list(Binding("f", chosenOne.ty, false));
+    let i = 0;
+    while (i + 1 < len(parts)) {
+        push(params, Binding("a" + text(i), coreType(l, parts[i]), false));
+        i = i + 1;
+    }
+    let chain = list(Expr(0, "eval", "Unit", "", list(Expr(0, "call", "Unit", "fail", list(
+        Expr(0, "literal", "String", quote("no function of type " + typeName(def.name) + " was made"), list()))))));
+    i = len(def.members);
+    while (i > 0) {
+        i = i - 1;
+        const member = def.members[i];
+        const slots = slotNames(l, member.fields);
+        const args = list();
+        let j = 0;
+        while (j < len(slots)) {
+            push(args, Expr(0, "field", coreType(l, member.fields[j].ty), slots[j], list(chosenOne)));
+            j = j + 1;
+        }
+        j = 1;
+        while (j < len(params)) {
+            push(args, Expr(0, "var", params[j].ty, params[j].name, list()));
+            j = j + 1;
+        }
+        const value = Expr(0, "call", ty, plainName(member.name), args);
+        let body = list(Expr(0, "return", ty, "", list(value)));
+        if (ty == "Unit") { body = list(Expr(0, "eval", ty, "", list(value))); }
+        if (i == len(def.members) - 1) { chain = body; }
+        else {
+            let tag = chosenOne;
+            if (!plainEnum(def)) { tag = Expr(0, "field", "N", "tag", list(chosenOne)); }
+            chain = list(Expr(0, "if", "Unit", "", list(node2(0, "Bool", "==", tag, numeral(0, i)), body, chain)));
+        }
+    }
+    return Fn(l.path, 0, id, "function", params, ty, list(), list(), chain, list(), "");
+}
 function lowerVariant(l, e): Expr {
     const def = find(l.world.types, e.ty);
     const variant = find(def.members, e.value);
@@ -147,12 +236,13 @@ function lowerVariant(l, e): Expr {
         push(values, value);
         i = i + 1;
     }
-    return Expr(e.offset, "call", def.name, def.name, values);
+    const id = plainName(def.name);
+    return Expr(e.offset, "call", id, id, values);
 }
 // A list of all names or values of a plain enum, built when first used.
 function enumTable(l, e, ty, what): Expr {
     const def = find(l.world.types, ty);
-    const id = def.name + "$" + what;
+    const id = plainName(def.name) + "$" + what;
     let listed = "List:N";
     if (what == "names") { listed = "List:String"; }
     if (find(l.extras, id) == false) {
@@ -327,6 +417,9 @@ function lowerExpr(l, e): Expr {
         return Expr(e.offset, k, coreType(l, e.ty), e.value, list(lowerExpr(l, e.args[0]), ty));
     }
     if (k == "variant") { return lowerVariant(l, e); }
+    if (k == "closure") { return lowerClosure(l, e); }
+    if (k == "invoke") { return lowerInvoke(l, e); }
+    if (k == "call") { return Expr(e.offset, k, coreType(l, e.ty), plainName(e.value), lowerArgs(l, e.args)); }
     if (k == "match") { return lowerMatchValue(l, e); }
     if (k == "cases") { return lowerCases(l, e); }
     if (k == "letIn") { return lowerLet(l, e); }
@@ -413,7 +506,7 @@ function lowerAlone(l, f, e, params): Expr {
     l.out = outer;
     if (len(lines) == 0) { return value; }
     push(lines, Expr(value.offset, "return", value.ty, "", list(value)));
-    const id = f.name + "$when" + text(len(l.extras));
+    const id = plainName(f.name) + "$when" + text(len(l.extras));
     push(l.extras, Fn(f.path, value.offset, id, "function", params, value.ty, list(), list(), lines, list(), ""));
     const args = list();
     let i = 0;
@@ -443,7 +536,7 @@ function lowerFunction(l, f): Fn {
         push(params, Binding(param.name, coreType(l, param.ty), param.writable));
         i = i + 1;
     }
-    if (f.kind == "record") { return Fn(f.path, f.offset, f.name, f.kind, params, ty, list(), list(), list(), list(), f.scan); }
+    if (f.kind == "record") { return Fn(f.path, f.offset, plainName(f.name), f.kind, params, ty, list(), list(), list(), list(), f.scan); }
     const after = list();
     i = 0;
     while (i < len(params)) {
@@ -465,7 +558,7 @@ function lowerFunction(l, f): Fn {
         push(alternatives, Alternative(alt.name, lowerAlone(l, f, alt.guard, params), lowerLines(l, alt.body)));
         i = i + 1;
     }
-    return Fn(f.path, f.offset, f.name, f.kind, params, ty, pre, post, body, alternatives, f.scan);
+    return Fn(f.path, f.offset, plainName(f.name), f.kind, params, ty, pre, post, body, alternatives, f.scan);
 }
 // Most programs, such as the compiler itself, have nothing to lower.
 function lowered(world, program): Program {
@@ -476,10 +569,13 @@ function lowered(world, program): Program {
     let i = 0;
     while (i < len(world.types)) {
         const def = world.types[i];
-        if (def.kind == "enum") {
-            high = true;
-            if (!plainEnum(def)) {
-                push(functions, Fn(def.path, 0, def.name, "record", enumLayout(l, def), def.name, list(), list(), list(), list(), "enum"));
+        high = high || def.made || def.kind == "enum";
+        if (!openType(def.name)) {
+            const id = plainName(def.name);
+            if (def.kind == "record" && def.made) {
+                push(functions, lowerFunction(l, Fn(def.path, 0, id, "record", def.members, id, list(), list(), list(), list(), "")));
+            } else if (def.kind != "record" && !plainEnum(def)) {
+                push(functions, Fn(def.path, 0, id, "record", enumLayout(l, def), id, list(), list(), list(), list(), "enum"));
             }
         }
         i = i + 1;

@@ -10,35 +10,43 @@ function constantDef(p, program) {
     const id = name(p);
     if (!p.checking) {
         declare(p, Signature(id, list(), "Any", "const", Constant(p.home, p.file, start, p.prefix + id, false, false)));
-        annotation(p, ":");
-        expect(p, "=");
-        expression(p, 1);
-        expect(p, ";");
+        skipConstant(p);
         return;
     }
     const at = position(p);
     const sig = find(p.defs, id);
     const value = constantValue(p, sig, at);
-    while (!eat(p, ";")) { take(p); }
+    skipConstant(p);
     push(program.functions, Fn(p.path, at, p.prefix + id, "constant", list(), value.ty, list(), list(),
         list(Expr(at, "return", value.ty, "", list(sig.origin.value))), list(), ""));
+}
+// A function as the value can have a block with semicolons of its own.
+function skipConstant(p) {
+    let depth = 0;
+    while (depth > 0 || peek(p) != ";") {
+        const word = take(p);
+        if (word == "{") { depth = depth + 1; }
+        if (word == "}") { depth = depth - 1; }
+    }
+    take(p);
 }
 // The value of a constant where offset uses it.
 function constantValue(p, sig, offset): Expr {
     if (!p.checking) { return Expr(offset, "empty", "Any", "", list()); }
     const origin = sig.origin;
     if (origin.value == false) {
-        if (origin.busy) { diagnostic(p.path, p.source, offset, "constant " + sig.name + " depends on itself"); }
+        if (origin.busy) { complain(p, offset, "constant " + sig.name + " depends on itself"); }
         origin.busy = true;
         const q = parserAt(p.world, origin.home, origin.file, origin.start);
         q.pure = true;
         const id = name(q);
         const ty = annotation(q, ":");
         expect(q, "=");
+        q.expected = ty;
         const value = foldInteger(checked(q, expression(q, 1), ty, id));
         expect(q, ";");
         if (!contains(list("Z", "N", "R", "Number", "Bool", "String"), value.ty) && !typedList(value.ty) && !unmarked(p.world, value.ty)) {
-            diagnostic(q.path, q.source, value.offset, "a constant needs a scalar or a typed array, as in const xs: Array<int> = [1, 2];");
+            complain(q, value.offset, "a constant needs a scalar or a typed array, as in const xs: Array<int> = [1, 2];");
         }
         origin.value = value;
         origin.busy = false;

@@ -5,12 +5,20 @@ function importMember(p, dep, sig, key) {
 }
 // A type of this module that its importers could not name.
 function hiddenType(p, exports, ty): boolean {
-    if (primitive(ty) || slice(ty, 0, len(p.prefix)) != p.prefix) { return false; }
-    const id = slice(ty, len(p.prefix), len(ty));
+    let parts = typeParts(ty);
+    if (typedList(ty)) { parts = list(element(ty)); }
+    if (fallible(ty)) { parts = list(payloadType(ty, true), payloadType(ty, false)); }
+    let i = 0;
+    while (i < len(parts)) {
+        if (hiddenType(p, exports, parts[i])) { return true; }
+        i = i + 1;
+    }
+    if (primitive(ty) || callableType(ty) || slice(ty, 0, len(p.prefix)) != p.prefix) { return false; }
+    const id = typeHead(slice(ty, len(p.prefix), len(ty)));
     return !contains(id, "$") && !contains(exports, id);
 }
 function checkExport(p, exports, sig, key) {
-    if (sig == false || !contains(list("fn", "algorithm", "struct", "const", "enum"), sig.kind) || find(p.uses, key) != false) {
+    if (sig == false || !contains(list("fn", "algorithm", "struct", "const", "enum", "template"), sig.kind) || find(p.uses, key) != false) {
         error(p, "expected a local function to export: " + key);
     }
     let hidden = hiddenType(p, exports, sig.ty);
@@ -27,6 +35,7 @@ function checkLibrary(world, program) {
     let i = 0;
     while (i < len(program.exports)) {
         const f = find(program.functions, program.exports[i]);
+        if (f == false) { fail(program.exports[i] + " is generic or an enum, which JavaScript cannot use"); }
         let j = 0;
         while (j < len(f.params)) {
             const param = f.params[j];
@@ -45,6 +54,14 @@ function plainField(f, field) {
     }
 }
 function hostType(world, f, ty) {
+    if (fallible(ty)) {
+        hostType(world, f, payloadType(ty, true));
+        hostType(world, f, payloadType(ty, false));
+        if (find(world.types, payloadType(ty, true)) != false || find(world.types, payloadType(ty, false)) != false) {
+            fail(f.path + ": the Result of " + f.name + " needs a scalar or typed array payload to be used from JavaScript");
+        }
+        return;
+    }
     const def = find(world.types, ty);
     if (unmarked(world, ty) || (def != false && def.kind != "record")) {
         fail(f.path + ": JavaScript cannot check a " + typeName(ty) + ", which " + f.name + " shares");

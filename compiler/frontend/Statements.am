@@ -36,7 +36,7 @@ function bufferWrite(p, start, target): Block {
     expect(p, ";");
     if (!p.checking) { return single(start, "eval", value.ty, "", list(value), false); }
     if (target.kind != "host" || target.value != "intAt" || !bufferOwner(p, target.args[0])) {
-        diagnostic(p.path, p.source, start,
+        complain(p, start,
             "indexed assignment requires an IntBuffer variable or read-only field of one (typed arrays are immutable)");
     }
     const buffer = target.args[0];
@@ -62,6 +62,7 @@ function assignment(p, start): Expr {
         const key = name(p);
         const ty = fieldType(p, local.ty, key, true);
         const op = takeAssignment(p);
+        p.expected = ty;
         let rhs = expression(p, 1);
         if (op != "=") {
             const owner = Expr(start, "var", local.ty, id, list());
@@ -69,8 +70,9 @@ function assignment(p, start): Expr {
         }
         return Expr(start, "set", ty, id, list(key, checked(p, rhs, ty, key)));
     }
-    if (!local.writable) { diagnostic(p.path, p.source, start, "immutable binding " + id + " (use let)"); }
+    if (!local.writable) { complain(p, start, "immutable binding " + id + " (use let)"); }
     const op = takeAssignment(p);
+    p.expected = local.ty;
     let rhs = expression(p, 1);
     if (op != "=") { rhs = binary(p, Expr(start, "var", local.ty, id, list()), compoundOf(op), rhs); }
     return Expr(start, "assign", local.ty, id, list(checked(p, rhs, local.ty, id)));
@@ -81,6 +83,7 @@ function binding(p, start, keyword): Expr {
     const id = name(p);
     let ty = annotation(p, ":");
     expect(p, "=");
+    p.expected = ty;
     const value = expression(p, 1);
     if (ty == "Any") { ty = value.ty; }
     const code = checked(p, value, ty, id);
@@ -150,7 +153,7 @@ function statement(p): Block {
     }
     if (peek(p) == "break" || peek(p) == "continue") {
         const jump = take(p);
-        if (p.loops == 0) { diagnostic(p.path, p.source, start, jump + " outside a loop"); }
+        if (p.loops == 0) { complain(p, start, jump + " outside a loop"); }
         expect(p, ";");
         // Nothing after it runs. The loop itself never counts as returning.
         return single(start, jump, "Unit", "", list(), true);
@@ -158,7 +161,10 @@ function statement(p): Block {
     if (eat(p, "return")) {
         let value = Expr(start, "empty", "Unit", "", list());
         if (fallible(p.output)) { value = resultReturn(p); }
-        else if (peek(p) != ";") { value = expression(p, 1); }
+        else if (peek(p) != ";") {
+            p.expected = p.output;
+            value = expression(p, 1);
+        }
         const result = checked(p, value, p.output, "return");
         expect(p, ";");
         return single(start, "return", p.output, "", list(result), true);

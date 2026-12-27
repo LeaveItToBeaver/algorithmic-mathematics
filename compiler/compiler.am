@@ -7,8 +7,11 @@ part frontend.Constants;
 part frontend.Builtins;
 part frontend.System;
 part frontend.TypeTable;
+part frontend.Generics;
 part frontend.Types;
 part frontend.Expressions;
+part frontend.Calls;
+part frontend.Closures;
 part frontend.Results;
 part frontend.Enums;
 part frontend.Statements;
@@ -22,6 +25,7 @@ part analysis.LoopReport;
 part frontend.Interfaces;
 part frontend.Modules;
 part analysis.Strict;
+part lowering.Gather;
 part lowering.Lower;
 part backend.js.JsExpressions;
 part backend.js.JsStatements;
@@ -39,9 +43,11 @@ part backend.x64.X64Statements;
 part backend.x64.X64Functions;
 
 function compile(path: string, source: string, mode: string): string {
-    const world = World(list(), list(), path);
+    const world = World(list(), list(), list(), list(), path);
+    prelude(world);
     const checkedProgram = Program(list(), list(), "");
     unit(world, path, source, "", list(), checkedProgram);
+    gather(world, checkedProgram);
     if (mode == "library" && len(checkedProgram.exports) > 0) { checkLibrary(world, checkedProgram); }
     const program = lowered(world, checkedProgram);
     if (mode == "ir-strict" || mode == "x64-strict") { checkStrict(program); }

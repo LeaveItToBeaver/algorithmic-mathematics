@@ -71,6 +71,10 @@ function functionDef(p): Fn {
     if (eat(p, "test")) {
         const testName = name(p);
         declare(p, Signature(testName, list(), "Unit", "test", false));
+        if (!p.checking) {
+            skipBody(p);
+            return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), list(), list(), "");
+        }
         p.output = "Unit";
         p.loops = 0;
         p.math = false;
@@ -80,6 +84,8 @@ function functionDef(p): Fn {
     const adaptive = !math && eat(p, "algorithm");
     if (!math && !adaptive) { expect(p, "function"); }
     const id = name(p);
+    if (p.suffix != "") { typeParameters(p); }
+    else if (peek(p) == "<") { error(p, "an algorithm cannot have type parameters"); }
     expect(p, "(");
     const params = parameters(p, false);
     let marker = ":";
@@ -90,13 +96,19 @@ function functionDef(p): Fn {
     }
     let callable = "fn";
     if (adaptive) { callable = "algorithm"; }
-    declare(p, Signature(id, params, ty, callable, false));
+    if (p.suffix == "") { declare(p, Signature(id, params, ty, callable, false)); }
     let kind = "function";
     if (adaptive) {
         kind = "algorithm";
         if (!repeatable(ty)) {
             error(p, "algorithm must return int, uint, boolean or a typed array of them");
         }
+    }
+    // The first pass only needs what others can see of a function.
+    if (!p.checking && !math) {
+        skipBody(p);
+        while (adaptive && peek(p) == "variant") { skipBody(p); }
+        return Fn(p.path, start, p.prefix + id, kind, params, ty, list(), list(), list(), list(), "");
     }
     let i = 0;
     while (i < len(params)) {
@@ -142,5 +154,5 @@ function functionDef(p): Fn {
     p.scratch = list();
     let scan = "";
     if (p.checking) { scan = recognizeScan(params, ty, body); }
-    return Fn(p.path, start, p.prefix + id, kind, params, ty, before, after, body, alternatives, scan);
+    return Fn(p.path, start, p.prefix + id + p.suffix, kind, params, ty, before, after, body, alternatives, scan);
 }

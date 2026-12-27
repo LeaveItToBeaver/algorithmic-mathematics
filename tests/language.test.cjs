@@ -134,11 +134,105 @@ for (const [label, body, pattern] of [
 ]) rejects(label, E + main(body), pattern);
 rejects("a variant declared twice", "enum E { A, A } " + main(""), /duplicate variant A/);
 
+// Generic declarations and function values.
+prints("generics from other modules", `import lib.Boxes as B
+import lib.Boxes use Boxes.Box, Boxes.open, Boxes.Maybe
+import lib.Other
+record Own(n: int);
+function show<T>(b: Box<T>, f: (T) => string): string { return f(open(b)); }
+function main() {
+    const own = Box(Own(4));
+    print(show(own, o => text(o.n)));
+    print(show(B.wrap("t"), s => s + "!"));
+    print(B.wrap(B.wrap(5)).open().open());
+    print(own.open().n + Other.five().open());
+    const m: Maybe<Own> = Maybe.No;
+    print(match (m) { Yes(o) => o.n, No => -1 });
+    print(B.twice(x => x * 3)(2));
+}`, "4\nt!\n5\n9\n-1\n18", { "lib/Boxes.am": `module lib.Boxes
+export Box, open, wrap, Maybe, twice
+record Box<T>(item: T);
+enum Maybe<T> { Yes(value: T), No }
+function open<T>(b: Box<T>): T { return inner(b); }
+function inner<T>(b: Box<T>): T { return b.item; }
+function wrap<T>(x: T): Box<T> { return Box(x); }
+function twice(f: (int) => int): (int) => int { return x => f(f(x)); }`,
+    "lib/Other.am": `module lib.Other
+import Boxes use Boxes.Box
+export five
+function five(): Box<int> { return Box(5); }` });
+prints("Results with records, enums and functions", `record Body(x: int);
+enum Fault { Missing(name: string), Broken }
+function load(id: int): Result<Body, Fault> {
+    if (id == 0) { return Err(Fault.Missing("zero")); }
+    if (id < 0) { return Err(Fault.Broken); }
+    return Ok(Body(id));
+}
+function again(id: int): Result<Body, Fault> { return load(id); }
+function pick<T>(ok: boolean, x: T): Result<T, string> {
+    if (ok) { return Ok(x); }
+    return Err("no");
+}
+function show(id: int): string {
+    match (again(id)) {
+        Ok(b) { return text(b.x); }
+        Err(f) { return match (f) { Missing(s) => s, Broken => "broken" }; }
+    }
+}
+function run(f: (int) => Result<Body, Fault>): string {
+    match (f(3)) { Ok(b) { return "ok " + text(b.x); } Err(f2) { return "bad"; } }
+}
+function main() {
+    print(show(1) + show(0) + show(-1) + run(load) + run(n => Err(Fault.Broken)) + run(n => load(n + 1)));
+    match (pick(true, (x: int) => x + 1)) { Ok(f) { print(f(1)); } Err(e) { print(e); } }
+    match (pick(false, 1)) { Ok(n) { print(n); } Err(e) { print(e); } }
+}`, "1zerobrokenok 3badok 4\n2\nno");
+const G = `record Own(n: int); enum Kind { X, Y } record Pair<A, B>(a: A, b: B); enum Tree<T> { Leaf(value: T), Node(left: Tree<T>, right: Tree<T>) }
+function id<T>(x: T): T { return x; } function make<T>(): Option<T> { return Option.None; }
+function apply<T, U>(x: T, f: (T) => U): U { return f(x); } function add(a: int, b: int): int { return a + b; }
+function count<T>(x: T, n: int): int { return n == 0 ? 0 : count(Pair(x, x), n - 1); } `;
+for (const [label, body, pattern] of [
+    ["a parameter nothing tells", "const o = make();", /cannot tell T of make\. Write it, as in make<int>/],
+    ["a variant nothing tells", "const o = Option.None;", /cannot tell T of Option/],
+    ["too many types", "print(id<int, int>(1));", /id takes 1 types, got 2/],
+    ["a generic record without types", "const f = (p: Pair) => 1;", /Pair needs its types/],
+    ["two types for one parameter", 'const t = Tree.Node(Tree.Leaf(1), Tree.Leaf("a"));', /expected Tree<int>, got Tree<string>/],
+    ["an argument that does not fit the types given", 'print(id<int>("a"));', /id\.x expected int, got string/],
+    ["a mistake inside a generic function", "print(apply(Own(1), o => o.m));", /unknown field Own\.m/],
+    ["types that grow without end", "print(count(1, 3));", /needs itself with ever larger types/],
+    ["a function value nothing tells", "const f = x => x;", /cannot tell the type of x/],
+    ["a function value with the wrong count", "print(apply(1, (a, b) => a));", /expected \(int\) => U, got a function of 2 parameters/],
+    ["a function value of another type", 'const f: (int) => int = (s: string) => 1;', /expected \(int\) => int, got \(string\) => int/],
+    ["a named function of another type", "const f: (string) => int = id<int>;", /expected \(string\) => int, got \(int\) => int/],
+    ["a call with the wrong count", "const f = add; print(f(1));", /expects 2 arguments, got 1/],
+    ["a call of a number", "const n = 3; print(n(1));", /int is not a function/],
+    ["a let inside a function value", "let k = 1; const f = (x: int) => x + k; k = 2;", /can only use constants of the code around it\. Copy k/],
+    ["a change to a let around a function value", "let k = 1; const f = (x: int) => { k += x; };", /can only use constants/],
+    ["a parameter named like a binding around it", "const x = 1; const f = (x: int) => x;", /duplicate binding x/],
+    ["a function value that forgets to return", "const f = (x: int) => { if (x > 0) { return 1; } };", /must return int on every path/],
+    ["a function value with two result types", 'const f = (x: int) => { if (x > 0) { return 1; } return "a"; };', /every choice needs one type/],
+    ["break out of a function value", "while (true) { const f = (x: int) => { break; }; }", /break outside a loop/],
+    ["functions compared", "const f = add; print(f == f);", /cannot compare functions/],
+    ["text of a function", "print(add);", /a function has no text/],
+    ["a builtin as a value", "const f = text;", /text is not a value/],
+    ["an unknown value as a function", "const f: (int) => int = list(1)[0];", /value of unknown type/],
+    ["an unknown method", "print(Own(1).size());", /Own has no function size/],
+    ["a Result that a function value drops", "const f = (x: int) => { g(x); };", /unknown function g/]
+]) rejects(label, G + main(body), pattern);
+rejects("a type parameter declared twice", "function f<T, T>(x: T) {} " + main(""), /duplicate type parameter T/);
+rejects("a generic algorithm", "algorithm f<T>(x: int): int { return x; } " + main(""), /an algorithm cannot have type parameters/);
+rejects("a function value in an algorithm", "function g(x: int): int { return x; } algorithm f(x: int): int { const h = g; return h(x); } " + main(""), /cannot call a function value/);
+rejects("a call of an untyped parameter", "function f(g) { return g(1); } " + main(""), /g has no type\. To call it/);
+rejects("a mistake that shows the types", 'function f<T>(x: T): int { return x * 2; } ' + main('print(f("a"));'), /expected number, got string \(in f<string>\)/);
+
 // JavaScript can only hold values that a check at the boundary covers.
 for (const [label, src, pattern] of [
     ["a record with a let field", "export Rec record Rec(let n: int);", /immutable scalar/],
     ["a function that returns such a record", "export f, Rec record Rec(let n: int); function f(): Rec { return Rec(1); }", /immutable scalar/],
     ["a record with a collection", "export Rec record Rec(m: StringMap);", /immutable scalar/],
+    ["a generic function", "export f function f<T>(x: T): T { return x; }", /generic/],
+    ["a function that takes a function", "export f function f(g: (int) => int): int { return g(1); }", /cannot check a \(int\) => int/],
+    ["a Result with a record", 'export f, Rec record Rec(n: int); function f(): Result<Rec, string> { return Ok(Rec(1)); }', /scalar or typed array payload/],
     ["an enum", "export f, E enum E { A } function f(e: E): int { return 1; }", /cannot check a E/]
 ]) test("a library cannot share " + label, () => fixture(files(src), (file, dir) => {
     const r = node("library", file, path.join(dir, "lib.cjs"));

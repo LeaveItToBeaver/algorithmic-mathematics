@@ -10,23 +10,32 @@ record Signature(name: string, params: Array, ty: string, kind: string, origin: 
 record Block(nodes: Array, returns: boolean);
 record Module(name: string, exports: Array, let ready: boolean);
 record Link(name: string, target: string);
-// scratch holds the bindings an algorithm body allocated itself, by identity.
 // A module's declarations and files, so that a declaration can be read again
 // from anywhere. Nothing here refers back to a parser or to the world itself.
 record Source(path: string, text: string, tokens: Array);
-record Home(let prefix: string, defs: Array, uses: Array, files: Array);
+record Home(let prefix: string, defs: Array, uses: Array, files: Array, let exports: Array);
 // root is the path of the program. Modules in folders are found from there.
-record World(homes: Array, types: Array, root: string);
+// templates are the generic declarations and instances the functions that
+// calls asked them for.
+record World(homes: Array, types: Array, templates: Array, instances: Array, root: string);
+// What a function value written inside another function can see of it.
+record Frame(locals: Array, captures: Array, up: Any);
+// scratch holds the bindings an algorithm body allocated itself, by identity.
+// types are the parameters of the generic declaration being read, suffix its
+// types as part of its name, and note the same for messages. expected is the
+// type that the next expression should have, or Any.
 record Parser(
     path: string, source: string, tokens: Array, let pos: uint,
     defs: Array, let locals: Array, let checking: boolean, let math: boolean,
     let output: string, let prefix: string, uses: Array, let pure: boolean,
     let scratch: Array, world: World, home: int, file: int, let loops: int,
-    let subject: boolean
+    let subject: boolean, types: Array, let suffix: string, let note: string,
+    let expected: string, let captures: Array, let frame: Any
 );
 function parserAt(world, home, file, start): Parser {
     const owner = world.homes[home];
     const input = owner.files[file];
     return Parser(input.path, input.text, input.tokens, start, owner.defs, list(),
-        true, false, "Any", owner.prefix, owner.uses, false, list(), world, home, file, 0, false);
+        true, false, "Any", owner.prefix, owner.uses, false, list(), world, home, file, 0, false,
+        list(), "", "", "Any", list(), false);
 }

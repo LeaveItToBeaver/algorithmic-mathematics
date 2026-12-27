@@ -17,6 +17,7 @@ function precedence(op, math): number {
 }
 
 function expression(p, minimum): Expr {
+    const want = p.expected;
     let left = atom(p);
     while (precedence(operatorAt(p), p.math) >= minimum) {
         const op = operatorAt(p);
@@ -29,8 +30,11 @@ function expression(p, minimum): Expr {
     }
     if (minimum == 1 && eat(p, "?")) {
         const test = checked(p, left, "Bool", "?");
+        p.expected = want;
         const yes = expression(p, 1);
         expect(p, ":");
+        p.expected = want;
+        if (want == "Any") { p.expected = yes.ty; }
         return choice(p, test, yes, expression(p, 1));
     }
     return left;
@@ -50,88 +54,13 @@ function sharedType(p, yes, no): string {
         else if (typedList(no.ty) && yes.kind == "array") { ty = no.ty; }
         else if (!(typedList(yes.ty) && no.kind == "array")) {
             if (p.checking && yes.ty != "Any" && no.ty != "Any") {
-                diagnostic(p.path, p.source, no.offset,
+                complain(p, no.offset,
                     "every choice needs one type, got " + typeName(yes.ty) + " and " + typeName(no.ty));
             }
             ty = "Any";
         }
     }
     return ty;
-}
-
-// Algorithms, guards and contracts may call these and other algorithms, whose
-// bodies follow the same rules. Scratch storage comes from std.Arrays,
-// matched by resolved name so another module cannot stand in.
-function pureCall(target): boolean {
-    return contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt",
-        "std$Arrays$ints", "std$Arrays$filled", "std$Arrays$appendInt", "std$Arrays$toInts",
-        "std$Arrays$chunks"), target);
-}
-// Only a const binding that received a fresh buffer in this body can change.
-function scratch(p, e): boolean {
-    return e.kind == "var" && contains(p.scratch, find(p.locals, e.value));
-}
-
-function call(p, id): Expr {
-    const handled = p.subject;
-    p.subject = false;
-    return resolvedCall(p, id, handled);
-}
-function resolvedCall(p, id, handled): Expr {
-    const start = previous(p);
-    const def = find(p.defs, id);
-    if (p.checking && def == false) { diagnostic(p.path, p.source, start, "unknown function " + id); }
-    if (def != false && def.kind == "test") { diagnostic(p.path, p.source, start, "test blocks are not callable"); }
-    const imported = find(p.uses, id);
-    let target = id;
-    if (imported != false) { target = imported.target; }
-    else if (def != false && def.kind != "builtin") { target = p.prefix + id; }
-    // The first pass has not declared later functions yet. The checking pass has.
-    if (p.pure && p.checking && !pureCall(target) && !(def != false && def.kind == "algorithm")) {
-        diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
-    }
-    const args = list();
-    expect(p, "(");
-    if (!eat(p, ")")) {
-        let more = true;
-        while (more) {
-            const value = expression(p, 1);
-            if (def != false && len(args) < len(def.params)) {
-                const param = def.params[len(args)];
-                push(args, checked(p, value, param.ty, id + "." + param.name));
-            } else { push(args, value); }
-            more = eat(p, ",");
-        }
-        expect(p, ")");
-    }
-    if (def != false && def.kind == "builtin" && len(args) == 1 && (id == "text" || id == "print")) {
-        const shown = shownEnum(p, args[0]);
-        pop(args);
-        push(args, shown);
-    }
-    let ty = "Any";
-    if (def != false) {
-        if (id != "list" && len(args) != len(def.params)) {
-            diagnostic(p.path, p.source, start, id + " expects " + text(len(def.params)) + " arguments, got " + text(len(args)));
-        }
-        ty = def.ty;
-        if (!handled && fallible(ty)) {
-            diagnostic(p.path, p.source, start, "handle " + id + " with match or return its Result");
-        }
-    }
-    if (id == "push" || id == "pop") {
-        if (len(args) > 0 && typedList(args[0].ty)) { diagnostic(p.path, p.source, start, "cannot mutate a typed array"); }
-    }
-    if (p.pure && target == "std$Arrays$appendInt" && len(args) > 0 && !scratch(p, args[0])) {
-        diagnostic(p.path, p.source, start, "an algorithm can only append to a scratch buffer it allocated");
-    }
-    if (imported != false) { return Expr(start, "call", ty, imported.target, args); }
-    if (def != false && def.kind == "builtin") {
-        if (id == "slice" && (args[0].ty == "String" || typedList(args[0].ty))) { ty = args[0].ty; }
-        if (slice(id, 0, 4) == "sys.") { return Expr(start, "host", ty, slice(id, 4, len(id)), args); }
-        return Expr(start, "call", ty, id, args);
-    }
-    return Expr(start, "call", ty, p.prefix + id, args);
 }
 
 function bracket(p): Expr {
@@ -161,8 +90,12 @@ function bracket(p): Expr {
 function primary(p): Expr {
     const start = position(p);
     const token = peek(p);
-    if (token == "") { diagnostic(p.path, p.source, start, "expected an expression"); }
+    const want = p.expected;
+    p.expected = "Any";
+    if (token == "") { complain(p, start, "expected an expression"); }
+    if (closureAhead(p)) { return closure(p, start, want); }
     if (eat(p, "(")) {
+        p.expected = want;
         const value = expression(p, 1);
         expect(p, ")");
         return value;
@@ -186,7 +119,7 @@ function primary(p): Expr {
     }
     if (token[0] == "\"") { return Expr(start, "literal", "String", take(p), list()); }
     if (token == "true" || token == "false") { return Expr(start, "literal", "Bool", take(p), list()); }
-    if (eat(p, "@")) { return call(p, name(p)); }
+    if (eat(p, "@")) { return call(p, name(p), want); }
     if (eat(p, "let")) {
         const id = name(p);
         expect(p, "=");
@@ -199,48 +132,70 @@ function primary(p): Expr {
     }
     if (token == "match" && p.tokens[p.pos + 1].raw == "(" && find(p.defs, token) == false) {
         take(p);
-        return matchValue(p, start);
+        return matchValue(p, start, want);
     }
+    return nameValue(p, start, want);
+}
+// What a name starts: a variable, a call, a constant, a function as a value,
+// or a variant after the name of its enum. Module.name counts as one name.
+function nameValue(p, start, want): Expr {
     let id = name(p);
-    if (peek(p) == "(") { return call(p, id); }
-    if (peek(p) == "." && find(p.locals, id) == false) {
-        let def = enumNamed(p, id);
+    const local = visible(p, id);
+    if (peek(p) == ".") {
         const longer = id + "." + p.tokens[p.pos + 1].raw;
-        if (def == false && p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "." && enumNamed(p, longer) != false) {
+        const called = p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "(";
+        if (find(p.defs, longer) != false) {
+            if (local == false || called) {
+                take(p);
+                take(p);
+                return declaredValue(p, start, longer, want);
+            }
+        } else if (local == false && called && enumNamed(p, id) == false && templateNamed(p, id) == false
+            && (find(p.defs, id) == false || find(p.defs, id).kind != "const")) {
             take(p);
             take(p);
-            def = enumNamed(p, longer);
+            return call(p, longer, want);
         }
-        if (def != false) {
-            take(p);
-            return variantValue(p, def, start);
-        }
     }
-    if (peek(p) == "." && p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "(") {
-        take(p);
-        return call(p, id + "." + name(p));
+    if (local != false && !(peek(p) == "(" && !callableType(local.ty) && find(p.defs, id) != false)) {
+        return Expr(start, "var", local.ty, id, list());
     }
-    const local = find(p.locals, id);
-    if (local == false && peek(p) == "." && find(p.defs, id + "." + p.tokens[p.pos + 1].raw) != false) {
-        take(p);
-        id = id + "." + name(p);
+    return declaredValue(p, start, id, want);
+}
+function declaredValue(p, start, id, want): Expr {
+    const def = find(p.defs, id);
+    const generic = templateNamed(p, id);
+    if (generic != false) {
+        let types = list();
+        if (peek(p) == "<") { types = typeArguments(p); }
+        if (generic.kind == "enum" && eat(p, ".")) { return genericVariant(p, start, generic, types, want); }
+        if (peek(p) == "(") { return genericCall(p, start, generic, types, list(), want, takeSubject(p)); }
+        return genericValue(p, start, generic, types, want);
     }
-    if (local != false) { return Expr(start, "var", local.ty, id, list()); }
+    if (def != false && def.kind == "enum" && eat(p, ".")) { return variantValue(p, enumNamed(p, id), start); }
+    if (def != false && def.kind == "const") { return constantValue(p, def, start); }
+    if (peek(p) == "(") { return call(p, id, want); }
     if (contains(list("pi", "inf", "NaN"), id)) { return Expr(start, "constant", "Number", id, list()); }
-    const outer = find(p.defs, id);
-    if (outer != false && outer.kind == "const") { return constantValue(p, outer, start); }
     // The first pass has not seen later declarations or other files.
     if (!p.checking) { return Expr(start, "empty", "Any", "", list()); }
-    diagnostic(p.path, p.source, start, "unknown binding " + id);
+    if (def != false && contains(list("fn", "algorithm", "struct"), def.kind)) { return functionValue(p, start, id, def); }
+    if (def != false && def.kind == "builtin") {
+        complain(p, start, id + " is not a value. Write a function that calls it, as in x => " + id + "(x)");
+    }
+    complain(p, start, "unknown binding " + id);
     return Expr(start, "empty", "Unit", "", list());
 }
 
 function atom(p): Expr {
     let value = primary(p);
-    while (peek(p) == "." || peek(p) == "[") {
-        if (eat(p, ".")) {
+    while (peek(p) == "." || peek(p) == "[" || (peek(p) == "(" && callable(p, value))) {
+        if (peek(p) == "(") { value = invoke(p, value); }
+        else if (eat(p, ".")) {
+            const at = position(p);
             const key = name(p);
-            if (key == "index" && p.checking && !typedList(value.ty) && unmarked(p.world, value.ty)) {
+            const def = find(p.world.types, value.ty);
+            if (peek(p) == "(") { value = methodCall(p, value, key, at); }
+            else if (key == "index" && def != false && def.kind == "enum" && plainEnum(def)) {
                 value = Expr(value.offset, "enumIndex", "N", "", list(value));
             } else {
                 const ty = fieldType(p, value.ty, key, false);
@@ -256,11 +211,17 @@ function atom(p): Expr {
             } else {
                 const index = checked(p, offset, "Number", "index");
                 if (p.checking && !typedList(value.ty) && !contains(list("String", "List", "Any"), value.ty)) {
-                    error(p, "cannot index " + value.ty);
+                    error(p, "cannot index " + typeName(value.ty));
                 }
                 value = Expr(value.offset, "at", element(value.ty), "", list(value, index));
             }
         }
     }
     return value;
+}
+// A parenthesis after a value calls it. A variable that is no function gets a
+// message about its type. After anything else a parenthesis is a mistake that
+// whatever comes next reports.
+function callable(p, value): boolean {
+    return callableType(value.ty) || (p.checking && value.kind == "var");
 }

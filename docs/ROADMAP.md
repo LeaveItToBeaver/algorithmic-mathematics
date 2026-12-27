@@ -50,16 +50,16 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | Hexadecimal, binary, `1_000_000` and `1e-3` literals | ✅ | |
 | Constants outside functions | ✅ | `const WIDTH = 640;` at the top of a file, exported like a function |
 | Modules in folders, `import game.world.Map` | ✅ | |
-| Enums, with and without data | ⬜ | `enum Shape { Circle(r: number), Empty }`. A plain enum costs no more than an integer |
-| `match` over enums, checked for missing cases | 🟡 | Only `Result` today |
-| Function values and lambdas | ⬜ | Pass, store and call functions. `(x) => x * 2` infers its types |
-| Generic functions and records | ⬜ | `function first<T>(xs: Array<T>): T`. No cost at run time |
-| Optional values | ⬜ | An `Option` that `match` must open. No null |
-| `Result<T, E>` | 🟡 | Payloads exclude records and buffers |
+| Enums, with and without data | ✅ | `enum Shape { Circle(r: number), Empty }`. A plain enum costs no more than an integer |
+| `match` over enums and scalars, checked for missing cases | ✅ | A statement and an expression |
+| Function values and lambdas | ✅ | Pass, store and call functions. `(x) => x * 2` infers its types |
+| Generic functions, records and enums | ✅ | `function first<T>(xs: Array<T>): T`. No cost at run time |
+| Optional values | ✅ | An `Option` that `match` must open. No null |
+| `Result<T, E>` | ✅ | Any concrete payload |
 | Default and named arguments | ⬜ | |
 | Text with values in it, `` `score ${n}` `` | ✅ | |
 | Destructuring, `const Point(x, y) = p` | ⬜ | |
-| Methods, `p.length()` | ⬜ | A call syntax for ordinary functions. No inheritance |
+| Methods, `p.length()` | ✅ | A call syntax for ordinary functions. No inheritance |
 | Operators on user types | ⬜ | `a + b` for vectors, resolved at compile time |
 | Interfaces or traits | ⬜ | Only if generics alone turn out not to be enough |
 | `defer` or scoped cleanup | ⬜ | Files, mappings and sockets close on every path |
@@ -220,7 +220,7 @@ Each step makes the next one possible.
 
 1. ✅ Control flow, operators, literals and constants
 2. ✅ The math library, so sine and cosine give the same bits everywhere
-3. Enums and `match`, then function values, then generics
+3. ✅ Enums and `match`, then function values, then generics
 4. `List<T>` with packed numbers and records, native
 5. `Bytes` and system calls
 6. X11, a rasterizer, input, and Lantern Run in a window

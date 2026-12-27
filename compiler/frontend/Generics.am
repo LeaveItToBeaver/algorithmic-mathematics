@@ -1,0 +1,300 @@
+// Generic functions, records and enums. Each use with other types makes a copy
+// that is read again from the source with those types in place of the names,
+// so generic code costs nothing at run time and is checked as it is used.
+//
+// While types are being worked out, ?T stands for the parameter T.
+record Template(name: string, kind: string, params: Array, home: int, file: int, start: uint, let sig: Any);
+// A function that is still to be made, and what it is made from.
+record Instance(name: string, template: Template, types: Array, let ready: boolean);
+// What a parameter stands for. A type from inside another type is firm. One
+// that a plain value suggested can still turn from an integer into a number.
+record Known(name: string, let target: string, let firm: boolean);
+
+// The parts between the outermost < and > of a type.
+function typeParts(ty): Array {
+    const parts = list();
+    let i = 0;
+    while (i < len(ty) && ty[i] != "<") { i = i + 1; }
+    let from = i + 1;
+    let depth = 0;
+    while (i < len(ty)) {
+        const c = ty[i];
+        if (c == "<") { depth = depth + 1; }
+        if (depth == 1 && (c == "," || c == ">")) {
+            push(parts, slice(ty, from, i));
+            from = i + 1;
+        }
+        if (c == ">") { depth = depth - 1; }
+        i = i + 1;
+    }
+    return parts;
+}
+function typeHead(ty): string {
+    let i = 0;
+    while (i < len(ty) && ty[i] != "<") { i = i + 1; }
+    return slice(ty, 0, i);
+}
+function openType(ty): boolean {
+    let i = 0;
+    while (i < len(ty)) {
+        if (ty[i] == "?") { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+// The type with every known parameter filled in.
+function filled(p, ty, known): string {
+    if (!openType(ty)) { return ty; }
+    let out = "";
+    let i = 0;
+    while (i < len(ty)) {
+        if (ty[i] == "?") {
+            let j = i + 1;
+            while (j < len(ty) && (letter(ty[j]) || digit(ty[j]))) { j = j + 1; }
+            const bound = find(known, slice(ty, i + 1, j));
+            if (bound == false) { out = out + slice(ty, i, j); }
+            else { out = out + bound.target; }
+            i = j;
+        } else {
+            out = out + ty[i];
+            i = i + 1;
+        }
+    }
+    present(p, out);
+    return out;
+}
+// Enter the types that a filled type names for the first time.
+function present(p, ty) {
+    if (typedList(ty)) { present(p, element(ty)); }
+    else if (fallible(ty)) {
+        present(p, payloadType(ty, true));
+        present(p, payloadType(ty, false));
+    } else if (ty != "" && ty[len(ty) - 1] == ">" && !openType(ty) && find(p.world.types, ty) == false) {
+        const parts = typeParts(ty);
+        let i = 0;
+        while (i < len(parts)) {
+            present(p, parts[i]);
+            i = i + 1;
+        }
+        if (callableType(ty)) { functionOf(p.world, parts); }
+        else { madeType(p, find(p.world.templates, typeHead(ty)), parts); }
+    }
+}
+// Work out parameters from the type of a value where pattern is expected. A
+// conflict keeps the first type, and the caller reports the value.
+function learn(pattern, actual, known, firm, inner) {
+    if (!openType(pattern) || actual == "Any" || actual == "List" || openType(actual)) { return; }
+    if (pattern[0] == "?") {
+        const id = slice(pattern, 1, len(pattern));
+        let ty = actual;
+        if (ty == "Number") { ty = "R"; }
+        const bound = find(known, id);
+        if (bound == false) { push(known, Known(id, ty, firm)); }
+        else if (bound.target == ty) { bound.firm = bound.firm || firm; }
+        else if (!bound.firm && numeric(bound.target) && numeric(ty)) {
+            if (firm) { bound.target = ty; }
+            else if (bound.target == "R" || ty == "R") { bound.target = "R"; }
+            else { bound.target = "Z"; }
+            bound.firm = firm;
+        }
+        return;
+    }
+    if (typedList(pattern) && typedList(actual)) {
+        learn(element(pattern), element(actual), known, inner, inner);
+        return;
+    }
+    if (fallible(pattern) && fallible(actual)) {
+        learn(payloadType(pattern, true), payloadType(actual, true), known, inner, inner);
+        learn(payloadType(pattern, false), payloadType(actual, false), known, inner, inner);
+        return;
+    }
+    if (typeHead(pattern) != typeHead(actual)) { return; }
+    const a = typeParts(pattern);
+    const b = typeParts(actual);
+    let i = 0;
+    while (i < len(a) && i < len(b)) {
+        learn(a[i], b[i], known, inner, inner);
+        i = i + 1;
+    }
+}
+// A function value written in place follows the types around it.
+function learnValue(pattern, value, known) {
+    if (value.kind == "array" && typedList(pattern)) {
+        let i = 0;
+        while (i < len(value.args)) {
+            learnValue(element(pattern), value.args[i], known);
+            i = i + 1;
+        }
+    } else { learn(pattern, value.ty, known, false, !(value.kind == "closure" && value.args[0] != false)); }
+}
+
+// Enter a generic declaration found at token i.
+function template(p, kind, i) {
+    const start = p.pos;
+    p.pos = i + 1;
+    const id = name(p);
+    if (id == "Fn") { error(p, "duplicate or reserved definition Fn"); }
+    const params = typeParameters(p);
+    let from = i;
+    if (kind != "function") { from = i + 1; }
+    const made = Template(p.prefix + id, kind, params, p.home, p.file, from, false);
+    p.pos = i + 1;
+    declare(p, Signature(id, list(), made.name, "template", made));
+    push(p.world.templates, made);
+    p.pos = start;
+}
+// The generic declaration a name refers to, or false. A program's own Option
+// takes the place of the one that every program has.
+function templateNamed(p, id) {
+    const def = find(p.defs, id);
+    if (def == false) {
+        if (id == "Option") { return find(p.world.templates, "std$Option"); }
+        return false;
+    }
+    if (def.kind != "template") { return false; }
+    return def.origin;
+}
+// <T, U> after the name of a declaration.
+function typeParameters(p): Array {
+    const names = list();
+    expect(p, "<");
+    let more = true;
+    while (more) {
+        const id = name(p);
+        if (contains(names, id)) { error(p, "duplicate type parameter " + id); }
+        push(names, id);
+        more = eat(p, ",");
+    }
+    expect(p, ">");
+    return names;
+}
+function typeArguments(p): Array {
+    const types = list();
+    expect(p, "<");
+    let more = true;
+    while (more) {
+        push(types, typeExpression(p));
+        more = eat(p, ",");
+    }
+    expect(p, ">");
+    return types;
+}
+function placeholders(template): Array {
+    const types = list();
+    let i = 0;
+    while (i < len(template.params)) {
+        push(types, "?" + template.params[i]);
+        i = i + 1;
+    }
+    return types;
+}
+// A name for the declaration with these types.
+function instanceName(p, template, types): string {
+    if (len(types) != len(template.params)) {
+        error(p, typeName(template.name) + " takes " + text(len(template.params)) + " types, got " + text(len(types)));
+    }
+    const id = template.name + "<" + join(types, ",") + ">";
+    if (len(id) > 2000) { error(p, typeName(template.name) + " needs itself with ever larger types"); }
+    return id;
+}
+// A parser at the declaration of a template with its parameters set.
+function parserOf(world, template, types): Parser {
+    const q = parserAt(world, template.home, template.file, template.start);
+    let i = 0;
+    while (i < len(types)) {
+        push(q.types, Known(template.params[i], types[i], true));
+        i = i + 1;
+    }
+    q.suffix = "<" + join(types, ",") + ">";
+    let id = typeName(template.name + q.suffix);
+    if (len(id) > 120) { id = slice(id, 0, 120) + "..."; }
+    q.note = " (in " + id + ")";
+    return q;
+}
+// The record or enum a template makes from these types. Its members are read
+// after it is entered, so it can refer to itself.
+function madeType(p, template, types): TypeDef {
+    const id = instanceName(p, template, types);
+    const known = find(p.world.types, id);
+    if (known != false) { return known; }
+    const q = parserOf(p.world, template, types);
+    q.checking = p.checking;
+    const def = TypeDef(id, template.kind, list(), q.path, template.home, true);
+    push(p.world.types, def);
+    readMembers(q, template, def.members);
+    return def;
+}
+function readMembers(q, template, members) {
+    name(q);
+    typeParameters(q);
+    if (template.kind == "enum") { variants(q, members); }
+    else {
+        expect(q, "(");
+        const fields = parameters(q, true);
+        let i = 0;
+        while (i < len(fields)) {
+            push(members, fields[i]);
+            i = i + 1;
+        }
+    }
+}
+// The name of a template's function for these types. Its body is read later,
+// if something that runs calls it.
+function madeFunction(p, template, types): string {
+    const id = instanceName(p, template, types);
+    if (find(p.world.instances, id) == false) { push(p.world.instances, Instance(id, template, types, false)); }
+    return id;
+}
+// The parameters and the result of a template, with ?T for T.
+function signatureOf(p, template): Signature {
+    if (template.sig == false) {
+        const types = placeholders(template);
+        if (template.kind == "function") {
+            const q = parserOf(p.world, template, types);
+            take(q);
+            name(q);
+            typeParameters(q);
+            expect(q, "(");
+            const params = parameters(q, false);
+            template.sig = Signature(template.name, params, functionOutput(q, ":"), "fn", false);
+        } else {
+            const def = madeType(p, template, types);
+            template.sig = Signature(template.name, def.members, def.name, template.kind, false);
+        }
+    }
+    return template.sig;
+}
+// Declarations that every program has.
+function prelude(world) {
+    push(world.homes, Home("std$", list(), list(), list(), list()));
+    outline(addFile(world, 0, "std.Option", "enum Option<T> { Some(value: T), None }"));
+}
+// Leave out the rest of a declaration, up to the brace that closes its body.
+function skipBody(p) {
+    let parens = 0;
+    while (peek(p) != "{" || parens > 0) {
+        const word = take(p);
+        if (word == "(") { parens = parens + 1; }
+        if (word == ")") { parens = parens - 1; }
+    }
+    let depth = 0;
+    let more = true;
+    while (more) {
+        if (peek(p) == "") { error(p, "expected '}'"); }
+        const word = take(p);
+        if (word == "{") { depth = depth + 1; }
+        if (word == "}") { depth = depth - 1; }
+        more = depth > 0;
+    }
+}
+// A generic declaration is read when it is used.
+function skipTemplate(p) {
+    const kind = take(p);
+    name(p);
+    typeParameters(p);
+    if (kind != "record") { skipBody(p); }
+    else {
+        while (peek(p) != ";") { take(p); }
+        take(p);
+    }
+}

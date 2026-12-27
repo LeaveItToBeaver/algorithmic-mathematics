@@ -115,9 +115,9 @@ function lex(path: string, src: string): Array {
 function peek(p): string { return p.tokens[p.pos].raw; }
 function position(p): uint { return p.tokens[p.pos].offset; }
 function previous(p): uint { return p.tokens[p.pos - 1].offset; }
-function error(p, message) {
-    diagnostic(p.path, p.source, p.tokens[p.pos].offset, message);
-}
+// Generic code adds the types it was read for to every message.
+function complain(p, offset, message) { diagnostic(p.path, p.source, offset, message + p.note); }
+function error(p, message) { complain(p, p.tokens[p.pos].offset, message); }
 function take(p): string {
     const word = peek(p);
     if (word == "") { error(p, "unexpected end of input"); }

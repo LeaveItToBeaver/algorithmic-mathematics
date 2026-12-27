@@ -92,6 +92,69 @@ const PRIMES: Array<int> = [2, 3, 5, 7];
 
 A constant holds a scalar or a typed array. Its value can use other constants, including later ones, and the calls allowed in [algorithms](adaptive.md#define-the-domain). Constants that depend on each other in a circle are an error. A scalar is copied to where it is used, so a named number costs nothing in a native loop. An array is built once, when something first reads it. List a constant after `export` to share it. Importers write `Config.WIDTH`, or `WIDTH` after `use Config.WIDTH`.
 
+### Enums and match
+
+```am
+enum Direction { North, East, South, West }
+enum Shape { Circle(r: number), Rect(w: number, h: number), Empty }
+
+function area(s: Shape): number {
+    match (s) {
+        Circle(r) { return Math.PI * r * r; }
+        Rect(w, h) { return w * h; }
+        Empty { return 0; }
+    }
+}
+function sideways(d: Direction): boolean {
+    return match (d) { East, West => true, else => false };
+}
+```
+
+- Make a value with `Direction.North` or `Shape.Circle(2)`. A case names a variant and gives its data names of its own. `_` skips one. Several variants can share a case that binds no names.
+- Every variant needs a case, or there is an `else` at the end. Leaving one out is a compile error, so adding a variant shows every place that has to change.
+- As a statement, `match` has blocks. As an expression, it has `=>` and one value per case, separated by commas.
+- `match` also compares an `int`, `string`, `boolean` or `number` with literals and named constants. It then needs an `else`.
+- An enum without data is an integer at run time and stays in native loops. It has `d.index`, `Direction.count`, `Direction.all` and `text(d)`, which gives the name, and `==` compares it. An enum with data is an immutable record and is opened with `match` only.
+
+### Generic functions and types
+
+```am
+record Pair<A, B>(first: A, second: B);
+enum Tree<T> { Leaf(value: T), Node(left: Tree<T>, right: Tree<T>) }
+
+function swap<A, B>(p: Pair<A, B>): Pair<B, A> { return Pair(p.second, p.first); }
+function find(names: Array<string>, id: string): Option<int> {
+    for (let i = 0; i < len(names); i += 1) { if (names[i] == id) { return Option.Some(i); } }
+    return Option.None;
+}
+```
+
+- The compiler works out the types from the arguments, then from the type that is wanted. Write them where neither says enough: `Pair<int, string>(1, "a")`, `first<int>(xs)`, `Option<int>.None`.
+- Each set of types gets a copy that is compiled for exactly those types, so generic code costs nothing at run time. A mistake inside such a function shows up when it is used, and the message names the types.
+- `Option<T>` is there in every program, with `Some(value)` and `None`. There is no null. A program can declare an `Option` of its own instead.
+- Functions, records and enums can be generic. Algorithms and exports to JavaScript cannot.
+
+### Functions as values
+
+```am
+function twice(f: (int) => int, x: int): int { return f(f(x)); }
+function adder(k: int): (int) => int { return x => x + k; }
+const double = (x: int) => x * 2;
+
+function main() {
+    print(twice(adder(3), 1));       // 7
+    print(twice(double, 1));         // 4
+    print(twice(x => x - 1, 1));     // -1
+}
+```
+
+- `(int, string) => boolean` is a type like any other. A parameter in it can have a name, as in `(n: int) => int`. Write `=> void` for a function without a result.
+- Write a function in place as `x => value`, `(a, b) => value` or `(a: int) => { ... }`. Types come from where it is used. If nothing says what a parameter is, give it a type.
+- A function value can use the constants and parameters around it and keeps a copy of each. It cannot use a `let`, because it might run after the variable changed. Copy it into a `const` first, or share a buffer.
+- Record fields, enum data and constants can hold functions. Call them with `button.press(1)` or `double(4)`.
+- `value.name(args)` calls a function in a field, or else `name(value, args)`. The module of the value's type comes first, then the functions this file can call. So `p.length()` works for `length(p: Point)`, and `xs.len()` is `len(xs)`.
+- The compiler knows every function a value can be. If there is only one, it is called directly. Otherwise a small function picks it by number, which is also native code when the types allow it.
+
 ### Types and safety boundaries
 
 | Type | Meaning |
@@ -100,12 +163,15 @@ A constant holds a scalar or a typed array. Its value can use other constants, i
 | `uint` | Nonnegative safe integer |
 | `number` | Finite JavaScript binary64 number |
 | `boolean`, `string` | Boolean and text values |
-| `Array<T>` | Immutable snapshot. Elements can be `int`, `uint`, `number`, `boolean`, `string` or another typed array, as in `Array<Array<int>>` |
+| `Array<T>` | Immutable snapshot. Elements can be `int`, `uint`, `number`, `boolean`, `string` a plain enum or another typed array, as in `Array<Array<int>>` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
 | `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
 | `Result<T, E>` | A fallible function return. Match both outcomes or forward it. |
 | `void` | No return value |
 | `record Point(x: int, y: int);` | Named record with two read-only fields |
+| `enum Tile { Grass, Water(depth: int) }` | One of the listed [variants](#enums-and-match) |
+| `Option<T>` | A value that may be missing |
+| `(int, int) => int` | A [function value](#functions-as-values) |
 
 The compiler infers local types from initializers when possible. Unannotated parameters and returns are dynamic. A typed function returning a value must return on every path. Known type conflicts, invalid calls, immutable assignments and unknown names are compile errors. Checks that depend on a runtime value, including numeric ranges, can fail at runtime. For example, use `let ratio: number = 0;` if you plan to assign fractions. An integer literal by itself infers `int`.
 
@@ -140,7 +206,7 @@ function main(): void {
 }
 ```
 
-- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. Both payloads must be scalars or typed arrays. Ordinary numeric conversions and runtime range checks apply.
+- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. A payload can be of any concrete type, including records and enums. Only scalars and typed arrays can be returned to JavaScript. Ordinary numeric conversions and runtime range checks apply.
 - `match` evaluates a direct call once. Each arm binds one read-only payload in its own scope. Both arms are required exactly once in either order. You can choose an empty arm to explicitly discard that outcome. Both must return for the statement to guarantee a return.
 - The type is restricted to ordinary non-entry function returns. You cannot assign it to a variable, pass it to another call, erase it through `Any`, or use it in an algorithm or an `ensures` clause. Handle the result first. Plain records named `Result` remain valid. The statement keyword `match` and the return constructors `Ok` and `Err` have special meaning in these positions.
 - A result represents an expected failure. Contract violations, failed checks and `fail` still stop the program. See [host behavior](targets.md#node) and the [standard library](../std/README.md).
@@ -209,7 +275,7 @@ Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.su
 
 `import Motion` reads `Motion.am` in the folder of the importing file. `import game.world.Map` reads `game/world/Map.am` starting from the folder of the program, wherever the import is written, and names it `Map`. That file starts with `module game.world.Map`.
 
-A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records may contain only read-only scalar and typed-array fields. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/notation/Main.am).
+A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Enums, constants and generic declarations are exported the same way. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. A program built as a JavaScript library has stricter rules for what it exports: its records may contain only read-only scalar and typed-array fields, and it cannot share enums or functions. See the original [five-file example](../examples/notation/Main.am).
 
 ### Splitting a module across files
 
@@ -251,8 +317,15 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Shared strict type checks and module interfaces | [Strict.am](../compiler/analysis/Strict.am), [Interfaces.am](../compiler/frontend/Interfaces.am) |
 | Public modules and host primitives | [std](../std/README.md), [system.cjs](../runtime/node/system.cjs), [system.hpp](../runtime/linux/system.hpp), [collections.hpp](../runtime/linux/collections.hpp), [process.hpp](../runtime/linux/process.hpp) |
 | Number literals, text with values, constants outside functions | [Literals.am](../compiler/frontend/Literals.am), [Constants.am](../compiler/frontend/Constants.am) |
+| Type names, function types and the table of declared types | [TypeTable.am](../compiler/frontend/TypeTable.am) |
+| Enums and match | [Enums.am](../compiler/frontend/Enums.am) |
+| Generic declarations and working out their types | [Generics.am](../compiler/frontend/Generics.am) |
+| Calls, methods and inference for arguments | [Calls.am](../compiler/frontend/Calls.am) |
+| Functions as values | [Closures.am](../compiler/frontend/Closures.am) |
+| Which generic copies and function values a program uses | [Gather.am](../compiler/lowering/Gather.am) |
+| Rewriting enums, match and function values for the backends | [Lower.am](../compiler/lowering/Lower.am) |
 | Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
-| Operator precedence, calls and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
+| Operator precedence, names and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
 | Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |
 | Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
 | Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |
@@ -286,7 +359,7 @@ A compiler rebuild reuses the SDK's native runtime and linker. Rebuilding those 
 
 ### Changing the compiler
 
-Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep the root and its parts in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. It has no `for`, `break`, `continue`, `? :`, bit operators, compound assignment, constants outside functions or text with values, so the compiler's own sources cannot use them yet. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
+Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep the root and its parts in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. It has no `for`, `break`, `continue`, `? :`, bit operators, compound assignment, constants outside functions, text with values, enums, generics or function values, so the compiler's own sources cannot use them yet. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
 
 ```sh
 node am.cjs test

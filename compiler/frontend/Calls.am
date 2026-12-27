@@ -1,0 +1,313 @@
+// Calls: arguments, generic calls, methods and calls of function values.
+
+// Algorithms, guards and contracts may call these and other algorithms, whose
+// bodies follow the same rules. Scratch storage comes from std.Arrays,
+// matched by resolved name so another module cannot stand in.
+function pureCall(target): boolean {
+    return contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt",
+        "std$Arrays$ints", "std$Arrays$filled", "std$Arrays$appendInt", "std$Arrays$toInts",
+        "std$Arrays$chunks"), target);
+}
+// Only a const binding that received a fresh buffer in this body can change.
+function scratch(p, e): boolean {
+    return e.kind == "var" && contains(p.scratch, find(p.locals, e.value));
+}
+// Whether the call being read is the subject of a match or of a return, which
+// deal with its Result.
+function takeSubject(p): boolean {
+    const handled = p.subject;
+    p.subject = false;
+    return handled;
+}
+
+function call(p, id, want): Expr {
+    const start = previous(p);
+    const def = find(p.defs, id);
+    if (p.checking && def == false) { complain(p, start, "unknown function " + id); }
+    const imported = find(p.uses, id);
+    let target = id;
+    if (imported != false) { target = imported.target; }
+    else if (def != false && def.kind != "builtin") { target = p.prefix + id; }
+    return callWith(p, start, id, def, target, list(), want);
+}
+// first holds the value before the dot of a method call.
+function callWith(p, start, id, def, target, first, want): Expr {
+    const handled = takeSubject(p);
+    if (def != false && def.kind == "template") { return genericCall(p, start, def.origin, list(), first, want, handled); }
+    if (def != false && def.kind == "test") { complain(p, start, "test blocks are not callable"); }
+    // The first pass has not declared later functions yet. The checking pass has.
+    if (p.pure && p.checking && !pureCall(target) && !(def != false && def.kind == "algorithm")) {
+        complain(p, start, "algorithm or contract cannot call " + id);
+    }
+    let params = list();
+    if (def != false) { params = def.params; }
+    const args = arguments(p, params, first, id);
+    const own = def != false && def.kind == "builtin";
+    if (own && len(args) == 1 && (id == "text" || id == "print")) {
+        const shown = shownEnum(p, args[0]);
+        pop(args);
+        push(args, shown);
+    }
+    let ty = "Any";
+    if (def != false) {
+        if (!(own && id == "list")) { countArguments(p, start, id, len(params), len(args)); }
+        ty = def.ty;
+        if (!handled && fallible(ty)) { complain(p, start, "handle " + id + " with match or return its Result"); }
+    }
+    if (own && (id == "push" || id == "pop") && typedList(args[0].ty)) {
+        complain(p, start, "cannot mutate a typed array");
+    }
+    if (p.pure && target == "std$Arrays$appendInt" && !scratch(p, args[0])) {
+        complain(p, start, "an algorithm can only append to a scratch buffer it allocated");
+    }
+    if (own && id == "slice" && (args[0].ty == "String" || typedList(args[0].ty))) { ty = args[0].ty; }
+    if (own && slice(id, 0, 4) == "sys.") { return Expr(start, "host", ty, slice(id, 4, len(id)), args); }
+    return Expr(start, "call", ty, target, args);
+}
+function countArguments(p, start, id, wanted, got) {
+    if (wanted != got) {
+        complain(p, start, id + " expects " + text(wanted) + " arguments, got " + text(got));
+    }
+}
+function arguments(p, params, first, id): Array {
+    const args = list();
+    let i = 0;
+    while (i < len(first)) {
+        push(args, argument(p, params, i, first[i], id));
+        i = i + 1;
+    }
+    expect(p, "(");
+    let more = !eat(p, ")");
+    while (more) {
+        const n = len(args);
+        if (n < len(params)) { p.expected = params[n].ty; }
+        push(args, argument(p, params, n, expression(p, 1), id));
+        more = eat(p, ",");
+        if (!more) { expect(p, ")"); }
+    }
+    return args;
+}
+function argument(p, params, n, value, id): Expr {
+    if (n >= len(params)) { return value; }
+    return checked(p, value, params[n].ty, id + "." + params[n].name);
+}
+
+// The arguments of a generic call or variant. They are read again if a later
+// one changed a type, or gave one that a function value was waiting for.
+function inferred(p, start, template, sig, first, known, whole): Array {
+    const from = p.pos;
+    // In first(xs) + 1 the wanted type is that of the sum.
+    let want = "Any";
+    if (endsHere(p)) { want = whole; }
+    const id = typeName(template.name);
+    // What the result should be, for arguments that say too little themselves.
+    const hints = list();
+    learn(sig.ty, want, hints, false, true);
+    let args = list();
+    let round = 0;
+    let more = true;
+    while (more) {
+        p.pos = from;
+        args = learnArguments(p, sig.params, first, known, hints, args);
+        countArguments(p, start, id, len(sig.params), len(args));
+        learn(sig.ty, want, known, false, true);
+        more = false;
+        let i = 0;
+        while (i < len(args)) {
+            const value = args[i];
+            if (openType(value.ty) || (value.kind == "closure" && value.ty != filled(p, sig.params[i].ty, known))) { more = true; }
+            i = i + 1;
+        }
+        round = round + 1;
+        if (round == 4) { more = false; }
+    }
+    settle(p, start, template, known);
+    const done = list();
+    let i = 0;
+    while (i < len(args)) {
+        const param = sig.params[i];
+        const ty = filled(p, param.ty, known);
+        if (openType(args[i].ty)) { complain(p, args[i].offset, "cannot tell the type of this value, expected " + typeName(ty)); }
+        push(done, checked(p, args[i], ty, id + "." + param.name));
+        i = i + 1;
+    }
+    return done;
+}
+// Whether the expression ends after the parenthesis at the cursor closes.
+function endsHere(p): boolean {
+    let depth = 0;
+    let i = p.pos;
+    let more = p.tokens[i].raw == "(";
+    while (more && i + 1 < len(p.tokens)) {
+        const raw = p.tokens[i].raw;
+        if (raw == "(") { depth = depth + 1; }
+        if (raw == ")") { depth = depth - 1; }
+        more = depth > 0;
+        i = i + 1;
+    }
+    return contains(list(",", ")", "]", "}", ";", ":", ""), p.tokens[i].raw);
+}
+// What an argument should be, as far as it is known. before is the argument
+// from an earlier reading. Until a function value was read once, its result is
+// open unless the type is firm, so that (a, x) => a + x can turn a sum that
+// starts at 0 into a number.
+function wanted(p, pattern, known, hints, before): string {
+    if (!callableType(pattern) || before == "closure") { return filled(p, filled(p, pattern, known), hints); }
+    const parts = typeParts(pattern);
+    const result = pop(parts);
+    const firm = list();
+    let i = 0;
+    while (i < len(known)) {
+        if (known[i].firm) { push(firm, known[i]); }
+        i = i + 1;
+    }
+    i = 0;
+    const types = list();
+    while (i < len(parts)) {
+        push(types, filled(p, filled(p, parts[i], known), hints));
+        i = i + 1;
+    }
+    push(types, filled(p, filled(p, result, firm), hints));
+    return functionOf(p.world, types);
+}
+function learnArguments(p, params, first, known, hints, earlier): Array {
+    const args = list();
+    let i = 0;
+    while (i < len(first)) {
+        if (i < len(params)) { learnValue(params[i].ty, first[i], known); }
+        push(args, first[i]);
+        i = i + 1;
+    }
+    if (len(params) == 0 && peek(p) != "(") { return args; }
+    expect(p, "(");
+    let more = !eat(p, ")");
+    while (more) {
+        const n = len(args);
+        if (n < len(params)) {
+            let before = "";
+            if (n < len(earlier)) { before = earlier[n].kind; }
+            p.expected = wanted(p, params[n].ty, known, hints, before);
+        }
+        const value = expression(p, 1);
+        if (n < len(params)) { learnValue(params[n].ty, value, known); }
+        push(args, value);
+        more = eat(p, ",");
+        if (!more) { expect(p, ")"); }
+    }
+    return args;
+}
+// Every parameter has a type now, or the caller has to write one.
+function settle(p, start, template, known) {
+    let i = 0;
+    while (i < len(template.params)) {
+        if (find(known, template.params[i]) == false) {
+            const id = typeName(template.name);
+            complain(p, start, "cannot tell " + template.params[i] + " of " + id + ". Write it, as in " + id + "<int>");
+        }
+        i = i + 1;
+    }
+}
+function settledTypes(template, known): Array {
+    const types = list();
+    let i = 0;
+    while (i < len(template.params)) {
+        push(types, find(known, template.params[i]).target);
+        i = i + 1;
+    }
+    return types;
+}
+// Types the program wrote itself, as in first<int>(xs).
+function givenTypes(p, template, types): Array {
+    const known = list();
+    if (len(types) > 0) { instanceName(p, template, types); }
+    let i = 0;
+    while (i < len(types)) {
+        push(known, Known(template.params[i], types[i], true));
+        i = i + 1;
+    }
+    return known;
+}
+function genericCall(p, start, template, types, first, want, handled): Expr {
+    if (!p.checking) {
+        arguments(p, list(), first, "");
+        return Expr(start, "empty", "Any", "", list());
+    }
+    const id = typeName(template.name);
+    if (template.kind == "enum") { complain(p, start, id + " needs one of its variants"); }
+    if (p.pure) { complain(p, start, "algorithm or contract cannot call " + id); }
+    const sig = signatureOf(p, template);
+    const known = givenTypes(p, template, types);
+    const args = inferred(p, start, template, sig, first, known, want);
+    const found = settledTypes(template, known);
+    if (template.kind == "record") {
+        const made = madeType(p, template, found).name;
+        return Expr(start, "call", made, made, args);
+    }
+    const ty = filled(p, sig.ty, known);
+    if (!handled && fallible(ty)) { complain(p, start, "handle " + id + " with match or return its Result"); }
+    return Expr(start, "call", ty, madeFunction(p, template, found), args);
+}
+
+// value.name(args) calls a function in a field of the value, or else name with
+// the value as its first argument. The module of the value's type comes
+// first, then what this file can call by that name.
+function methodCall(p, value, key, start): Expr {
+    const handled = takeSubject(p);
+    if (!p.checking) {
+        arguments(p, list(), list(), key);
+        return Expr(start, "empty", "Any", "", list());
+    }
+    const def = find(p.world.types, value.ty);
+    if (def != false) {
+        const field = find(def.members, key);
+        if (def.kind == "record" && field != false) {
+            p.subject = handled;
+            return invoke(p, Expr(value.offset, "field", field.ty, key, list(value)));
+        }
+        const home = p.world.homes[def.home];
+        if (def.kind != "fn" && def.home != p.home && contains(home.exports, key)) {
+            p.subject = handled;
+            return callWith(p, start, key, find(home.defs, key), home.prefix + key, list(value), "Any");
+        }
+    }
+    p.subject = handled;
+    if (find(p.defs, key) == false) { complain(p, start, typeName(value.ty) + " has no function " + key); }
+    const imported = find(p.uses, key);
+    const own = find(p.defs, key);
+    let target = p.prefix + key;
+    if (imported != false) { target = imported.target; }
+    else if (own.kind == "builtin") { target = key; }
+    return callWith(p, start, key, own, target, list(value), "Any");
+}
+// Call what callee evaluates to, with the cursor at the parenthesis.
+function invoke(p, callee): Expr {
+    const handled = takeSubject(p);
+    const start = position(p);
+    if (!callableType(callee.ty)) {
+        if (p.checking && callee.ty == "Any") {
+            complain(p, callee.offset, callee.value + " has no type. To call it, give it one such as (int) => int");
+        }
+        if (p.checking) { complain(p, start, typeName(callee.ty) + " is not a function"); }
+        arguments(p, list(), list(), "");
+        return Expr(start, "empty", "Any", "", list());
+    }
+    if (p.pure && p.checking) { complain(p, start, "algorithm or contract cannot call a function value"); }
+    const parts = typeParts(callee.ty);
+    const ty = pop(parts);
+    const params = list();
+    let i = 0;
+    while (i < len(parts)) {
+        push(params, Binding(text(i + 1), parts[i], false));
+        i = i + 1;
+    }
+    const given = arguments(p, params, list(), "argument");
+    countArguments(p, start, "the function", len(params), len(given));
+    if (!handled && fallible(ty)) { complain(p, start, "handle the function's Result with match or return it"); }
+    const args = list(callee);
+    i = 0;
+    while (i < len(given)) {
+        push(args, given[i]);
+        i = i + 1;
+    }
+    return Expr(callee.offset, "invoke", ty, "", args);
+}

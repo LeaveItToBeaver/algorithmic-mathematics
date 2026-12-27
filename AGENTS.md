@@ -98,6 +98,11 @@ Keep public policy in std/*.am. When adding a host primitive, update compiler/fr
 - A constant is read again from its own file when something first needs it. `World`, `Home` and `Source` hold what that takes. Never let them refer to a parser or a declaration, because the Linux runtime rejects a cycle.
 - Extend [language.am](tests/language.am) with each construct and a checked twin, and [language.test.cjs](tests/language.test.cjs) with what must be refused. Set `AMLANG_SDK` to run both on Linux. Teach [the fuzzer](tests/fuzz-regions.py) anything a native loop can contain.
 
+- The lowering pass (compiler/lowering) removes enums, `match`, generic names and function values before the native analysis. A new high-level node needs a case in `lowerExpr` or `lowerLine`, in `gatherNode`, and in `returnedType` if it holds statements. Never let two places in the tree share a statement node, because the native backend tells statements apart by identity.
+- An expression can be read more than once: a generic call reads its arguments again when a later one changes a type, and a function value's block is read once to see what it returns. Parsing must therefore have no effect that a second reading would repeat. What a program uses is decided afterwards, in Gather.am.
+- `p.expected` is a hint for the next expression only. `primary` takes it. A checked type still goes through `checked`.
+- Extend [types.am](tests/types.am) with each construct on data and types.
+
 ## Game and simulation handoff
 
 - Start with [Lantern Run](examples/arena/lantern.am) for the interactive path and [simulate.am](examples/arena/simulate.am) for the workload. They share [Motion.step](examples/arena/Motion.am). The game and simulation pass strict checks. Keep the terminal path independent of any future window adapter.
