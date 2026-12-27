@@ -419,6 +419,77 @@ test("compiled library skips main and checks host boundary", () => fixture(
         assert.equal(lib.triple(14),42);
         assert.throws(() => lib.triple(1.5), /expected int/);
     }));
+test("library checks widths, floats and Unicode, and unwraps Option safely", () => fixture(
+    `export identity, pixel, letter, readByte, data, tiny
+    function identity(n:u32):u32{return n;}
+    function pixel(x:f32):f32{return x;}
+    function letter(c:char):char{return c;}
+    function readByte(x:byte):Option<bool>{if(x==0){return None;}return Some(x>1);}
+    function data(xs:Array<Array<u8>>):Option<Array<Array<byte>>>{return Some(xs);}
+    function tiny(n:i8):Option<i8>{return Some(n);}`, (file,dir) => {
+    const dest = path.join(dir,"lib.cjs");
+    ok(node(cli,"library",file,dest));
+    const lib = require(dest);
+    assert.equal(lib.identity(4294967295),4294967295);
+    for (const x of [-1,4294967296,NaN,1.5,"1",true]) assert.throws(() => lib.identity(x),/expected u32/);
+    for (const x of [1/3,-0,2**-149,2**-150,2**128 - 2**104]) assert.equal(lib.pixel(x),Math.fround(x));
+    for (const x of [Infinity,NaN,2**128,"1"]) assert.throws(() => lib.pixel(x),/expected f32/);
+    assert.equal(lib.letter("🦫"),"🦫");
+    for (const x of ["\ud800","\udc00","a🦫","🦫a",null]) assert.throws(() => lib.letter(x),/expected char/);
+    assert.equal(lib.readByte(0),null);
+    assert.equal(lib.readByte(1),false);
+    assert.equal(lib.readByte(2),true);
+    assert.equal(lib.tiny(0),0);
+    const input = [[2,3]];
+    const saved = lib.data(input);
+    input[0][0] = 9;
+    assert.deepEqual(saved,[[2,3]]);
+    assert.ok(Object.isFrozen(saved) && Object.isFrozen(saved[0]));
+    assert.throws(() => lib.data([[256]]),/expected u8/);
+}));
+
+test("known constants respect bounded integer limits and binary32 rounding", () => fixture(
+    "function main(){const x:f32=16777217;const tooLarge:i16=x-16744448;}", file => {
+        rejects(node(cli,"check",file),/tooLarge expected i16, got 32768/);
+    }));
+
+test("palette shade agrees on every byte and rejects invalid domains", () => temporary(dir => {
+    const source = example("palette.am");
+    const domain = path.join(dir,"channels.json");
+    fs.writeFileSync(domain,JSON.stringify([Array.from({length:256},(_,i) => i)]));
+    const result = JSON.parse(ok(node(cli,"verify",source,"shade",domain)));
+    assert.deepEqual([result.cases,result.excluded,result.variants[0].eligible,result.variants[0].status],
+        [256,0,256,"matched"]);
+    fs.writeFileSync(domain,"[[256]]");
+    rejects(node(cli,"verify",source,"shade",domain),/expected u8/);
+}));
+
+test("generated algorithm probes fit each bounded integer and array type", () => {
+    const {generated} = require("../tools/compete.cjs");
+    const types = ["i8","u8","i16","u16","i32","u32"];
+    const maxima = [127,255,32767,65535,2147483647,4294967295];
+    const rows = generated([...types,"List:u8","List:i8","List:N"]);
+    for (const [i, hi] of maxima.entries()) {
+        const lo = i%2 ? 0 : -hi-1;
+        assert.ok(rows.some(row => row[i] === lo) && rows.some(row => row[i] === hi));
+        assert.ok(rows.every(row => row[i] >= lo && row[i] <= hi));
+    }
+    for (const row of rows) {
+        assert.ok(row[6].every(x => x>=0 && x<=255));
+        assert.ok(row[7].every(x => x>=-128 && x<=127));
+        assert.ok(row[8].every(x => x>=0));
+    }
+    assert.ok(generated(["IntBuffer","List:u8"]).every(([xs,ys]) =>
+        xs.length === ys.length && ys.every(x => x>=0 && x<=255)));
+});
+
+test("adaptive algorithms compare bounded array results", () => fixture(
+    `algorithm mirror(xs:Array<u8>, n:u8):Array<u8>{return [n,xs[0]];}
+    variant opposite when(true){return [n,255-xs[0]];}
+    function main(){print(mirror([0], 255));}`, file => {
+        rejects(node(cli,"run",file),/disagree/);
+    }));
+
 test("generated and finite input sets are distinct", () => {
     const run = JSON.parse(ok(node(cli,"compete",search,"hasValue")));
     assert.equal(run.cases,576);
@@ -918,7 +989,7 @@ for (const [label, code, pattern] of [
         /only append to a scratch buffer/],
     ["other standard calls in an algorithm",
         "import std.Arrays algorithm f(n:int):int{const a=Arrays.range(0,n);return 0;}", /cannot call Arrays.range/],
-    ["a string list result", 'algorithm f(n:int):Array<string>{return ["a"];}', /int, uint, boolean or a typed array/],
+    ["a string list result", 'algorithm f(n:int):Array<string>{return ["a"];}', /an integer, boolean or a typed array/],
     ["a string buffer input", "algorithm f(s:StringBuffer):int{return 0;}", /algorithm parameter/],
     ["a record array element", "record Foo(n:int); function g(){const a:Array<Array<Foo>>=[];}",
         /scalar or typed array element/],

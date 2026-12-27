@@ -111,6 +111,25 @@ function $check(x, ty, where) {
         case "R": if (Number.isFinite(x)) return x; break;
         case "N": return $uint(x, where);
         case "Z": if (Number.isSafeInteger(x)) return x; break;
+        case "i8": if (Number.isInteger(x) && x >= -128 && x <= 127) return x; break;
+        case "u8": if (Number.isInteger(x) && x >= 0 && x <= 255) return x; break;
+        case "i16": if (Number.isInteger(x) && x >= -32768 && x <= 32767) return x; break;
+        case "u16": if (Number.isInteger(x) && x >= 0 && x <= 65535) return x; break;
+        case "i32": if (Number.isInteger(x) && x >= -2147483648 && x <= 2147483647) return x; break;
+        case "u32": if (Number.isInteger(x) && x >= 0 && x <= 4294967295) return x; break;
+        case "f32":
+            if (Number.isFinite(x)) {
+                const rounded = Math.fround(x);
+                if (Number.isFinite(rounded)) return rounded;
+            }
+            break;
+        case "char":
+            if (typeof x === "string") {
+                const cp = x.codePointAt(0);
+                if (x.length === 1 && (cp < 0xd800 || cp > 0xdfff)) return x;
+                if (x.length === 2 && cp > 0xffff) return x;
+            }
+            break;
         case "String": if (typeof x === "string") return x; break;
         case "Bool": if (typeof x === "boolean") return x; break;
         case "List": if (Array.isArray(x)) return x; break;
@@ -306,6 +325,7 @@ function $external(fn, types, returnsRecord = false) {
         const inputs = args.map(item => $publicRecords.get(item) ?? item);
         const result = fn(...$prepare(types, inputs));
         if (!returnsRecord) return $leave(result);
+        if (returnsRecord === "option") return result[0] ? $leave(result[1]) : null;
         if (returnsRecord === "result") return Object.freeze(result[0]
             ? {ok:true, value:$leave(result[1])} : {ok:false, error:$leave(result[1])});
         const view = Object.freeze(Object.fromEntries(Object.keys(result)

@@ -13,9 +13,33 @@ import std.Random
 import std.Regex
 import std.Stats
 import std.Spatial
+import std.Geometry as G
+import std.Color
 use Numbers.IntResult, Numbers.tryInt
 
 function main(): void {}
+
+test screenBounds {
+    const tile = G.Rect(0, 0, 16, 16);
+    const start = G.Vec2(0, 0);
+    const end = G.add2(start, G.Vec2(16, 8));
+    assert(G.containsPoint(tile, start));
+    assert(!G.containsPoint(tile, end));
+    assert(!G.containsPoint(tile, G.Vec2(4, 16)));
+    assert(G.containsPoint(G.Rect(16, 0, 32, 16), end));
+    assert(G.dot2(end, end) == 320);
+    const point = G.add3(G.Vec3(16777216, 0, 2), G.Vec3(1, -1, 4));
+    assert(point.x == 16777216);
+    assert(G.dot3(point, G.Vec3(0, 2, 3)) == 16);
+}
+
+test colorChannels {
+    const c = Color.unpack(305419896);
+    assert(c.r == 18 && c.g == 52 && c.b == 86 && c.a == 120);
+    assert(Color.pack(c) == 305419896);
+    assert(Color.pack(Color.Rgba(255, 255, 255, 255)) == 4294967295);
+    assert(Color.pack(Color.unpack(0)) == 0);
+}
 
 function buffer(values: Array<int>): IntBuffer {
     const b = Arrays.ints();

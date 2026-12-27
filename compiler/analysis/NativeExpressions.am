@@ -168,7 +168,8 @@ function loopOperand(plan, e): boolean {
 function loopReal(plan, e): boolean {
     if (loopWhole(plan, e)) { return loopOperand(plan, e); }
     if (!loopCount(plan)) { return false; }
-    if (!numeric(e.ty)) { return loopRefuse(plan, e); }
+    // Only binary64 conversions are redundant here. Keep rounding and range checks.
+    if (e.ty != "R" && e.ty != "Number") { return loopRefuse(plan, e); }
     if (e.kind == "check") { return loopReal(plan, e.args[0]); }
     if (loopNamed(e)) { return loopRead(plan, e, "real"); }
     if (e.kind == "literal" || e.kind == "constant") { return true; }

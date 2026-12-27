@@ -3,6 +3,14 @@
 const fs = require("node:fs");
 const { performance } = require("node:perf_hooks");
 
+const widths = require("./widths.cjs");
+function generatedInt(ty, value) {
+    if (ty === "N") return Math.abs(value);
+    const bounds = widths.get(ty);
+    if (!bounds) return value;
+    const [lo, hi] = bounds;
+    return Math.max(lo, Math.min(hi, value));
+}
 function generated(types) {
     if (types.includes("IntBuffer")) return scenes(types);
     const sizes = [0,1,2,3,7,8,9,15,16,17,31,32,33,64,127,256,1024,4096];
@@ -16,13 +24,20 @@ function generated(types) {
                 return i - Math.floor(n / 2);
             });
             const probes = [0, 1, -1, n, n + 1, data[0] ?? 0, data[n-1] ?? 0, data[n>>1] ?? 0];
+            const sequences = types.map(ty => {
+                if (!ty.startsWith("List:")) return null;
+                const item = ty.slice(5);
+                return item === "Z" ? data : data.map(x => generatedInt(item, x));
+            });
             for (let k = 0; k < probes.length; k++) {
                 let index = 0;
-                out.push(types.map(ty => {
-                    if (ty === "List:Z") return data;
+                out.push(types.map((ty, i) => {
+                    if (sequences[i]) return sequences[i];
                     const v = probes[(k + index++) % probes.length];
                     if (ty === "Bool") return v % 2 === 0;
-                    return ty === "N" ? Math.abs(v) : v;
+                    const bounds = widths.get(ty);
+                    if (bounds && n === 0 && k < 2) return bounds[k];
+                    return generatedInt(ty, v);
                 }));
             }
         }
@@ -52,9 +67,10 @@ function scenes(types) {
                 let axis = 0;
                 let index = 0;
                 out.push(types.map(ty => {
-                    if (ty === "IntBuffer" || ty === "List:Z") {
+                    if (ty === "IntBuffer" || ty.startsWith("List:")) {
                         const a = axis++;
-                        return Array.from({ length: n }, (_, i) => layout(i, n, a));
+                        const item = ty === "IntBuffer" ? "Z" : ty.slice(5);
+                        return Array.from({ length: n }, (_, i) => generatedInt(item, layout(i, n, a)));
                     }
                     const v = scalars[(k + index++) % scalars.length];
                     return ty === "Bool" ? v % 2 === 0 : v;

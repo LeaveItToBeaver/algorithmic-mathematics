@@ -39,7 +39,7 @@ function fixture(files, action) {
 
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
     for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"),
-            examples("rank.am"), examples("arena/simulate.am"), examples("arena/collide.am"),
+            examples("rank.am"), examples("palette.am"), examples("arena/simulate.am"), examples("arena/collide.am"),
             examples("arena/profile.am"), examples("arena/lantern.am")]) {
         ok(run(dir, ["check", file, "--strict"]));
         assert.match(ok(run(dir, ["test", file])), /PASS/);
@@ -475,6 +475,127 @@ test("optional HTTP adapter preserves HTTP failures, body bytes and redirect sta
             fs.rmSync(dir, {force:true,recursive:true});
         }
     });
+
+// These use the same source and expectations on Node and the standalone SDK.
+for (const [ty, lo, hi] of [
+    ["i8",-128,127], ["u8",0,255], ["i16",-32768,32767], ["u16",0,65535],
+    ["i32",-2147483648,2147483647], ["u32",0,4294967295]
+]) test(ty + " checks both bounds and widens intermediate integer arithmetic", () => fixture({
+    app: `function keep(n:${ty}):${ty}{return n;}
+        function main(){
+            const xs:Array<${ty}> = [${lo}, ${hi}];
+            assert(keep(xs[0]) == ${lo});
+            assert(keep(xs[1]) == ${hi});
+            const sum:int=xs[1]+1;
+            assert(sum == ${hi+1});
+            assert(keep(sum-1) == xs[1]);
+        }`,
+    below: `function narrow(n:int):${ty}{return n;} function main(){print(narrow(${lo-1}));}`,
+    above: `function main(){let n:${ty}=${hi};while(n<=${hi}){n+=1;}}`
+}, dir => {
+    ok(run(dir, ["check","app.am","--strict"]));
+    ok(run(dir, ["run","app.am"]));
+    for (const bad of ["below", "above"]) reject(run(dir, ["run",bad+".am"]),new RegExp("expected "+ty));
+}));
+
+test("typed fields, binary32 assignments, aliases and nested snapshots", () => fixture({
+    app: `record Sprite(let channel:byte, let x:f32, visible:bool);
+        function round(x:f64):f32{return x;}
+        function id(xs:Array<Array<u8>>):Array<Array<byte>>{return xs;}
+        function main(){
+            const s=Sprite(250,16777216,true);
+            s.channel+=5;
+            assert(s.channel==255 && s.visible);
+            let i=0;
+            while(i<3){s.x+=1;i+=1;}
+            assert(s.x==16777216);
+            assert(round(16777219)==16777220);
+            assert(round(1/3)==0.3333333432674408);
+            const xs:Array<f32> = [16777217, -16777219];
+            assert(xs[0]==16777216 && xs[1]==-16777220);
+            const rows:Array<Array<u8>>=id([[0],[s.channel]]);
+            assert(rows[1][0]==255);
+        }`
+}, dir => {
+    ok(run(dir, ["check","app.am","--strict"]));
+    ok(run(dir, ["run","app.am"]));
+}));
+
+test("game data rejects overflowing components at module boundaries", () => fixture({
+    color: "import std.Color function main(){Color.Rgba(0,1,2,256);}",
+    packed: "import std.Color function main(){Color.unpack(-1);}",
+    geometry: "import std.Geometry as G function main(){const p=G.Vec2(2^127,0);G.add2(p,p);}"
+}, dir => {
+    reject(run(dir, ["run","color.am"]),/expected u8/);
+    reject(run(dir, ["run","packed.am"]),/expected u32/);
+    reject(run(dir, ["run","geometry.am"]),/expected f32/);
+}));
+
+test("char accepts one scalar and interoperates with string and Result", () => fixture({
+    app: `function pick(s:string):Result<char,u8>{if(s==""){return Err(255);}return Ok(s);}
+        function main(){
+            const cs:Array<char> = ["é","🦫","a"];
+            let all="";
+            for(const c of cs){all+=c;}
+            assert(all=="é🦫a" && cs[2]<"b");
+            match(pick(cs[1])){Ok(c){assert(c+"!"=="🦫!");}Err(e){fail("missing");}}
+            match(pick("")){Err(n){assert(n==255);}Ok(c){fail(c);}}
+        }`
+}, dir => {
+    ok(run(dir, ["check","app.am","--strict"]));
+    ok(run(dir, ["run","app.am"]));
+}));
+
+for (const [label,body,pattern] of [
+    ["fractional integer", "const n:u8=3/2;", /expected u8/],
+    ["mutable field", "const s=Sprite(255);s.channel+=1;", /expected u8/],
+    ["negative byte", "const n:byte=-1;", /expected u8/],
+    ["overflow during multiplication", "const n:u32=4294967295;print(n*n);", /safe range/],
+    ["untyped snapshot", "const raw=list(list(256));const xs:Array<Array<u8>>=raw;", /expected u8/],
+    ["f32 overflow", "const x:f32=2^128;", /expected f32/],
+    ["nonfinite f32", "const x:f32=NaN;", /expected f32/],
+    ["empty char", 'const c:char="";', /expected char/],
+    ["two scalars", 'const c:char="ab";', /expected char/],
+    ["combining sequence", 'const c:char="e\u0301";', /expected char/],
+    ["unpaired surrogate", 'const c:char="🦫"[0];', /expected char/],
+    ["out-of-range Some", 'match(bad()){Some(n){}None{}}', /expected u8/]
+]) test("scalar guard rejects " + label, () => fixture({
+    app: "record Sprite(let channel:u8);function bad():Option<u8>{return Some(256);}function main(){"+body+"}"
+}, dir => reject(run(dir, ["run","app.am"]),pattern)));
+
+test("Option matches forward calls once, forwards across modules and preserves false", () => fixture({
+    Lib: `module Lib export lookup
+        function lookup(n:i8):Option<Array<Array<byte>>>{
+            if(n<0){return None;}return Some([[n,255]]);
+        }`,
+    app: `import Lib
+        function main(){
+            match(next(0)){None{fail("missing");}Some(xs){assert(xs[0][1]==255);}}
+            match(next(-1)){Some(xs){fail("unexpected");}None{print("none");}}
+            match(flag()){Some(b){assert(!b);}None{fail("false is present");}}
+        }
+        function next(n:i8):Option<Array<Array<u8>>>{print(n);return Lib.lookup(n);}
+        function flag():Option<bool>{return Some(false);}`
+}, dir => {
+    ok(run(dir, ["check","app.am","--strict"]));
+    assert.equal(ok(run(dir, ["run","app.am"])), "0\n-1\nnone\n");
+}));
+
+for (const [label,body,pattern] of [
+    ["discard", "function main(){get();}", /handle get with match/],
+    ["erasure", "function main(){const x:Any=get();}", /handle get with match/],
+    ["missing None", "function main(){match(get()){Some(x){}}}", /expected 'None'/],
+    ["duplicate None", "function main(){match(get()){None{}None{}}}", /expected 'Some'/],
+    ["payload for None", "function main(){match(get()){Some(x){}None(e){}}}", /expected '\{'/],
+    ["Result arms", "function main(){match(get()){Ok(x){}Err(e){}}}", /expected 'Some'/],
+    ["wrong payload", 'function f():Option<u8>{return Some("a");} function main(){}', /Some expected u8/],
+    ["untyped payload", "function f():Option<Array>{return None;}function main(){}", /Option payload/],
+    ["widened forwarding", "function f():Option<int>{return get();} function main(){}", /forwarded Option types/],
+    ["wrong family", "function f():Result<u8,bool>{return get();} function main(){}", /forwarded Result types/],
+    ["entry", "function main():Option<u8>{return None;}", /Option requires/]
+]) test("Option rejects " + label, () => fixture({
+    app: "function get():Option<u8>{return Some(0);}"+body
+}, dir => reject(run(dir, ["check","app.am"]),pattern)));
 
 test("Result calls are exhaustive, evaluated once and forwarded across modules", () => fixture({
     Lib: `module Lib import std.Numbers export parse

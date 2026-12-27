@@ -62,7 +62,8 @@ function jsLibrary(program): string {
             j = j + 1;
         }
         let options = "";
-        if (fallible(f.ty)) { options = ",\"result\""; }
+        if (optional(f.ty)) { options = ",\"option\""; }
+        else if (fallible(f.ty)) { options = ",\"result\""; }
         else if (!primitive(f.ty)) { options = ",true"; }
         push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "]" + options + ")");
         i = i + 1;

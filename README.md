@@ -4,15 +4,18 @@ Write a readable algorithm, then give it faster implementations for inputs where
 
 [Language charter](docs/DESIGN.md) · [Compiler guide](docs/compiler.md) · [Adaptive algorithms](docs/adaptive.md) · [Build targets](docs/targets.md) · [Changelog](CHANGELOG.md) · [Roadmap](HANDOFF.md)
 
-**[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0)** is the first public release. The [0.2 and 0.3 development milestones](HANDOFF.md#active-milestone) are implemented on `feature/self-hosted-compiler`. Use that branch for checked results, bounded CSV files and the optimized ranking and collision loops. The released SDK below predates these changes.
+**[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0)** is the first public release. The [0.2 and 0.3 development milestones](HANDOFF.md#active-milestone) are implemented on `main`. Use `main` for the latest compiler and standard library. The released SDK below predates these changes.
 
-## Try the development branch
+## Try the current compiler
 
 ```sh
+./am run examples/palette.am
 ./am run examples/rollup.am --input examples/expenses.csv
 ./am library std/Ranking.am ranking.cjs
 node examples/leaderboard.cjs ./ranking.cjs 2 < examples/feed.ndjson
 ```
+
+[Render a terminal palette](examples/palette.am) with checked byte values, Unicode characters and `Option<char>`. The example prints `░▒▓██▓▒░`. See [numeric types](docs/compiler.md#types-and-safety-boundaries) and [geometry and color](std/README.md#geometry-and-color) for more examples.
 
 [Match both outcomes](docs/compiler.md#handling-a-failure) of a fallible call. [Save a snapshot](docs/targets.md#retaining-a-leaderboard) before a live feed changes. [Measure selection and peak memory](benchmarks/README.md#feed-snapshots-on-node-and-linux) against a stable sort and a specialized insertion loop.
 
@@ -66,7 +69,7 @@ AMLang can now compile itself directly to a Linux executable. The standalone SDK
 cmp sdk/amc next-amc
 ```
 
-For a development build, open a successful [compiler branch push](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Afeature%2Fself-hosted-compiler) and download its `amlang-linux-x86_64-…` artifact. The SDK's `REVISION` file identifies the exact commit.
+For a development build, open a successful [build on main](https://github.com/LeaveItToBeaver/algorithmic-mathematics/actions/workflows/checks.yml?query=branch%3Amain) and download its `amlang-linux-x86_64-…` artifact. The SDK's `REVISION` file identifies the exact commit.
 
 The Linux backend emits [checked integer and buffer loops](docs/native.md#checked-integer-loops) directly. `am loops source.am` shows which loops qualify and why the others do not. The [motion benchmark](benchmarks/README.md#fixed-step-motion) compares the standalone compiler with AMLang on Node and a handwritten JavaScript loop.
 
@@ -130,7 +133,7 @@ Build commands refuse to overwrite outputs. The [examples](examples) and [standa
 
 ## Repository layout
 
-Start new work from the latest `feature/self-hosted-compiler`. Read [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md) before editing. Run `tests/ci.sh` to check the compiler, build a temporary Linux SDK, exercise both runtimes and print benchmark reports. Pass a new directory such as `tests/ci.sh compiler/out/results` to keep the JSON files.
+Start new work from the latest `main`. Read [AGENTS.md](AGENTS.md) and [HANDOFF.md](HANDOFF.md) before editing. Run `tests/ci.sh` to check the compiler, build a temporary Linux SDK, exercise both runtimes and print benchmark reports. Pass a new directory such as `tests/ci.sh compiler/out/results` to keep the JSON files.
 
 | Folder | Contents |
 | --- | --- |

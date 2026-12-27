@@ -105,11 +105,34 @@ inline bool equal(const Value& a, const Value& b) {
     if (holds_alternative<String>(a) && holds_alternative<String>(b)) return stringOf(a) == stringOf(b);
     return a == b;
 }
+inline void bounded(const Value& v, const string& type, double lo, double hi) {
+    auto n = get_if<double>(&v);
+    if (!n || !whole(*n) || *n < lo || *n > hi) fail("expected " + type);
+}
+inline bool oneScalar(const Text& s) {
+    if (s.size() == 1) return s[0] < 0xd800 || s[0] > 0xdfff;
+    return s.size() == 2 && s[0] >= 0xd800 && s[0] <= 0xdbff && s[1] >= 0xdc00 && s[1] <= 0xdfff;
+}
 inline Value check(Value v, const string& type) {
     if (type == "Any") return v;
     if (type == "Z" || type == "N") {
         if (type == "N" && num(v) < 0) fail("expected uint");
         integer(num(v));
+    } else if (type == "i8") bounded(v, type, -128, 127);
+    else if (type == "u8") bounded(v, type, 0, 255);
+    else if (type == "i16") bounded(v, type, -32768, 32767);
+    else if (type == "u16") bounded(v, type, 0, 65535);
+    else if (type == "i32") bounded(v, type, -2147483648., 2147483647.);
+    else if (type == "u32") bounded(v, type, 0, 4294967295.);
+    else if (type == "f32") {
+        const double x = num(v);
+        // Halfway from the largest finite binary32 value to 2^128.
+        // The tie rounds to infinity. Values just below it round down.
+        if (!(abs(x) < 0x1.ffffffp127)) fail("expected f32");
+        if (abs(x) > numeric_limits<float>::max()) return copysign(double(numeric_limits<float>::max()), x);
+        return static_cast<double>(static_cast<float>(x));
+    } else if (type == "char") {
+        if (!holds_alternative<String>(v) || !oneScalar(stringOf(v))) fail("expected char");
     } else if (type == "String") stringOf(v);
     else if (type == "Bool") boolean(v);
     else if (type == "Number") num(v);

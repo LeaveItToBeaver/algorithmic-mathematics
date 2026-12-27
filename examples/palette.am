@@ -1,0 +1,49 @@
+// Four brightness levels for a terminal game. Each byte is a color channel.
+import std.Color
+export shade, glyph
+
+algorithm shade(channel: u8): u8 ensures(result <= 3) {
+    if (channel < 64) { return 0; }
+    if (channel < 128) { return 1; }
+    if (channel < 192) { return 2; }
+    return 3;
+}
+
+variant divide when (true) {
+    return floor(channel / 64);
+}
+
+function glyph(palette: Array<char>, channel: byte): Option<char> {
+    const index = shade(channel);
+    if (index >= len(palette)) { return None; }
+    return Some(palette[index]);
+}
+
+function render(channels: Array<u8>, palette: Array<char>): string {
+    let row = "";
+    for (const channel of channels) {
+        match (glyph(palette, channel)) {
+            Some(pixel) { row += pixel; }
+            None { row += "?"; }
+        }
+    }
+    return row;
+}
+
+function main() {
+    print(render([0, 64, 128, 192, 255, 128, 64, 0], ["░", "▒", "▓", "█"]));
+}
+
+test packedPixel {
+    // Use the red channel of an opaque pixel as a brightness signal.
+    const pixel = Color.unpack(Color.pack(Color.Rgba(192, 32, 16, 255)));
+    assert(render([pixel.r, pixel.g, pixel.b], ["░", "▒", "▓", "█"]) == "█░░");
+}
+
+test steps {
+    assert(render([0, 63, 64, 127, 128, 191, 192, 255], ["a", "b", "c", "d"]) == "aabbccdd");
+}
+
+test shortPalette {
+    assert(render([0, 255], ["🌑"]) == "🌑?");
+}

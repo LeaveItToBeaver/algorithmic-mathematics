@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the compiler branch. The current published preview is still v0.1.0.
+The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `main`. The current published preview is still v0.1.0.
+
+### Types for game and math code
+
+- Node and the standalone Linux SDK support checked `i8`, `u8`, `i16`, `u16`, `i32` and `u32`, finite `f32`, single-scalar `char` and the aliases `byte`, `bool` and `f64`. These names are now reserved. Integer arithmetic widens to checked `int` before narrowing on assignment.
+- `Option<T>` lets ordinary functions return `Some(value)` or `None`. Callers match both cases or forward the same type. Node libraries return the payload or `null`.
+- Adaptive algorithms accept bounded integer inputs, integer arrays and bounded results. [Palette](examples/palette.am) compares two ways to map a byte to a brightness level.
+- [Geometry and Color](std/README.md#geometry-and-color) provide `Vec2`, `Vec3`, `Rect` and `Rgba` with vector arithmetic, point tests and 32-bit color packing.
 
 ### Safer libraries (0.2)
 

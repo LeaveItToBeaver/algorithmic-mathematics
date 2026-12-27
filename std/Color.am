@@ -1,0 +1,14 @@
+module Color
+export Rgba, pack, unpack
+
+record Rgba(r: u8, g: u8, b: u8, a: u8);
+
+// Numeric 0xRRGGBBAA order, independent of host byte order.
+function pack(c: Rgba): u32 {
+    return ((c.r * 256 + c.g) * 256 + c.b) * 256 + c.a;
+}
+
+function unpack(word: u32): Rgba {
+    return Rgba(floor(word / 16777216), floor(word / 65536) % 256,
+                floor(word / 256) % 256, word % 256);
+}

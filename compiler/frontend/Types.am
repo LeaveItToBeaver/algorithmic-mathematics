@@ -7,7 +7,18 @@ function find(items, id) {
     }
     return false;
 }
-function numeric(ty): boolean { return contains(list("N", "Z", "R", "Number"), ty); }
+// The native loop planner only emits unchecked storage for the original
+// integer kinds. Bounded integers also need a range check on each write.
+function integer(ty): boolean { return ty == "Z" || ty == "N"; }
+function boundedInteger(ty): boolean {
+    return contains(list("i8", "u8", "i16", "u16", "i32", "u32"), ty);
+}
+function integral(ty): boolean { return integer(ty) || boundedInteger(ty); }
+function numeric(ty): boolean { return integral(ty) || ty == "R" || ty == "Number" || ty == "f32"; }
+function textual(ty): boolean { return ty == "String" || ty == "char"; }
+function scalarType(ty): boolean {
+    return (numeric(ty) && ty != "Number") || ty == "Bool" || textual(ty);
+}
 function typedList(ty): boolean { return slice(ty, 0, 5) == "List:"; }
 function element(ty): string {
     if (ty == "String") { return "String"; }
@@ -18,19 +29,21 @@ function collection(ty): boolean {
     return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer"), ty);
 }
 function primitive(ty): boolean {
-    return fallible(ty) || typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Any", "Unit"), ty);
+    return fallible(ty) || typedList(ty) || scalarType(ty) || collection(ty) || contains(list("Number", "List", "Any", "Unit"), ty);
 }
 function canonical(ty): string {
     if (ty == "int") { return "Z"; }
     if (ty == "uint") { return "N"; }
-    if (ty == "number") { return "R"; }
+    if (ty == "byte") { return "u8"; }
+    if (ty == "number" || ty == "f64") { return "R"; }
     if (ty == "string") { return "String"; }
-    if (ty == "boolean") { return "Bool"; }
+    if (ty == "boolean" || ty == "bool") { return "Bool"; }
     if (ty == "void") { return "Unit"; }
     if (ty == "Array") { return "List"; }
     return ty;
 }
 function typeName(ty): string {
+    if (optional(ty)) { return "Option<" + typeName(payloadType(ty, true)) + ">"; }
     if (fallible(ty)) { return "Result<" + typeName(payloadType(ty, true)) + ", " + typeName(payloadType(ty, false)) + ">"; }
     if (typedList(ty)) { return "Array<" + typeName(element(ty)) + ">"; }
     if (ty == "Z") { return "int"; }
@@ -60,7 +73,7 @@ function annotation(p, marker): string {
 function arrayItem(p): string {
     let item = canonical(name(p));
     if (item == "List" && eat(p, "<")) { item = "List:" + arrayItem(p); }
-    else if (!contains(list("Z", "N", "R", "Bool", "String"), item)) {
+    else if (!scalarType(item)) {
         error(p, "expected a scalar or typed array element type");
     }
     expect(p, ">");
@@ -83,7 +96,7 @@ function checked(p, value, target, where): Expr {
         return Expr(value.offset, "array", target, "", items);
     }
     if (p.checking && value.ty != "Any" && !(typedList(target) && value.ty == "List")
-        && !(numeric(value.ty) && numeric(target))) {
+        && !(numeric(value.ty) && numeric(target)) && !(textual(value.ty) && textual(target))) {
         diagnostic(p.path, p.source, value.offset, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
     }
     return Expr(value.offset, "check", target, where, list(value, runtimeType(p, target)));
@@ -98,7 +111,6 @@ function lookup(p, id) {
     return local;
 }
 
-function integer(ty): boolean { return ty == "Z" || ty == "N"; }
 function binary(p, left, op, right): Expr {
     if (op == "=" || op == "==" || op == "!=") {
         let compared = "==";
@@ -115,13 +127,13 @@ function binary(p, left, op, right): Expr {
     if (op == "mod") { operator = "%"; }
     let ty = "Number";
     const comparison = precedence(op, false) == 4;
-    if ((op == "+" || comparison) && (left.ty == "String" || right.ty == "String")) {
+    if ((op == "+" || comparison) && (textual(left.ty) || textual(right.ty))) {
         ty = "String";
     }
     const a = checked(p, left, ty, op);
     const b = checked(p, right, ty, op);
     if (comparison) { ty = "Bool"; }
-    if (integer(left.ty) && integer(right.ty) && !comparison && op != "/" && op != "^") {
+    if (integral(left.ty) && integral(right.ty) && !comparison && op != "/" && op != "^") {
         return Expr(left.offset, "binary", "Z", operator, list(left, right));
     }
     if (ty == "Number" && (left.ty == "Any" || right.ty == "Any")) {

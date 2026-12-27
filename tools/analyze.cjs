@@ -2,6 +2,7 @@
 // Optional analysis over the same checked IR as the native emitter. Never run
 // arbitrary AMLang to decide a predicate. Unknown facts leave the guard intact.
 const { located } = require("./diagnostics.cjs");
+const widths = require("./widths.cjs");
 const unknown = Symbol("unknown");
 function constant(e, env, calls) {
     const {kind:k, value:v, args:a, ty} = e;
@@ -32,6 +33,12 @@ function constant(e, env, calls) {
         case "check": {
             const x = sub(0);
             if (x === unknown) return unknown;
+            if (widths.has(ty)) {
+                const [lo, hi] = widths.get(ty);
+                if (!Number.isInteger(x) || x < lo || x > hi) return invalid(v + " expected " + ty + ", got " + x);
+                return x;
+            }
+            if (ty === "f32" && Number.isFinite(x)) return Math.fround(x);
             if (ty === "N" && x < 0) return invalid(v + " expected uint, got " + x);
             if (["Z","N","Number","R"].includes(ty) && Number.isSafeInteger(x)) return x;
             return unknown;

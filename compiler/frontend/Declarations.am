@@ -54,7 +54,7 @@ function requiredBlock(p, id, ty): Array {
 // value and typed arrays element by element, at any depth.
 function comparable(ty): boolean {
     if (typedList(ty)) { return comparable(element(ty)); }
-    return contains(list("Z", "N", "Bool"), ty);
+    return integral(ty) || ty == "Bool";
 }
 
 function functionDef(p): Fn {
@@ -76,7 +76,7 @@ function functionDef(p): Fn {
     if (math) { marker = "->"; }
     const ty = functionOutput(p, marker);
     if (fallible(ty) && (math || adaptive || id == "main" || id == "Main")) {
-        error(p, "Result requires an ordinary non-entry function");
+        error(p, resultKind(ty) + " requires an ordinary non-entry function");
     }
     let callable = "fn";
     if (adaptive) { callable = "algorithm"; }
@@ -85,7 +85,7 @@ function functionDef(p): Fn {
     if (adaptive) {
         kind = "algorithm";
         if (!comparable(ty)) {
-            error(p, "algorithm must return int, uint, boolean or a typed array of them");
+            error(p, "algorithm must return an integer, boolean or a typed array of them");
         }
     }
     let i = 0;
@@ -93,8 +93,9 @@ function functionDef(p): Fn {
         const param = params[i];
         // An algorithm cannot write to or resize a buffer parameter, so every
         // implementation reads the same values during one call.
-        if (adaptive && !contains(list("Z", "N", "Bool", "List:Z", "IntBuffer"), param.ty)) {
-            error(p, "use int, uint, boolean, Array<int> or IntBuffer for an algorithm parameter");
+        if (adaptive && !integral(param.ty) && param.ty != "Bool" && param.ty != "IntBuffer"
+            && !(typedList(param.ty) && integral(element(param.ty)))) {
+            error(p, "use an integer, boolean, an array of integers or IntBuffer for an algorithm parameter");
         }
         bind(p, param.name, param.ty, false);
         i = i + 1;
@@ -103,7 +104,7 @@ function functionDef(p): Fn {
     p.math = math;
     p.pure = adaptive;
     const before = contracts(p, "requires");
-    if (fallible(ty) && peek(p) == "ensures") { error(p, "match a Result before checking its payload"); }
+    if (fallible(ty) && peek(p) == "ensures") { error(p, "match the " + resultKind(ty) + " before checking its payload"); }
     if (peek(p) == "ensures") { bind(p, "result", ty, false); }
     const after = contracts(p, "ensures");
     if (len(after) > 0) { pop(p.locals); }

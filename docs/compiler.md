@@ -1,6 +1,6 @@
 # AMLang compiler
 
-This guide follows the active compiler branch. For the released compiler, see the [v0.1.0 guide](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/docs/compiler.md).
+This guide follows `main`. For the released compiler, see the [v0.1.0 guide](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/docs/compiler.md).
 
 Start with ordinary functions, loops and arrays. Add types and contracts where a value has to satisfy a particular rule. The [compiler](../compiler/compiler.am) uses the same syntax as the [examples](../examples).
 
@@ -75,11 +75,16 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 | --- | --- |
 | `int` | Safe integer from −9,007,199,254,740,991 to 9,007,199,254,740,991 |
 | `uint` | Nonnegative safe integer |
-| `number` | Finite JavaScript binary64 number |
-| `boolean`, `string` | Boolean and text values |
-| `Array<T>` | Immutable snapshot. Elements can be `int`, `uint`, `number`, `boolean`, `string` or another typed array, as in `Array<Array<int>>` |
+| `i8`, `u8` (`byte`) | −128 through 127, or 0 through 255 |
+| `i16`, `u16` | −32,768 through 32,767, or 0 through 65,535 |
+| `i32`, `u32` | −2,147,483,648 through 2,147,483,647, or 0 through 4,294,967,295 |
+| `number` (`f64`), `f32` | Finite binary64 or a value rounded to finite binary32 at each typed boundary |
+| `boolean` (`bool`), `string` | Boolean and text values |
+| `char` | A string containing exactly one Unicode scalar value |
+| `Array<T>` | Immutable snapshot of any scalar above or another typed array, as in `Array<Array<byte>>` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
 | `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
+| `Option<T>` | A function can return a value or indicate absence. Match both cases or forward it. |
 | `Result<T, E>` | A fallible function return. Match both outcomes or forward it. |
 | `void` | No return value |
 | `record Point(x: int, y: int);` | Named record with two read-only fields |
@@ -87,6 +92,12 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 The compiler infers local types from initializers when possible. Unannotated parameters and returns are dynamic. A typed function returning a value must return on every path. Known type conflicts, invalid calls, immutable assignments and unknown names are compile errors. Checks that depend on a runtime value, including numeric ranges, can fail at runtime. For example, use `let ratio: number = 0;` if you plan to assign fractions. An integer literal by itself infers `int`.
 
 Integer literals and integer addition, subtraction, multiplication and remainder use checked safe-integer results. The dynamic path also checks these operations when both runtime operands are integers. Division, powers and floating-point operations use binary64 arithmetic on Node. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
+
+The widths constrain values on Node and the standalone Linux SDK. A parameter, field, assignment, typed array element, payload or return checks its declared type. For example, with `let red: u8 = 255;` the expression `red + 1` produces the `int` value 256, and `red += 1;` fails the write. Values never wrap or clamp. The Node `check` command also detects some constant range errors. Dynamic inputs still go through the runtime guards.
+
+`f32` rounds when stored or passed across a declared boundary. Expressions use binary64 in between. For example, `const x: f32 = 16777217;` stores 16777216. Rounding to infinity fails. These types make no promise about storage layout or packed buffers. The names `bool`, `byte` and `f64` are aliases of `boolean`, `u8` and `number`. New scalar names and aliases are reserved for types.
+
+Use double quotes for `char`. Both `"é"` and `"🦫"` fit. A letter followed by a separate combining mark has two scalars. An empty string, a lone surrogate or a multi-scalar sequence fails the check. A `char` can be compared with a string, concatenated or passed to a string parameter. String length and indexing still use UTF-16 code units.
 
 Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type, including compound assignments such as `cursor.index += 1`. Slices of strings and typed arrays retain their types. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The standalone Linux runtime uses reference counting and packed integer storage. The separate Rust emitter supports a smaller subset. AMLang currently lacks an ownership or lifetime checker, concurrency guarantees and a sandbox. Run only code you trust.
 
@@ -121,6 +132,26 @@ function main(): void {
 - `match` evaluates a direct call once. Each arm binds one read-only payload in its own scope. Both arms are required exactly once in either order. You can choose an empty arm to explicitly discard that outcome. Both must return for the statement to guarantee a return.
 - The type is restricted to ordinary non-entry function returns. You cannot assign it to a variable, pass it to another call, erase it through `Any`, or use it in an algorithm or an `ensures` clause. Handle the result first. Plain records named `Result` remain valid. The statement keyword `match` and the return constructors `Ok` and `Err` have special meaning in these positions.
 - A result represents an expected failure. Contract violations, failed checks and `fail` still stop the program. See [host behavior](targets.md#node) and the [standard library](../std/README.md).
+
+### Handling an absent value
+
+Use `Option<T>` for a lookup that can miss. A missing value needs no error message. The [palette example](../examples/palette.am) uses an optional glyph to render a fallback for a short palette.
+
+```am
+function at(xs: Array<char>, i: uint): Option<char> {
+    if (i >= len(xs)) { return None; }
+    return Some(xs[i]);
+}
+
+function main() {
+    match (at(["░", "▒"], 2)) {
+        Some(pixel) { print(pixel); }
+        None { print("?"); }
+    }
+}
+```
+
+`match` evaluates the call once. Both arms are required, in either order. `None` takes no parentheses or binding. `Some(false)` and `Some(0)` carry values. Like `Result`, `Option` is restricted to ordinary non-entry function returns with scalar or typed-array payloads. A caller can also forward a call with the same return type. You cannot hide an unhandled call in `Any`. A plain record named `Option` remains legal.
 
 ### Sharing and lifetime
 

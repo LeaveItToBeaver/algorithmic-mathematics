@@ -52,4 +52,4 @@ sha256sum -c SHA256SUMS
 cmp amc next-amc
 ```
 
-`REVISION` identifies the checkout used for the build. The checksums detect changes to the downloaded files. The [compiler branch](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/feature/self-hosted-compiler) includes the language guide and full test suite. See `std/README.md` for the available APIs. This experimental build has no graphics backend or ownership checker.
+`REVISION` identifies the checkout used for the build. The checksums detect changes to the downloaded files. The [main branch](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/main) includes the language guide and full test suite. See `std/README.md` for the available APIs. This experimental build has no graphics backend or ownership checker.

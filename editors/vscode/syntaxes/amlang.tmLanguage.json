@@ -167,7 +167,7 @@
     "type-name": {
       "patterns": [
         {
-          "match": "\\b(int|uint|number|string|boolean|void|Array|Z|N|R|Number|Bool|String|Unit|Any|List|StringMap|StringSet|StringBuffer|IntBuffer)\\b",
+          "match": "\\b(int|uint|i8|u8|i16|u16|i32|u32|byte|number|f32|f64|string|char|boolean|bool|void|Array|Option|Result|Z|N|R|Number|Bool|String|Unit|Any|List|StringMap|StringSet|StringBuffer|IntBuffer)\\b",
           "name": "support.type.builtin.amlang"
         },
         {
@@ -183,7 +183,7 @@
     },
     "keywords": {
       "patterns": [
-        { "match": "\\b(if|else|while|for|return)\\b", "name": "keyword.control.amlang" },
+        { "match": "\\b(if|else|while|for|return|match)\\b", "name": "keyword.control.amlang" },
         { "match": "\\b(of|in)\\b", "name": "keyword.operator.expression.amlang" },
         { "match": "\\b(const|let)\\b", "name": "storage.type.amlang" },
         { "match": "\\b(function|record)\\b", "name": "storage.type.amlang" },
@@ -194,6 +194,7 @@
     },
     "literals": {
       "patterns": [
+        { "match": "\\b(Ok|Err|Some|None)\\b", "name": "support.function.constructor.amlang" },
         { "match": "\\b(true|false)\\b", "name": "constant.language.boolean.amlang" },
         {
           "comment": "The lexer rejects a leading zero.",

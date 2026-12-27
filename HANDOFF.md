@@ -4,7 +4,15 @@
 
 ## Active milestone
 
-**0.2 and 0.3 are complete as development milestones on `feature/self-hosted-compiler`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
+**0.2 and 0.3 are complete as development milestones on `main`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
+
+### Checked data types and game data
+
+The terminal renderer in [palette.am](examples/palette.am) needs to distinguish a missing glyph from a valid character, keep channels in 0–255 and check the brightness calculation across all possible inputs. The compiler now supports [bounded integers, binary32 and Unicode scalars](docs/compiler.md#types-and-safety-boundaries) and [optional returns](docs/compiler.md#handling-an-absent-value). [Geometry and Color](std/README.md#geometry-and-color) implement vectors, rectangles and packed pixels in AMLang without new host primitives.
+
+Node 24 and the Linux x86-64 SDK both rebuilt to identical second and third stages within each toolchain. The native regression script, 145 Node integration tests, 138 SDK integration tests and five targeted compiler tests passed locally. These include a finite comparison of all 256 byte values for `shade`, checked writes in loops and option forwarding across modules. Use [the CI workflow](.github/workflows/checks.yml) to reproduce the independent Rust bootstrap and optional targets. The local environment lacked `rustc`.
+
+The bounds specify valid values. The Linux runtime still stores the new array types in its general representation, and optimized regions must preserve every write check. The Rust emitter, Python and Wasm bridges retain their smaller subset. A useful next experiment is to measure an `Array<u8>` palette against packed storage while preserving snapshot isolation and overflow failures.
 
 ### 0.2 evidence
 
@@ -89,7 +97,9 @@ Make clear, familiar code useful for real programs. Let developers add explicit 
 
 ## Active base and integration
 
-Continue from `feature/self-hosted-compiler`. On 2026-12-24 every other branch was compared with it. All were already contained in it except `cleanup/repo-layout`, whose four commits are an earlier copy of the ones replayed as `cleanup/layout-on-0.1`. It added nothing. The merged branches were then deleted on GitHub, which keeps `main` and `feature/self-hosted-compiler`.
+Start new branches from `main`. The previous main tip `5f770aa` was already an ancestor of `feature/self-hosted-compiler` at `0cfd3c6`, so the compiler history can move to main by fast-forward. Keep release tags separate from this integration.
+
+On 2026-12-24 every other branch was compared with `feature/self-hosted-compiler`. All were already contained in it except `cleanup/repo-layout`, whose four commits are an earlier copy of the ones replayed as `cleanup/layout-on-0.1`. It added nothing. The merged branches were then deleted on GitHub, which keeps `main` and `feature/self-hosted-compiler`.
 
 [Merge aa9a635](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/aa9a635df0f34287004a0fcb428ae1bcb664acd5) integrates `feature/nearby-pairs` at 0954d16 with the compiler work through 7c5fb8b. The four commits in `cleanup/layout-on-0.1` already descended from ee871c0 and were fast-forwarded through f1ec6d4. Use the role-based [repository layout](README.md#repository-layout). The interpreter is available at [7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). Its tests belong to the historical interpreter. The active Rust code is the bootstrap seed, lexer and optional Rust-emitting tooling.
 

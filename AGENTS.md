@@ -1,6 +1,6 @@
 # Working on AMLang
 
-**The 0.2 and 0.3 development milestones are implemented.** Fetch the latest `feature/self-hosted-compiler` before starting work. [v0.1.0](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) is the frozen developer preview at `6100b70`. Use that tag to reproduce the release and the compiler branch for new changes. Keep the old flat layout and archived interpreter outside the active build.
+**The 0.2 and 0.3 development milestones are implemented.** Fetch the latest `main` before starting work. [v0.1.0](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) is the frozen developer preview at `6100b70`. Use that tag to reproduce the release and `main` as the base for new changes. Keep the old flat layout and archived interpreter outside the active build.
 
 Start with [the language charter](docs/DESIGN.md), then [the compiler guide](docs/compiler.md). Treat the charter as direction. Consult the executable examples, tests and source for current behavior. Update the guide and handoff notes when behavior changes. docs/NOTATION.md documents an earlier math-oriented dialect. The original Rust interpreter is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede).
 

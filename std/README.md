@@ -1,6 +1,6 @@
 # AMLang standard library
 
-This reference follows the active compiler branch. For the released SDK, see the [v0.1.0 reference](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/std/README.md).
+This reference follows `main`. For the released SDK, see the [v0.1.0 reference](https://github.com/LeaveItToBeaver/algorithmic-mathematics/blob/v0.1.0/std/README.md).
 
 Write `import std.Text`, then call `Text.lines(input)`. Use `import std.Text as T` for a shorter name or `use Text.lines` for an unqualified call. Both Node and the standalone Linux x86-64 SDK resolve these modules relative to the installed compiler. No package manager is needed.
 
@@ -66,6 +66,12 @@ The older `tryInt`, `tryNumber`, `tryRead`, `tryCreate` and `tryTop` record APIs
 ### Pattern subset
 
 Use literals, starting `^`, ending `$`, dot (one scalar except CR/LF), `*`, `+`, `?`, bracket sets, negation and ASCII ranges. Use `\\d`, `\\w`, `\\s` in AMLang string literals for ASCII digits, word characters or whitespace. Escaped metacharacters and `\\n`, `\\r`, `\\t` are supported. There are no groups, alternation, backreferences, counted repetitions or lookarounds. The matcher keeps two rows of reachable positions. Limits in UTF-16 units are 262,144 per input, 1,024 per pattern and 2,000,000 for the length product.
+
+## Geometry and color
+
+`import std.Geometry as G` provides immutable `G.Vec2(x, y)`, `G.Vec3(x, y, z)` and `G.Rect(left, top, right, bottom)` records. Components round to finite `f32` values at construction. `G.add2` and `G.add3` return new vectors. `G.dot2` and `G.dot3` return `f64`. `G.containsPoint(rect, point)` accepts a `Vec2` and includes the left and top edges, excluding the right and bottom. Empty or reversed bounds contain no points.
+
+`import std.Color` provides `Color.Rgba(r, g, b, a)` with four checked `u8` channels. `Color.pack(pixel)` returns a `u32` with red in the highest byte and alpha in the lowest. `Color.unpack(word)` reverses this operation. For example, `Color.pack(Color.Rgba(18, 52, 86, 120))` yields `305419896`. See the [palette example](../examples/palette.am).
 
 ## Collections and algorithms
 

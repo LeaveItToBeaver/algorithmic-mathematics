@@ -71,7 +71,7 @@ function resolvedCall(p, id, handled): Expr {
         }
         ty = def.ty;
         if (!handled && fallible(ty)) {
-            diagnostic(p.path, p.source, start, "handle " + id + " with match or return its Result");
+            diagnostic(p.path, p.source, start, "handle " + id + " with match or return its " + resultKind(ty));
         }
     }
     if (id == "push" || id == "pop") {
@@ -128,7 +128,7 @@ function primary(p): Expr {
     }
     if (eat(p, "-")) {
         const operand = expression(p, 7);
-        if (integer(operand.ty)) { return Expr(start, "unary", "Z", "-", list(operand)); }
+        if (integral(operand.ty)) { return Expr(start, "unary", "Z", "-", list(operand)); }
         return Expr(start, "unary", "Number", "-", list(checked(p, operand, "Number", "-")));
     }
     if (digit(token[0])) {

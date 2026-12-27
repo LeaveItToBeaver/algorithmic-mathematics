@@ -1,0 +1,29 @@
+module Geometry
+export Vec2, Vec3, Rect, add2, add3, dot2, dot3, containsPoint
+
+// Round components on construction. Dot products keep binary64 intermediates.
+record Vec2(x: f32, y: f32);
+record Vec3(x: f32, y: f32, z: f32);
+record Rect(left: f32, top: f32, right: f32, bottom: f32);
+
+function add2(a: Vec2, b: Vec2): Vec2 {
+    return Vec2(a.x + b.x, a.y + b.y);
+}
+
+function add3(a: Vec3, b: Vec3): Vec3 {
+    return Vec3(a.x + b.x, a.y + b.y, a.z + b.z);
+}
+
+function dot2(a: Vec2, b: Vec2): f64 {
+    return a.x * b.x + a.y * b.y;
+}
+
+function dot3(a: Vec3, b: Vec3): f64 {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+// A point on a shared edge belongs to at most one adjacent tile.
+function containsPoint(bounds: Rect, p: Vec2): bool {
+    return p.x >= bounds.left && p.x < bounds.right
+        && p.y >= bounds.top && p.y < bounds.bottom;
+}

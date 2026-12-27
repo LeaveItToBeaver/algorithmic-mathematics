@@ -17,7 +17,7 @@ cat REVISION
 ./am run examples/arena/lantern.am
 ```
 
-The release prints `6100b70d14f4da6c807368cb5cb6798adc52c6b7` for `REVISION`. For a development snapshot, download the Linux artifact from a successful compiler branch push. CI keeps those artifacts for 30 days. Unzip that build, start at the tarball check above and compare `REVISION` with the selected run's commit.
+The release prints `6100b70d14f4da6c807368cb5cb6798adc52c6b7` for `REVISION`. For a development snapshot, download the Linux artifact from a successful push to `main`. CI keeps those artifacts for 30 days. Unzip that build, start at the tarball check above and compare `REVISION` with the selected run's commit.
 
 The [SDK guide](sdk.md) covers game controls, builds and verification. Keep am, amc, runtime.elf, runtime.map and std/ together. These examples assume you are inside the extracted SDK with the compiler sources and examples included.
 
@@ -64,6 +64,8 @@ The [API guide](../std/README.md) covers the 19 public modules and their limits.
 From a repository checkout, `AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs` runs the same fixture suite against the Linux SDK with no usable PATH in compiled programs. The harness itself uses Node. The standalone `am test tests/standard.am` runs directly on the SDK without Node.
 
 ## What is self-hosted
+
+The SDK supports [bounded integer types, `f32`, `char` and `Option<T>`](compiler.md#types-and-safety-boundaries). The compiler keeps range checks and binary32 rounding on the ordinary execution path. The width in a type name specifies the allowed values. It does not set the size of an array element or field in memory.
 
 The front end in [compiler.am](../compiler/compiler.am) parses and checks the same source files as the existing Node path. [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am) and [X64Functions.am](../compiler/backend/x64/X64Functions.am) generate AMD64 instructions for calls, branches, loops, short-circuiting and returns. The System V calling convention carries arguments to runtime primitives. A separate value stack and local frames hold AMLang values. The original algorithm runs in checked mode, followed by the first eligible variant. Results compare by value, and typed arrays element by element at any depth. A disagreement fails the program.
 
