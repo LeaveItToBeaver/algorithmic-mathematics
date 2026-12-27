@@ -33,7 +33,7 @@ function fixture(files, use) {
 }
 const files = (src, others) => ({ "test.am": src, ...others });
 
-for (const file of ["language.am", "math.am", "types.am", "lists.am"]) for (const [name, backend] of backends) {
+for (const file of ["language.am", "math.am", "types.am", "lists.am", "collections.am", "vectors.am"]) for (const [name, backend] of backends) {
     test(`${file} passes on ${name}`, () => {
         const r = backend("test", path.join(__dirname, file));
         assert.equal(r.status, 0, r.stderr);
@@ -110,7 +110,7 @@ export Tile, Kind, at
 enum Tile { Grass, Water(depth: int) }
 enum Kind { Hard, Soft }
 function at(i: int): Tile { return i == 0 ? Tile.Water(3) : Tile.Grass; }` });
-const E = "enum E { A, B, C } enum P { One(n: int), Two(a: int, b: string) } ";
+const E = "enum E { A, B, C } enum P { One(n: int), Two(a: int, b: string) } enum Bag { Of(xs: List<int>) } ";
 for (const [label, body, pattern] of [
     ["a match that forgets a case", "const e = E.A; match (e) { A {} C {} }", /match has no case for B/],
     ["a match with a case twice", "const e = E.A; match (e) { A {} B {} A {} C {} }", /two cases for A/],
@@ -127,7 +127,7 @@ for (const [label, body, pattern] of [
     ["a number used as an enum", "let e = E.A; e = 1;", /expected E, got int/],
     ["enums of two kinds compared", "print(E.A == P.One(1));", /cannot compare E with P/],
     ["enums compared with a number", "print(E.A == 0);", /cannot compare E with int/],
-    ["enums with data compared", "print(P.One(1) == P.One(1));", /use match to look into P/],
+    ["enums with lists compared", "print(Bag.Of([1]) == Bag.Of([1]));", /cannot compare Bag because of its field xs/],
     ["an unknown value used as an enum", "const e: E = [1][0];", /unknown type/],
     ["a field of an enum", "print(E.A.name);", /E has no fields/],
     ["arms of two types", 'const x = match (1) { 1 => 2, else => "a" };', /every choice needs one type/]
@@ -302,7 +302,29 @@ rejects("a value of another type in a list", main("const xs: List<int> = [1]; pu
 rejects("a mixed list", main('const xs: List<int> = [1, "a"];'), /expected int, got string/);
 rejects("a list for another list", main("const xs: List<int> = [1]; const ys: List<number> = xs;"), /expected List<number>, got IntBuffer|expected List<number>, got List<int>/);
 rejects("a list without a type", main("const xs = List();"), /List/);
+prints("a literal list of structs has their type", V + "function first(vs: List<Vec2>): Vec2 { return vs[0]; } "
+    + main("const vs = [Vec2(1, 2), Vec2(3, 4)]; push(vs, Vec2(5, 6)); vs[0].x = 7; print(first(vs)); print(len(vs));"), "Vec2(x: 7, y: 2)\n3");
+rejects("a list of records where a dynamic list is expected", "record P(x: int); function f(xs: Array) {} " + main("const ps = [P(1)]; f(ps);"),
+    /f\.xs expected Array, got List<P>\. Write that type/);
 rejects("a list of dynamic values", main("const xs = List<Array>();"), /a List needs one type for its elements/);
+const D = "struct V(x: int = 1, y: int); record Other(n: int); function f(a: int, b: int = 2, c: int = 3): int { return a + b + c; } ";
+for (const [label, src, pattern] of [
+    ["a name that is no parameter", "f(1, d: 2);", /f has no parameter d/],
+    ["named arguments out of order", "f(1, c: 2, b: 3);", /name arguments in the order of f\(a, b, c\)/],
+    ["two values for a parameter", "f(1, a: 2);", /two values for a/],
+    ["a value after a named one", "f(1, b: 2, 3);", /after a named one needs a name/],
+    ["a missing argument", "f(b: 2);", /f needs a value for a/],
+    ["a missing last argument", "V(1);", /V expects 2 arguments, got 1/],
+    ["too many arguments beside defaults", "f(1, 2, 3, 4);", /f expects 3 arguments, got 4/],
+    ["a pattern of another type", "const Other(n) = V(y: 2);", /expected V\(x, y\)/],
+    ["a pattern with too few names", "const V(x) = V(y: 2);", /V has 2 fields, got 1 names/],
+    ["a pattern for a number", "const V(x, y) = 3;", /only a struct or a record can be opened, got uint|got int/],
+    ["a name twice in a pattern", "const V(x, x) = V(y: 2);", /duplicate binding x/],
+    ["an assignment to an opened constant", "const V(x, _) = V(y: 2); x = 3;", /immutable binding x/]
+]) rejects(label, D + main(src), pattern);
+rejects("a default of the wrong type", 'function f(a: int = "x") {} ' + main(""), /a expected int, got string/);
+rejects("a default that reads a file", 'function f(a: string = read("x")) {} ' + main(""), /cannot call read/);
+rejects("a default that uses another parameter", "function f(a: int, b: int = a) {} " + main("f(1);"), /unknown binding a/);
 rejects("comparing lists", main("const xs: List<string> = []; print(xs == xs);"), /compare the elements/);
 rejects("comparing structs with lists inside", "struct S(xs: List<int>); " + main("const a = S([1]); print(a == a);"), /because of its field xs/);
 rejects("an operator without a meaning", V + main("print(Vec2(1, 2) - Vec2(1, 2));"), /no operator - for Vec2 and Vec2/);
@@ -313,6 +335,8 @@ rejects("an operator with one operand", V + "operator *(a: Vec2): Vec2 { return 
 rejects("a struct that contains itself", "struct Node(n: int, next: List<Node>); " + main(""), /struct Node contains itself\. Make it a record/);
 rejects("structs that contain each other", "struct A(b: B); struct B(a: A); " + main(""), /contains itself/);
 rejects("a struct without fields", "struct Empty(); " + main(""), /a struct needs a field/);
+rejects("a record as a key", "import std.HashMap\nrecord P(x: int); " + main("const m = HashMap.create<P, int>(); m.set(P(1), 2);"), /P cannot be a key/);
+rejects("a key with a list inside", "import std.HashSet\nenum K { A(xs: List<int>), B } " + main("const s = HashSet.create<K>(); s.add(K.B);"), /K cannot be a key because of its field xs/);
 rejects("ensures about a struct", V + "function f(): Vec2 ensures(true) { return Vec2(1, 2); } " + main(""), /cannot have ensures/);
 rejects("a struct from an untyped value", V + "function id(x) { return x; } function f(v: Vec2) {} " + main("f(id(1));"), /value of unknown type/);
 

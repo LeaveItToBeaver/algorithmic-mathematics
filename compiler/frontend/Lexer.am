@@ -159,7 +159,7 @@ function takeAssignment(p): string {
 }
 function name(p): string {
     const word = peek(p);
-    const reserved = list("function", "record", "const", "let", "of", "return", "if", "else",
+    const reserved = list("function", "record", "const", "let", "return", "if", "else",
         "while", "for", "true", "false", "requires", "ensures", "mod", "in", "xor", "break", "continue");
     if (word == "" || !letter(word[0]) || contains(reserved, word)) {
         error(p, "expected an identifier");

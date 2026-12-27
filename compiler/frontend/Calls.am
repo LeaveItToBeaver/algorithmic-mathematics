@@ -49,6 +49,7 @@ function callWith(p, start, id, def, target, first, want): Expr {
         pop(args);
         push(args, shown);
     }
+    if (own && p.checking && deriving(id)) { return derived(p, start, id, args); }
     if (own && len(args) > 0 && listed(args[0].ty) && listBuiltin(id)) { return listCall(p, start, id, args); }
     let ty = "Any";
     if (def != false) {
@@ -80,9 +81,12 @@ function arguments(p, declared, first, id): Array {
         push(args, argument(p, params, i, first[i], id));
         i = i + 1;
     }
+    const start = position(p);
     expect(p, "(");
     let more = !eat(p, ")");
+    let named = false;
     while (more) {
+        named = argumentName(p, params, args, id, named);
         const n = len(args);
         if (n < len(params)) { p.expected = params[n].ty; }
         const value = expression(p, 1);
@@ -91,11 +95,20 @@ function arguments(p, declared, first, id): Array {
         more = eat(p, ",");
         if (!more) { expect(p, ")"); }
     }
-    return args;
+    finishArguments(p, start, params, args);
+    const done = list();
+    i = 0;
+    while (i < len(args)) {
+        let value = args[i];
+        if (value.kind == "omitted") { value = omitted(p, value.offset, params[i], params[i].ty); }
+        push(done, value);
+        i = i + 1;
+    }
+    return done;
 }
 function argument(p, params, n, value, id): Expr {
     if (n >= len(params)) { return value; }
-    if (params[n].ty == "Any" && inPieces(p.world, value.ty) && !showing(id) && id != "len" && !(listed(value.ty) && listBuiltin(id))) {
+    if (params[n].ty == "Any" && inPieces(p.world, value.ty) && !showing(id) && !deriving(id) && id != "len" && !(listed(value.ty) && listBuiltin(id))) {
         // One value that stands for all fields. See Lower.am.
         return Expr(value.offset, "box", "Any", "", list(value));
     }
@@ -137,8 +150,10 @@ function inferred(p, start, template, sig, first, known, whole): Array {
     while (i < len(args)) {
         const param = sig.params[i];
         const ty = filled(p, param.ty, known);
-        if (openType(args[i].ty)) { complain(p, args[i].offset, "cannot tell the type of this value, expected " + typeName(ty)); }
-        push(done, checked(p, args[i], ty, id + "." + param.name));
+        let value = args[i];
+        if (value.kind == "omitted") { value = omitted(p, value.offset, param, ty); }
+        if (openType(value.ty)) { complain(p, value.offset, "cannot tell the type of this value, expected " + typeName(ty)); }
+        push(done, checked(p, value, ty, id + "." + param.name));
         i = i + 1;
     }
     return done;
@@ -155,7 +170,7 @@ function endsHere(p): boolean {
         more = depth > 0;
         i = i + 1;
     }
-    return contains(list(",", ")", "]", "}", ";", ":", ""), p.tokens[i].raw);
+    return contains(list(",", ")", "]", "}", ";", ":", "&&", "||", ""), p.tokens[i].raw);
 }
 // What an argument should be, as far as it is known. before is the argument
 // from an earlier reading. Until a function value was read once, its result is
@@ -189,9 +204,12 @@ function learnArguments(p, params, first, known, hints, earlier): Array {
         i = i + 1;
     }
     if (len(params) == 0 && peek(p) != "(") { return args; }
+    const start = position(p);
     expect(p, "(");
     let more = !eat(p, ")");
+    let named = false;
     while (more) {
+        named = argumentName(p, params, args, "this call", named);
         const n = len(args);
         if (n < len(params)) {
             let before = "";
@@ -204,6 +222,7 @@ function learnArguments(p, params, first, known, hints, earlier): Array {
         more = eat(p, ",");
         if (!more) { expect(p, ")"); }
     }
+    finishArguments(p, start, params, args);
     return args;
 }
 // Every parameter has a type now, or the caller has to write one.
@@ -281,13 +300,30 @@ function methodCall(p, value, key, start): Expr {
         }
     }
     p.subject = handled;
-    if (find(p.defs, key) == false) { complain(p, start, typeName(value.ty) + " has no function " + key); }
-    const imported = find(p.uses, key);
     const own = find(p.defs, key);
+    const shared = standardMethod(p, value.ty, key);
+    if (shared != false && (own == false || own.kind == "builtin")) {
+        return callWith(p, start, key, find(p.defs, shared.name), shared.target, list(value), "Any");
+    }
+    if (own == false) { complain(p, start, typeName(value.ty) + " has no function " + key); }
+    const imported = find(p.uses, key);
     let target = p.prefix + key;
     if (imported != false) { target = imported.target; }
     else if (own.kind == "builtin") { target = key; }
     return callWith(p, start, key, own, target, list(value), "Any");
+}
+// Lists and text have no module of their own. Where a file imports std.Lists
+// or std.Text, those take that place.
+function standardMethod(p, ty, key) {
+    let target = "";
+    if (listed(ty)) { target = "std$Lists$" + key; }
+    if (ty == "String") { target = "std$Text$" + key; }
+    let i = 0;
+    while (target != "" && i < len(p.uses)) {
+        if (p.uses[i].target == target) { return p.uses[i]; }
+        i = i + 1;
+    }
+    return false;
 }
 // Call what callee evaluates to, with the cursor at the parenthesis.
 function invoke(p, callee): Expr {

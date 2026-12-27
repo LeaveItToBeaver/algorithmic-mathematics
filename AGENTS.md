@@ -106,7 +106,11 @@ Keep public policy in std/*.am. When adding a host primitive, update compiler/fr
 - In JsStatements.am, checks of numbers are written out as statements because V8 stops inlining helpers in long functions. Pass `direct` along. Only code inside a direct loop can use its views.
 - `p.expected` is a hint for the next expression only. `primary` takes it. A checked type still goes through `checked`.
 - Extend [types.am](tests/types.am) with each construct on data and types, and [lists.am](tests/lists.am) with structs, lists and places.
-- The compiler calls functions in [Prelude.am](std/Prelude.am) for text, JSON, `contains`, `slice` and `join` on lists. It reads that file only when a program needs it.
+- The compiler calls functions in [Prelude.am](std/Prelude.am) for text, JSON, equality, hashes, `contains`, `slice` and `join` on lists. It reads that file only when a program needs it.
+- Equality.am decides what `==` compares and expands `sys.same` and `sys.hash` by type. Two values that are equal must have equal hashes, so change both together.
+- A default value is read again from its own file for every call that leaves it out (Arguments.am), like a constant. It must not see the names of the caller.
+- Records.am runs last in lowering. It gives a function that only reads fixed fields of a record a second version, `name$open`, that takes the fields. Whether a call can use that version is part of the fixpoint: one call that cannot keeps the original.
+- Extend [collections.am](tests/collections.am) with an oracle for each new collection, and [vectors.am](tests/vectors.am) with an identity for each new operation.
 
 ## Game and simulation handoff
 

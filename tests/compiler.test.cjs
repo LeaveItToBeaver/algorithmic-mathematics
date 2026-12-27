@@ -140,8 +140,8 @@ for (const [label, src, pattern] of [
     ["natural number", "function main(){let n:N=-1;}", /expected uint/],
     ["precondition", "@F(n) requires: n>0 := n function main(){F(0);}", /F failed requires/],
     ["postcondition", "function f() ensures(result>3) {return 2;} function main(){f();}", /f failed ensures/],
-    ["read-only via array", "record X(a:uint); function main(){const x=[X(1)][0]; x.a=2;}", /read-only field/],
-    ["dynamic field", 'record X(let a:uint); function main(){let x=[X(1)][0]; x.a="bad";}', /expected uint/]
+    ["read-only via array", "record X(a:uint); function main(){const x=list(X(1))[0]; x.a=2;}", /read-only field/],
+    ["dynamic field", 'record X(let a:uint); function main(){let x=list(X(1))[0]; x.a="bad";}', /expected uint/]
 ]) {
     test("runtime " + label, () => program(src, {}, (input, tmp) => {
         const app = path.join(tmp, "app.cjs");

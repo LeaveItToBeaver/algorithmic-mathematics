@@ -20,6 +20,12 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 - `operator +(a: Vec2, b: Vec2): Vec2 { ... }` for `+ - * / %` on declared types.
 - Assignments to longer paths, such as `bodies[i].at.x += 1`.
 - `print`, `text` and `encode` show structs, enums, records and lists.
+- [Default values and named arguments](docs/compiler.md#default-values-names-and-patterns), as in `spawn("bat", count: 3)`, and patterns such as `const Vec2(x, y) = player.at`.
+- [Lists, tables and queues](std/README.md#lists-tables-and-queues) for any type: `std.Lists`, `HashMap`, `HashSet`, `Queue`, `Heap`, `Pool` with handles, and `Grid`.
+- [Vectors and geometry](std/README.md#vectors-and-geometry): `std.Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat4` and `Rect`.
+- `==` compares enums with data. A list literal of structs, records, enums with data or functions has the type `List<T>` without an annotation. Such a list no longer fits a parameter of type `Array`. Write `List<Item>` there.
+- Functions that take a record and only read its fixed fields run natively on Linux.
+- A failed contract names the function as in the source, such as `Queue.take`.
 - A `Result` can carry records, enums and functions. Modules can export any record or enum to each other. The stricter rules now apply only to what a JavaScript library exports.
 - Creating a record takes less time on both targets.
 - [`std.Math`](std/README.md#mathematics) has the elementary functions, written in AMLang, with the same bits on every backend. `std.Bits` has 32-bit wrapping arithmetic, bit counts and hashes.
@@ -37,6 +43,7 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on the
 
 ### Performance
 
+- `&`, `|` and `xor` beyond 32 bits no longer go through BigInt on Node. Hashing takes about half as long.
 - Compound buffer writes such as `b[i] += x` no longer create a function on Node. The town week takes another 20 to 26% less time and is within about 10% of the handwritten model. See [the measurements](benchmarks/README.md#town-week).
 - Node checks a buffer index inside a loop with one comparison instead of three. Failures and their messages are unchanged. On an AMD Ryzen 5 7600X the nearby-pairs queries take 4 to 62% less time, contact resolution in crowded scenes 12 to 33% less, the town week 27 to 39% less and selecting 50 from a retained snapshot 5 to 27% less. See [the measurements](benchmarks/README.md#buffer-indices-on-node).
 - Appending to a string on Linux no longer copies it. `s += c` grows the text in place unless something else refers to it, on the checked path too. Native loops [build strings](docs/native.md#building-strings) from characters, literals, slices and `text(x)`, read the string they are building and call `Arrays.appendString`. Escaping 80,000 characters went from 192 ms to 0.6 ms. See [the measurements](benchmarks/README.md#building-strings).

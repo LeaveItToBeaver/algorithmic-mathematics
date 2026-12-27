@@ -89,7 +89,7 @@ function showParts(p, e, def, json): Expr {
             push(values, Expr(at, "field", field.ty, field.name, list(e)));
             i = i + 1;
         }
-        return showFields(p, at, typeName(typeHead(def.name)), def.members, values, true, json);
+        return showFields(p, at, ownName(typeHead(def.name)), def.members, values, true, json);
     }
     const arms = list();
     let i = 0;
@@ -115,6 +115,8 @@ function showParts(p, e, def, json): Expr {
     }
     return Expr(at, "match", "String", "", list(e, arms));
 }
+// Handle for std$Pool$Handle.
+function ownName(id): string { return slice(id, len(folderOf(id)), len(id)); }
 // Point(x: 1, y: 2), Circle(2) or {"x":1,"y":2}.
 function showFields(p, at, id, fields, values, labels, json): Expr {
     let open = id + "(";

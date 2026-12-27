@@ -7,6 +7,9 @@ function systemBindings(defs) {
     builtin(defs, "sys.showJson", list("Any"), "String");
     builtin(defs, "sys.part", list("Any"), "String");
     builtin(defs, "sys.partJson", list("Any"), "String");
+    // Equality and a hash by type. See Equality.am.
+    builtin(defs, "sys.same", list("Any", "Any"), "Bool");
+    builtin(defs, "sys.hash", list("Any"), "Z");
     // Keep only the first n elements of a list.
     builtin(defs, "sys.cut", list("Any", "N"), "Unit");
     builtin(defs, "sys.split", list("String", "String"), "List:String");

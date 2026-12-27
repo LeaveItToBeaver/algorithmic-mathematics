@@ -46,6 +46,20 @@
 
 **Limits.** A loop over a list of records stays on the ordinary path. Only structs are packed. A struct of more than 200 scalars is refused. `Array<T>` still holds only scalars, plain enums and arrays of them.
 
+### Collections, vectors and arguments · 2026-12-27
+
+**Problem.** `List<T>` alone does not make a game: tables, queues, handles, sorting and vectors were still missing, and a function with five settings had to be called with all five.
+
+**What shipped.** [Lists, tables and queues](std/README.md#lists-tables-and-queues), [vectors and geometry](std/README.md#vectors-and-geometry), [defaults, named arguments and patterns](docs/compiler.md#default-values-names-and-patterns), `==` and hashes by type ([Equality.am](compiler/frontend/Equality.am)), and list literals that take the type of their elements.
+
+**How it works.** A default is read again from its source for each call, like a constant. `sys.same` and `sys.hash` are expanded by type while compiling. [Records.am](compiler/lowering/Records.am) gives a function that only reads fixed fields of a record a version that takes the fields, because native functions cannot take records.
+
+**Evidence.** [collections.am](tests/collections.am) runs thousands of random operations against simple list versions. [vectors.am](tests/vectors.am) checks identities with random values. Both run on Node and Linux. The new `&`, `|` and `xor` on Node matched BigInt on 6 million pairs.
+
+**Measured.** 200,000 insertions and 400,000 lookups with `int` keys take about 160 ms on Linux and 70 ms on Node. A JavaScript `Map` takes 15 ms. `HashMap.set` appends to four lists, which no native function can do yet, so it stays on the checked path. Sorting 200,000 integers takes 19 ms on Linux, 95 ms on Node and 41 ms with `Array.sort`.
+
+**Limits.** A literal list of records no longer fits a parameter of type `Array`. Writing to a list parameter that grows, reading a `List` of strings or records, and `let` fields of a record parameter keep a function off the native path. The planned whole-program backend removes these limits together.
+
 ### 0.2 and 0.3
 
 **0.2 and 0.3 are complete as development milestones on `feature/self-hosted-compiler`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.

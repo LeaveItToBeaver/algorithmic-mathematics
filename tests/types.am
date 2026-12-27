@@ -189,3 +189,63 @@ test effectsInFunctionValues {
     run(n => { if (n > 0) { keepLog(n * 10); } }, 3);
     assert(encode(Arrays.toInts(log)) == "[0,1,2,10,20]");
 }
+struct Spot(x: number, y: number);
+enum Order { Wait, Go(to: Spot), Both(first: Order, second: Order), Say(text: string, loud: boolean) }
+struct Entry(order: Order, at: int);
+function agree(a: Order, b: Order): boolean { return a == b && b == a && !(a != b) && !(b != a); }
+function differ(a: Order, b: Order): boolean { return a != b && b != a && !(a == b) && !(b == a); }
+test enumsWithDataCompare {
+    const go = Order.Go(Spot(1, 2));
+    assert(agree(go, Order.Go(Spot(1, 2))) && differ(go, Order.Go(Spot(1, 2.5))) && differ(go, Order.Wait));
+    assert(agree(Order.Wait, Order.Wait) && agree(Order.Both(go, Order.Wait), Order.Both(Order.Go(Spot(1, 2)), Order.Wait)));
+    assert(differ(Order.Both(go, Order.Wait), Order.Both(go, go)) && agree(Order.Say("a", true), Order.Say("a", true)));
+    assert(differ(Order.Say("a", true), Order.Say("a", false)) && differ(Order.Say("a", true), Order.Say("b", true)));
+    assert(Entry(go, 1) == Entry(Order.Go(Spot(1, 2)), 1) && Entry(go, 1) != Entry(go, 2) && Entry(go, 1) != Entry(Order.Wait, 1));
+    assert(Option.Some(3) == Option.Some(3) && Option.Some("a") != Option.None && Option.Some(0) != Option.Some(-1));
+    // Zero equals negative zero inside a value too.
+    assert(Order.Go(Spot(0, 1)) == Order.Go(Spot(-0.0, 1)));
+    const orders = [go, Order.Wait];
+    assert(contains(orders, Order.Go(Spot(1, 2))) && !contains(orders, Order.Go(Spot(2, 1))));
+}
+
+const HEALTH = 5;
+record Player(name: string, let at: Spot = Spot(1, 2), hp: int = HEALTH * 2, bag: List<string> = []);
+enum Area { Round(at: Spot = Spot(0, 0), r: number = 1), All }
+function spawn(name: string, at: Spot = Spot(0, 0), hp: int = HEALTH, other: Option<int> = Option.None): string {
+    return `${name} ${at.x} ${hp} ${other}`;
+}
+function pick<T>(xs: List<T>, i: int = 0, other: Option<T> = Option.None): T {
+    return i < len(xs) ? xs[i] : match (other) { Some(x) => x, None => xs[0] };
+}
+function noted(log: List<string>, word: string): int { push(log, word); return len(log); }
+function three(a: int, b: int = 7, c: int = 9): int { return a * 100 + b * 10 + c; }
+test defaultsAndNames {
+    assert(spawn("a") == "a 0 5 None" && spawn("b", hp: 3) == "b 0 3 None" && spawn(name: "c", at: Spot(4, 4)) == "c 4 5 None");
+    assert(spawn("d", Spot(1, 1), other: Option.Some(3)) == "d 1 5 Some(3)" && three(1) == 179 && three(1, c: 2) == 172 && three(1, 2) == 129);
+    // A default is made anew for each call.
+    const a = Player("a");
+    const b = Player("b", hp: 1);
+    push(a.bag, "key");
+    a.at.x = 9;
+    assert(a.hp == 10 && b.hp == 1 && len(b.bag) == 0 && b.at == Spot(1, 2) && Player("c").at.x == 1);
+    assert(Area.Round(r: 4) == Area.Round(Spot(0, 0), 4) && Area.Round() == Area.Round(Spot(0, 0), 1));
+    const xs: List<int> = [4, 5];
+    assert(pick(xs) == 4 && pick(xs, i: 1) == 5 && xs.pick(9, other: Option.Some(77)) == 77 && pick<string>(["q"], i: 3) == "q");
+    const log = List<string>();
+    assert(three(noted(log, "x"), c: noted(log, "y")) == 172 && log.join("") == "xy");
+}
+test openedRecords {
+    const Spot(x, y) = Spot(1, 2);
+    let Player(name, at, _, bag) = Player("a");
+    name += "!";
+    at.x += x + y;
+    assert(name == "a!" && at == Spot(4, 2) && len(bag) == 0);
+    const Pair(first, second) = Pair(1, Pair("z", true));
+    const Pair(inner, flag) = second;
+    assert(first == 1 && inner == "z" && flag);
+    let sum = 0;
+    for (const Spot(across, down) of [Spot(1, 2), Spot(3, 4)]) {
+        for (const Spot(_, other) of [Spot(5, 6)]) { sum += across * down * other; }
+    }
+    assert(sum == 84);
+}

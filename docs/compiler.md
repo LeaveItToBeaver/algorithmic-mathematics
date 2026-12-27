@@ -114,7 +114,7 @@ function sideways(d: Direction): boolean {
 - Every variant needs a case, or there is an `else` at the end. Leaving one out is a compile error, so adding a variant shows every place that has to change.
 - As a statement, `match` has blocks. As an expression, it has `=>` and one value per case, separated by commas.
 - `match` also compares an `int`, `string`, `boolean` or `number` with literals and named constants. It then needs an `else`.
-- An enum without data is an integer at run time and stays in native loops. It has `d.index`, `Direction.count`, `Direction.all` and `text(d)`, which gives the name, and `==` compares it. An enum with data is an immutable record and is opened with `match` only.
+- An enum without data is an integer at run time and stays in native loops. It has `d.index`, `Direction.count`, `Direction.all` and `text(d)`, which gives the name, and `==` compares it. An enum with data is immutable. `==` compares what is inside, and `match` opens it.
 
 ### Generic functions and types
 
@@ -129,10 +129,26 @@ function find(names: Array<string>, id: string): Option<int> {
 }
 ```
 
+- In `a == Option.None` the left side says which `Option` is meant.
 - The compiler works out the types from the arguments, then from the type that is wanted. Write them where neither says enough: `Pair<int, string>(1, "a")`, `first<int>(xs)`, `Option<int>.None`.
 - Each set of types gets a copy that is compiled for exactly those types, so generic code costs nothing at run time. A mistake inside such a function shows up when it is used, and the message names the types.
 - `Option<T>` is there in every program, with `Some(value)` and `None`. There is no null. A program can declare an `Option` of its own instead.
 - Functions, records and enums can be generic. Algorithms and exports to JavaScript cannot.
+
+### Default values, names and patterns
+
+```am
+record Player(name: string, let at: Vec2 = Vec2(0, 0), hp: int = 10);
+function spawn(kind: string, at: Vec2 = Vec2(0, 0), count: int = 1): void { ... }
+
+spawn("bat", count: 3);
+const Vec2(x, y) = player.at;
+for (const Vec2(px, py) of path) { ... }
+```
+
+- A parameter or field can have a default. It follows the rules of [constants](#constants-outside-functions), is worked out for each call and can be a list, which is then a new one every time.
+- An argument can have the name of its parameter. Named arguments come last and in the order of the parameters, so arguments are always evaluated as they are written. Any parameter with a default can be left out.
+- `const Vec2(x, y) = value;` gives the fields of a struct or record names of their own. `_` skips one. It works with `let` and in `for (const ... of ...)`.
 
 ### Structs
 
@@ -153,7 +169,7 @@ function step(bodies: List<Body>, dt: number): void {
 
 - A `struct` is a value, like a number. An assignment, an argument and a field each hold a copy, so changing one never changes another. A `record` is an object that several names can share.
 - Change a field of any struct that you could assign as a whole: a `let` variable, a `let` field or an element of a `List`. `bodies[i].at.x += 1` works at any depth, and evaluates `bodies` and `i` once. Changing a field of a copy, as in `f().x = 1`, is an error.
-- `==` compares two structs field by field. It is an error if a field is a list or a record.
+- `==` compares two structs field by field. It is an error if a field is a list. A record equals only itself.
 - `text(v)` and `print(v)` show `Vec2(x: 1, y: 2)`. `encode(v)` gives JSON. Both also work for lists, enums and records.
 - `operator` gives `+`, `-`, `*`, `/`, `%` or a leading `-` a meaning for a struct, record or enum of the same file. Different operand types can have different operators. The choice is made while compiling.
 - A struct cannot contain itself. Use a record for a tree. A function that returns a struct cannot have `ensures`.
@@ -173,7 +189,7 @@ function main() {
 ```
 
 - `List<T>` is a list that can grow and change, with elements of one type: scalars, text, structs, records, enums, functions or other lists. Two names for a list share it. Write `slice(xs, 0, len(xs))` for a copy.
-- `[1, 2, 3]` is a `List<int>` where a `List<int>` is wanted, and an immutable `Array<int>` otherwise. `List<T>()` makes an empty one.
+- `[a, b]` is a `List<T>` where one is wanted, and also when its elements are structs, records, enums with data or functions. Write the type for a list of scalars, as in `const xs: List<int> = [1, 2];`, because `[1, 2]` alone is a dynamic `Array`. `List<T>()` makes an empty one.
 - `push(xs, x)`, `pop(xs)`, `xs[i]`, `xs[i] = x`, `len`, `slice`, `contains`, `join` for text, and `for`, which also visits what its body adds. An index that does not exist fails.
 - An `IntBuffer` is another name for `List<int>`, so everything in [Arrays](../std/README.md#collections-and-algorithms) works on it.
 - A list of structs keeps each field in a list of its own. Reading `path[i].x` never touches `y`, and numbers lie next to each other in memory. Lists of `number`, `int`, `boolean` and plain enums, and of structs made of those, run in native loops, including `push`.
@@ -197,7 +213,7 @@ function main() {
 - Write a function in place as `x => value`, `(a, b) => value` or `(a: int) => { ... }`. Types come from where it is used. If nothing says what a parameter is, give it a type.
 - A function value can use the constants and parameters around it and keeps a copy of each. It cannot use a `let`, because it might run after the variable changed. Copy it into a `const` first, or share a buffer.
 - Record fields, enum data and constants can hold functions. Call them with `button.press(1)` or `double(4)`.
-- `value.name(args)` calls a function in a field, or else `name(value, args)`. The module of the value's type comes first, then the functions this file can call. So `p.length()` works for `length(p: Point)`, and `xs.len()` is `len(xs)`.
+- `value.name(args)` calls a function in a field, or else `name(value, args)`. The module of the value's type comes first, then the functions this file can call. So `p.length()` works for `length(p: Point)`, and `xs.len()` is `len(xs)`. In a file that imports `std.Lists` or `std.Text`, their functions are methods of lists and strings: `xs.sortBy(x => -x)`, `name.trim()`.
 - The compiler knows every function a value can be. If there is only one, it is called directly. Otherwise a small function picks it by number, which is also native code when the types allow it.
 
 ### Types and safety boundaries
@@ -370,9 +386,11 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Calls, methods and inference for arguments | [Calls.am](../compiler/frontend/Calls.am) |
 | Functions as values | [Closures.am](../compiler/frontend/Closures.am) |
 | Which generic copies and function values a program uses | [Gather.am](../compiler/lowering/Gather.am) |
+| Default values, named arguments and patterns | [Arguments.am](../compiler/frontend/Arguments.am) |
+| `==` and hashes by type | [Equality.am](../compiler/frontend/Equality.am) |
 | Structs, lists and their builtins, text and JSON by type | [Lists.am](../compiler/frontend/Lists.am), [Prelude.am](../std/Prelude.am) |
 | Operators on declared types | [Operators.am](../compiler/frontend/Operators.am) |
-| Rewriting everything above for the backends | [LowerProgram.am](../compiler/lowering/LowerProgram.am), then [Lower.am](../compiler/lowering/Lower.am) for statements, [Shapes.am](../compiler/lowering/Shapes.am) for the fields of a struct, [LowerLists.am](../compiler/lowering/LowerLists.am), [LowerCalls.am](../compiler/lowering/LowerCalls.am) and [LowerEnums.am](../compiler/lowering/LowerEnums.am) |
+| Rewriting everything above for the backends | [LowerProgram.am](../compiler/lowering/LowerProgram.am), then [Lower.am](../compiler/lowering/Lower.am) for statements, [Shapes.am](../compiler/lowering/Shapes.am) for the fields of a struct, [LowerLists.am](../compiler/lowering/LowerLists.am), [LowerCalls.am](../compiler/lowering/LowerCalls.am), [LowerEnums.am](../compiler/lowering/LowerEnums.am), and [Records.am](../compiler/lowering/Records.am) for records as parameters |
 | Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
 | Operator precedence, names and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
 | Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |

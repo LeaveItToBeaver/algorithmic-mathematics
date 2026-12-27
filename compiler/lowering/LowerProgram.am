@@ -144,5 +144,5 @@ function lowered(world, program): Program {
         push(functions, l.extras[i]);
         i = i + 1;
     }
-    return Program(functions, program.exports, program.entry);
+    return Program(openRecords(functions, program.exports), program.exports, program.entry);
 }

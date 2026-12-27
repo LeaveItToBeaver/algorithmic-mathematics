@@ -1,0 +1,55 @@
+module Vec3
+export Vec3, ZERO, ONE, X, Y, Z, of, dot, cross, length, lengthSquared, distance, distanceSquared
+export normalized, limited, lerp, project, reflect, times, least, greatest, near
+
+// A point or a direction in space. x points right, y up and z towards the
+// viewer, so cross(X, Y) is Z.
+struct Vec3(x: number, y: number, z: number);
+const ZERO = Vec3(0, 0, 0);
+const ONE = Vec3(1, 1, 1);
+const X = Vec3(1, 0, 0);
+const Y = Vec3(0, 1, 0);
+const Z = Vec3(0, 0, 1);
+
+operator +(a: Vec3, b: Vec3): Vec3 { return Vec3(a.x + b.x, a.y + b.y, a.z + b.z); }
+operator -(a: Vec3, b: Vec3): Vec3 { return Vec3(a.x - b.x, a.y - b.y, a.z - b.z); }
+operator -(a: Vec3): Vec3 { return Vec3(-a.x, -a.y, -a.z); }
+operator *(a: Vec3, k: number): Vec3 { return Vec3(a.x * k, a.y * k, a.z * k); }
+operator *(k: number, a: Vec3): Vec3 { return Vec3(a.x * k, a.y * k, a.z * k); }
+operator /(a: Vec3, k: number): Vec3 { return Vec3(a.x / k, a.y / k, a.z / k); }
+
+// The same number for all three.
+function of(k: number): Vec3 { return Vec3(k, k, k); }
+function dot(a: Vec3, b: Vec3): number { return a.x * b.x + a.y * b.y + a.z * b.z; }
+// At a right angle to both.
+function cross(a: Vec3, b: Vec3): Vec3 {
+    return Vec3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+function lengthSquared(a: Vec3): number { return a.x * a.x + a.y * a.y + a.z * a.z; }
+function length(a: Vec3): number { return sqrt(a.x * a.x + a.y * a.y + a.z * a.z); }
+function distanceSquared(a: Vec3, b: Vec3): number { return lengthSquared(a - b); }
+function distance(a: Vec3, b: Vec3): number { return sqrt(lengthSquared(a - b)); }
+// Length 1 in the same direction. Zero stays zero.
+function normalized(a: Vec3): Vec3 {
+    const size = sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+    if (size == 0) { return a; }
+    return Vec3(a.x / size, a.y / size, a.z / size);
+}
+// No longer than size.
+function limited(a: Vec3, size: number): Vec3 {
+    const now = sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+    if (now <= size) { return a; }
+    return a * (size / now);
+}
+function lerp(a: Vec3, b: Vec3, t: number): Vec3 { return a + (b - a) * t; }
+// The part of a along b, which must not be zero.
+function project(a: Vec3, b: Vec3): Vec3 { return b * (dot(a, b) / lengthSquared(b)); }
+// a after it bounces off a surface with this normal of length 1.
+function reflect(a: Vec3, normal: Vec3): Vec3 { return a - normal * (2 * dot(a, normal)); }
+// These work on x, y and z separately.
+function times(a: Vec3, b: Vec3): Vec3 { return Vec3(a.x * b.x, a.y * b.y, a.z * b.z); }
+function least(a: Vec3, b: Vec3): Vec3 { return Vec3(min(a.x, b.x), min(a.y, b.y), min(a.z, b.z)); }
+function greatest(a: Vec3, b: Vec3): Vec3 { return Vec3(max(a.x, b.x), max(a.y, b.y), max(a.z, b.z)); }
+function near(a: Vec3, b: Vec3, tolerance: number): boolean {
+    return abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance && abs(a.z - b.z) <= tolerance;
+}

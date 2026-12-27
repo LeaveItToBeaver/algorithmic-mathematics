@@ -1,0 +1,185 @@
+module Lists
+export filled, copy, equal, clear, extend, insert, remove, swapRemove, swap, reverse, truncate
+export first, last, indexOf, findIndex, find, count, any, all, map, filter, fold
+export sort, toSorted, sortBy, insertionPoint, least, greatest
+
+// Work on List<T>. Functions that change a list say so in their name or here,
+// the others return a new one. Positions count from 0.
+function filled<T>(count: uint, value: T): List<T> {
+    const out = List<T>();
+    for (let i = 0; i < count; i += 1) { push(out, value); }
+    return out;
+}
+function copy<T>(xs: List<T>): List<T> { return slice(xs, 0, len(xs)); }
+// Whether both have the same elements in the same order.
+function equal<T>(a: List<T>, b: List<T>): boolean {
+    if (len(a) != len(b)) { return false; }
+    for (let i = 0; i < len(a); i += 1) { if (a[i] != b[i]) { return false; } }
+    return true;
+}
+
+// These change xs.
+function truncate<T>(xs: List<T>, size: uint): void { sys.cut(xs, size); }
+function clear<T>(xs: List<T>): void { sys.cut(xs, 0); }
+function extend<T>(xs: List<T>, more: List<T>): void {
+    // Its length now, because more can be xs itself.
+    const size = len(more);
+    for (let i = 0; i < size; i += 1) { push(xs, more[i]); }
+}
+// Put x at position i and move what was there and after it up by one.
+function insert<T>(xs: List<T>, i: uint, x: T): void requires(i <= len(xs)) {
+    push(xs, x);
+    for (let k = len(xs) - 1; k > i; k -= 1) { xs[k] = xs[k - 1]; }
+    xs[i] = x;
+}
+// Take out position i and keep the order of the rest.
+function remove<T>(xs: List<T>, i: uint): T {
+    const gone = xs[i];
+    for (let k: int = i + 1; k < len(xs); k += 1) { xs[k - 1] = xs[k]; }
+    pop(xs);
+    return gone;
+}
+// Take out position i and put the last element there, which takes the same
+// time for a list of any length.
+function swapRemove<T>(xs: List<T>, i: uint): T {
+    const gone = xs[i];
+    xs[i] = xs[len(xs) - 1];
+    pop(xs);
+    return gone;
+}
+function swap<T>(xs: List<T>, i: uint, j: uint): void {
+    const held = xs[i];
+    xs[i] = xs[j];
+    xs[j] = held;
+}
+function reverse<T>(xs: List<T>): void {
+    let i = 0;
+    let j = len(xs) - 1;
+    while (i < j) {
+        const held = xs[i];
+        xs[i] = xs[j];
+        xs[j] = held;
+        i += 1;
+        j -= 1;
+    }
+}
+
+function first<T>(xs: List<T>): Option<T> { return len(xs) == 0 ? Option.None : Option.Some(xs[0]); }
+function last<T>(xs: List<T>): Option<T> { return len(xs) == 0 ? Option.None : Option.Some(xs[len(xs) - 1]); }
+// The first position of x, or -1.
+function indexOf<T>(xs: List<T>, x: T): int {
+    for (let i = 0; i < len(xs); i += 1) { if (xs[i] == x) { return i; } }
+    return -1;
+}
+function findIndex<T>(xs: List<T>, test: (T) => boolean): int {
+    for (let i = 0; i < len(xs); i += 1) { if (test(xs[i])) { return i; } }
+    return -1;
+}
+function find<T>(xs: List<T>, test: (T) => boolean): Option<T> {
+    for (const x of xs) { if (test(x)) { return Option.Some(x); } }
+    return Option.None;
+}
+function count<T>(xs: List<T>, test: (T) => boolean): uint {
+    let n: uint = 0;
+    for (const x of xs) { if (test(x)) { n += 1; } }
+    return n;
+}
+function any<T>(xs: List<T>, test: (T) => boolean): boolean { return findIndex(xs, test) >= 0; }
+function all<T>(xs: List<T>, test: (T) => boolean): boolean {
+    for (const x of xs) { if (!test(x)) { return false; } }
+    return true;
+}
+function map<T, U>(xs: List<T>, change: (T) => U): List<U> {
+    const out = List<U>();
+    for (const x of xs) { push(out, change(x)); }
+    return out;
+}
+function filter<T>(xs: List<T>, test: (T) => boolean): List<T> {
+    const out = List<T>();
+    for (const x of xs) { if (test(x)) { push(out, x); } }
+    return out;
+}
+// Combine all elements from the left, as in fold(xs, 0, (sum, x) => sum + x).
+function fold<T, A>(xs: List<T>, start: A, step: (A, T) => A): A {
+    let acc = start;
+    for (const x of xs) { acc = step(acc, x); }
+    return acc;
+}
+
+// Sort xs in place. before(a, b) says whether a has to come before b. Elements
+// of which neither does keep their order. Short runs are sorted by insertion
+// and then merged, so n elements take about n log n comparisons.
+function sort<T>(xs: List<T>, before: (T, T) => boolean): void {
+    const n = len(xs);
+    const run = 12;
+    for (let low = 0; low < n; low += run) {
+        const high = min(low + run, n);
+        for (let i: int = low + 1; i < high; i += 1) {
+            const x = xs[i];
+            let k: int = i;
+            while (k > low && before(x, xs[k - 1])) {
+                xs[k] = xs[k - 1];
+                k -= 1;
+            }
+            xs[k] = x;
+        }
+    }
+    if (n <= run) { return; }
+    const spare = copy(xs);
+    // Each pass merges pairs of runs from one list into the other.
+    let width = run;
+    let inXs = true;
+    while (width < n) {
+        if (inXs) { mergeRuns(xs, spare, width, before); } else { mergeRuns(spare, xs, width, before); }
+        inXs = !inXs;
+        width *= 2;
+    }
+    if (!inXs) { for (let i = 0; i < n; i += 1) { xs[i] = spare[i]; } }
+}
+function mergeRuns<T>(from: List<T>, to: List<T>, width: int, before: (T, T) => boolean): void {
+    const n = len(from);
+    for (let low = 0; low < n; low += 2 * width) {
+        const middle: int = min(low + width, n);
+        const high: int = min(low + 2 * width, n);
+        let a = low;
+        let b = middle;
+        for (let k = low; k < high; k += 1) {
+            if (a < middle && (b >= high || !before(from[b], from[a]))) {
+                to[k] = from[a];
+                a += 1;
+            } else {
+                to[k] = from[b];
+                b += 1;
+            }
+        }
+    }
+}
+function toSorted<T>(xs: List<T>, before: (T, T) => boolean): List<T> {
+    const out = copy(xs);
+    sort(out, before);
+    return out;
+}
+// Sort by a number that belongs to each element, smallest first.
+function sortBy<T>(xs: List<T>, key: (T) => number): void { sort(xs, (a, b) => key(a) < key(b)); }
+// The first position in a sorted list whose element does not come before x.
+function insertionPoint<T>(xs: List<T>, x: T, before: (T, T) => boolean): uint {
+    let low: uint = 0;
+    let high: uint = len(xs);
+    while (low < high) {
+        const middle: uint = low + high >> 1;
+        if (before(xs[middle], x)) { low = middle + 1; } else { high = middle; }
+    }
+    return low;
+}
+// The element with the smallest or the largest number. The first one wins a tie.
+function least<T>(xs: List<T>, key: (T) => number): Option<T> {
+    if (len(xs) == 0) { return Option.None; }
+    let at = 0;
+    let best = key(xs[0]);
+    for (let i = 1; i < len(xs); i += 1) {
+        const k = key(xs[i]);
+        if (k < best) { best = k; at = i; }
+    }
+    return Option.Some(xs[at]);
+}
+function greatest<T>(xs: List<T>, key: (T) => number): Option<T> { return least(xs, x => -key(x)); }

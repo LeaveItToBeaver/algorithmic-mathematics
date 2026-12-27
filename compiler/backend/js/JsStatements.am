@@ -154,8 +154,8 @@ function jsContracts(tests, label): string {
     return code;
 }
 function jsBody(f, body, scan): string {
-    const before = jsContracts(f.pre, f.name + " failed requires");
-    const after = jsContracts(f.post, f.name + " failed ensures");
+    const before = jsContracts(f.pre, shownName(f.name) + " failed requires");
+    const after = jsContracts(f.post, shownName(f.name) + " failed ensures");
     let blockCode = jsBlock(body);
     if (scan != "") {
         let call = "$firstIndex(v_" + f.params[0].name + ",v_" + f.params[1].name + ")";

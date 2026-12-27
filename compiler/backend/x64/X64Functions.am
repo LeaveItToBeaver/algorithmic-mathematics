@@ -15,7 +15,7 @@ function xBody(c, body) {
     xMark(c, end);
 }
 function xAlgorithm(c, f) {
-    xContracts(c, f.pre, f.name + " failed requires");
+    xContracts(c, f.pre, shownName(f.name) + " failed requires");
     xBody(c, f.body);
     if (len(f.alternatives) > 0) {
         const done = xLabel(c);
@@ -38,7 +38,7 @@ function xAlgorithm(c, f) {
     if (len(f.post) > 0) {
         xOp(c, "dup");
         xSlot(c, "store", "result");
-        xContracts(c, f.post, f.name + " failed ensures");
+        xContracts(c, f.post, shownName(f.name) + " failed ensures");
     }
 }
 // A constant array is built by its first reader and then kept.

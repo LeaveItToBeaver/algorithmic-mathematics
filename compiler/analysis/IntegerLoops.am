@@ -66,20 +66,9 @@ function loopType(ty): string {
     if (ty == "NumBuffer") { return "List<number>"; }
     if (ty == "Vec") { return "List"; }
     if (typedList(ty)) { return "Array<" + loopType(element(ty)) + ">"; }
-    return ty;
+    return shownName(ty);
 }
-function loopCallee(e): string {
-    let id = e.value;
-    if (slice(id, 0, 4) == "std$") { id = slice(id, 4, len(id)); }
-    let shown = "";
-    let i = 0;
-    while (i < len(id)) {
-        if (id[i] == "$") { shown = shown + "."; }
-        else { shown = shown + id[i]; }
-        i = i + 1;
-    }
-    return shown;
-}
+function loopCallee(e): string { return shownName(e.value); }
 // Name the usual cause of a number in integer arithmetic.
 function loopDivides(e): boolean {
     if (e.kind == "binary") { return e.value == "/" || loopDivides(e.args[0]) || loopDivides(e.args[1]); }

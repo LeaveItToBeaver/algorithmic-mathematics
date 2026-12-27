@@ -169,7 +169,11 @@ function statement(p): Block {
         expect(p, "(");
         if (peek(p) == "let") { return countingLoop(p, start); }
         expect(p, "const");
-        const id = name(p);
+        const opened = opening(p);
+        let pattern = Pattern(0, "", list());
+        let id = "";
+        if (opened) { pattern = openPattern(p); id = patternId(pattern); }
+        else { id = name(p); }
         expect(p, "of");
         const items = expression(p, 1);
         expect(p, ")");
@@ -178,10 +182,18 @@ function statement(p): Block {
         }
         const ty = element(items.ty);
         if (listed(items.ty)) { raised(p); }
+        const count = len(p.locals);
         bind(p, id, ty, false);
+        const nodes = list();
+        if (opened) { openInto(p, pattern, Expr(items.offset, "var", ty, id, list()), "const", nodes); }
         const body = loopBody(p);
-        pop(p.locals);
-        return single(start, "for", ty, id, list(items, body), false);
+        let i = 0;
+        while (i < len(body)) {
+            push(nodes, body[i]);
+            i = i + 1;
+        }
+        while (len(p.locals) > count) { pop(p.locals); }
+        return single(start, "for", ty, id, list(items, nodes), false);
     }
     if (eat(p, "while")) {
         const test = checked(p, expression(p, 1), "Bool", "while");
@@ -210,7 +222,8 @@ function statement(p): Block {
         const nodes = list();
         let more = true;
         while (more) {
-            push(nodes, binding(p, position(p), keyword));
+            if (opening(p)) { openBinding(p, keyword, nodes); }
+            else { push(nodes, binding(p, position(p), keyword)); }
             more = eat(p, ",");
         }
         expect(p, ";");

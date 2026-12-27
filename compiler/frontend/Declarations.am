@@ -6,13 +6,16 @@ function parameters(p, fields): Array {
         const id = name(p);
         if (find(params, id) != false) { error(p, "duplicate parameter or field " + id); }
         push(params, Binding(id, annotation(p, ":"), writable));
+        if (eat(p, "=")) { defaultFor(p, params[len(params) - 1]); }
         if (!eat(p, ",")) { expect(p, ")"); return params; }
     }
     return params;
 }
 function declare(p, sig) {
     if (!p.checking) {
-        if (primitive(canonical(sig.name)) || find(p.defs, sig.name) != false) {
+        // Z is int in the older notation, so no type can have that name.
+        const typed = !contains(list("const", "fn", "algorithm", "test"), sig.kind);
+        if ((typed && primitive(canonical(sig.name))) || find(p.defs, sig.name) != false) {
             error(p, "duplicate or reserved definition " + sig.name);
         }
         push(p.defs, sig);

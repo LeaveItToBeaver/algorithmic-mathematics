@@ -1,0 +1,27 @@
+module HashSet
+import std.HashMap
+import std.Lists
+export HashSet, create, from, add, has, remove, size, clear, items
+
+// Different values of one type, with the rules of HashMap for its keys.
+record HashSet<T>(map: HashMap.HashMap<T, boolean>);
+
+function create<T>(): HashSet<T> { return HashSet<T>(HashMap.create<T, boolean>()); }
+function from<T>(xs: List<T>): HashSet<T> {
+    const s = create<T>();
+    for (const x of xs) { add(s, x); }
+    return s;
+}
+// Whether x is new.
+function add<T>(s: HashSet<T>, x: T): boolean {
+    const before = HashMap.size(s.map);
+    HashMap.set(s.map, x, true);
+    return HashMap.size(s.map) > before;
+}
+function has<T>(s: HashSet<T>, x: T): boolean { return HashMap.has(s.map, x); }
+// Whether x was there.
+function remove<T>(s: HashSet<T>, x: T): boolean { return HashMap.remove(s.map, x); }
+function size<T>(s: HashSet<T>): uint { return HashMap.size(s.map); }
+function clear<T>(s: HashSet<T>): void { HashMap.clear(s.map); }
+// A list of its own. The order is that of HashMap.
+function items<T>(s: HashSet<T>): List<T> { return Lists.copy(s.map.keys); }

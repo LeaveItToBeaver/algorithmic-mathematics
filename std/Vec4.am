@@ -1,0 +1,20 @@
+module Vec4
+import std.Vec3
+use Vec3.Vec3
+export Vec4, of, dot, xyz, lerp, near
+
+// Four numbers: a point in homogeneous coordinates, or a color.
+struct Vec4(x: number, y: number, z: number, w: number);
+
+operator +(a: Vec4, b: Vec4): Vec4 { return Vec4(a.x + b.x, a.y + b.y, a.z + b.z, a.w + b.w); }
+operator -(a: Vec4, b: Vec4): Vec4 { return Vec4(a.x - b.x, a.y - b.y, a.z - b.z, a.w - b.w); }
+operator *(a: Vec4, k: number): Vec4 { return Vec4(a.x * k, a.y * k, a.z * k, a.w * k); }
+
+// v with a fourth number, which is 1 for a point and 0 for a direction.
+function of(v: Vec3, w: number): Vec4 { return Vec4(v.x, v.y, v.z, w); }
+function xyz(a: Vec4): Vec3 { return Vec3(a.x, a.y, a.z); }
+function dot(a: Vec4, b: Vec4): number { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+function lerp(a: Vec4, b: Vec4, t: number): Vec4 { return a + (b - a) * t; }
+function near(a: Vec4, b: Vec4, tolerance: number): boolean {
+    return abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance && abs(a.z - b.z) <= tolerance && abs(a.w - b.w) <= tolerance;
+}

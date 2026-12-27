@@ -42,3 +42,33 @@ function listJoin<T>(xs: List<T>, between: string): string {
     }
     return out;
 }
+
+// a == b for a type that has to be opened, and the hash of a key.
+function sameOf<T>(a: T, b: T): boolean { return sys.same(a, b); }
+function hashOf<T>(x: T): int { return sys.hash(x); }
+// Each gives 0 to 2^32 - 1. The factor is a prime below 2^21, so the product
+// of 32 bits with it is exact.
+function hashWhole<T>(x: T): int {
+    const mixed = ((x xor x >> 27) & 0xffffffff) * 1540483;
+    return (mixed xor mixed >> 23) & 0xffffffff;
+}
+function hashMore<T>(hash: T, next: int): int {
+    const mixed = ((hash * 5 + next) & 0xffffffff) * 1540483;
+    return (mixed xor mixed >> 23) & 0xffffffff;
+}
+function hashNumber<T>(x: T): int {
+    // Zero has two signs, which are equal.
+    if (x == 0) { return 0; }
+    const high: int = floor(x / 4294967296 % 4294967296);
+    const low: int = floor(x % 4294967296);
+    const rest: int = floor((x % 1) * 4294967296);
+    return hashMore(hashMore(hashWhole(low), rest), high);
+}
+function hashText<T>(s: T): int {
+    let hash = 1;
+    for (let i = 0; i < len(s); i += 1) {
+        const mixed = (hash xor sys.codeUnit(s, i)) * 1540483;
+        hash = (mixed xor mixed >> 23) & 0xffffffff;
+    }
+    return hash;
+}

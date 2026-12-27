@@ -180,19 +180,21 @@ function $int(value) {
 }
 
 // Bits of an int are those of its two's complement, with as many sign bits as
-// anyone looks at. JavaScript's own operators do 32 of them. An operand of
-// negative zero counts as zero.
+// anyone looks at. JavaScript's own operators do the low 32 of them, also for
+// a larger number. The part above has at most 21 bits and a sign. An operand
+// of negative zero counts as zero.
+const $high = value => Math.floor(value / 4294967296);
 function $and(a, b) {
     if ((a | 0) === a && (b | 0) === b) return a & b;
-    return $int(Number(BigInt(a) & BigInt(b)));
+    return $int(($high(a) & $high(b)) * 4294967296 + ((a & b) >>> 0));
 }
 function $or(a, b) {
     if ((a | 0) === a && (b | 0) === b) return a | b;
-    return $int(Number(BigInt(a) | BigInt(b)));
+    return $int(($high(a) | $high(b)) * 4294967296 + ((a | b) >>> 0));
 }
 function $xor(a, b) {
     if ((a | 0) === a && (b | 0) === b) return a ^ b;
-    return $int(Number(BigInt(a) ^ BigInt(b)));
+    return $int(($high(a) ^ $high(b)) * 4294967296 + ((a ^ b) >>> 0));
 }
 function $count(n) { if (!(n >= 0 && n <= 63)) am_fail("shift count must be 0 to 63"); }
 function $shl(a, n) {

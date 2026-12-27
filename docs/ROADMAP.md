@@ -56,9 +56,9 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | Generic functions, records and enums | ✅ | `function first<T>(xs: Array<T>): T`. No cost at run time |
 | Optional values | ✅ | An `Option` that `match` must open. No null |
 | `Result<T, E>` | ✅ | Any concrete payload |
-| Default and named arguments | ⬜ | |
+| Default and named arguments | ✅ | `spawn("bat", count: 3)` |
 | Text with values in it, `` `score ${n}` `` | ✅ | |
-| Destructuring, `const Point(x, y) = p` | ⬜ | |
+| Destructuring, `const Point(x, y) = p` | ✅ | |
 | Methods, `p.length()` | ✅ | A call syntax for ordinary functions. No inheritance |
 | Operators on user types | ✅ | `a + b` for vectors, resolved at compile time |
 | Interfaces or traits | ⬜ | Only if generics alone turn out not to be enough |
@@ -81,8 +81,8 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | Raw memory, `Bytes` | ⬜ | Reads and writes of 8 to 64 bits and floats, bounds checked, native |
 | Slices that share storage | ⬜ | A view cannot outlive or resize what it looks at |
 | Fixed-width and wrapping arithmetic: `u8`, `i32`, `u32`, `u64`, `f32` | ⬜ | Needed by codecs, hashes and GPU data |
-| `Map<K, V>` and `Set<K>` for any key | 🟡 | String keys and values only |
-| Queue, stack, heap, linked and free lists, handles with generations | ⬜ | In `std`, generic |
+| `HashMap<K, V>` and `HashSet<T>` for any key | ✅ | The same order in every run |
+| Queue, stack, heap, grid, handles with generations | ✅ | In `std`, generic |
 | Strings as UTF-8 bytes with fast scanning | 🟡 | UTF-16 text, no byte access |
 | 64-bit integers | ⬜ | File offsets, times, hashes. Explicit type |
 
@@ -179,7 +179,8 @@ The GPU is last because it is the largest single piece. It means speaking to the
 ## 8. The engine
 
 - ✅ Elementary functions with the same bits on every backend, 32-bit hashes
-- ⬜ Vectors, matrices, quaternions, transforms, rectangles, rays, curves, easing, noise
+- ✅ Vectors, matrices, quaternions, rectangles
+- ⬜ Transforms with parents, rays, curves, easing, noise
 - 🟡 Seeded random numbers. Needs distributions and independent streams
 - 🟡 Fixed-step loop and scheduler. Needs interpolation and the window
 - 🟡 Broad-phase collision for equal circles. Needs shapes, layers and queries

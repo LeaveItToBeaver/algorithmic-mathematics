@@ -1,0 +1,53 @@
+module Pool
+import std.Lists
+export Pool, Handle, create, size, add, alive, at, get, handleAt, remove, clear
+
+// Things that come and go, such as the enemies of a level. add returns a
+// handle, which stays valid while others are removed. A handle to something
+// removed is no longer alive, even after its place was used again.
+//
+// items has no gaps, so a loop over it is as fast as over any list. remove
+// moves the last item into the gap. owners has the slot of each item, places
+// the position of the item of each slot, and free the slots without one.
+struct Handle(slot: uint, generation: uint);
+record Pool<T>(items: List<T>, owners: List<int>, places: List<int>, generations: List<int>, free: List<int>);
+
+function create<T>(): Pool<T> { return Pool<T>(List<T>(), List<int>(), List<int>(), List<int>(), List<int>()); }
+function size<T>(p: Pool<T>): uint { return len(p.items); }
+function add<T>(p: Pool<T>, x: T): Handle {
+    let slot: int = len(p.places);
+    if (len(p.free) > 0) { slot = pop(p.free); }
+    else { push(p.places, 0); push(p.generations, 0); }
+    p.places[slot] = len(p.items);
+    push(p.items, x);
+    push(p.owners, slot);
+    return Handle(slot, p.generations[slot]);
+}
+function alive<T>(p: Pool<T>, h: Handle): boolean {
+    return h.slot < len(p.generations) && p.generations[h.slot] == h.generation;
+}
+// Where the item is in items, until the next remove.
+function at<T>(p: Pool<T>, h: Handle): uint
+    requires(h.slot < len(p.generations) && p.generations[h.slot] == h.generation)
+{
+    return p.places[h.slot];
+}
+function get<T>(p: Pool<T>, h: Handle): Option<T> {
+    return alive(p, h) ? Option.Some(p.items[p.places[h.slot]]) : Option.None;
+}
+// The handle of the item at a position of items.
+function handleAt<T>(p: Pool<T>, i: uint): Handle { return Handle(p.owners[i], p.generations[p.owners[i]]); }
+// Whether it was still there.
+function remove<T>(p: Pool<T>, h: Handle): boolean {
+    if (!alive(p, h)) { return false; }
+    const i = p.places[h.slot];
+    p.places[p.owners[len(p.owners) - 1]] = i;
+    p.generations[h.slot] += 1;
+    push(p.free, h.slot);
+    Lists.swapRemove(p.items, i);
+    Lists.swapRemove(p.owners, i);
+    return true;
+}
+function clear<T>(p: Pool<T>): void {
+    while (len(p.items) > 0) { remove(p, handleAt(p, len(p.items) - 1)); }
+}

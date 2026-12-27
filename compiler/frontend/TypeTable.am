@@ -89,6 +89,19 @@ function spelled(id, mark): string {
     return out;
 }
 
+// The name of a function or type of the lowered program for messages, such as
+// Queue.take for std$Queue$take$0Z$2. Only what lowering adds to a name has a
+// digit after a '$', apart from $open.
+function shownName(id): string {
+    let from = 0;
+    if (slice(id, 0, 4) == "std$") { from = 4; }
+    let i = from;
+    while (i < len(id) && !(id[i] == "$" && i + 1 < len(id) && (contains("0123456789", id[i + 1]) || slice(id, i, len(id)) == "$open"))) {
+        i = i + 1;
+    }
+    return spelled(slice(id, from, i), ".");
+}
+
 // The names of the records, enums and generic declarations in a file, before
 // any signature refers to one.
 function outline(p) {

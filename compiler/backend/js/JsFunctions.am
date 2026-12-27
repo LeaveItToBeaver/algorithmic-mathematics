@@ -40,7 +40,7 @@ function jsFunction(f, mode): string {
             + ",run:" + args + "=>" + jsBody(f, alt.body, "") + "}");
         i = i + 1;
     }
-    const valid = jsContracts(f.pre, f.name + " failed requires");
+    const valid = jsContracts(f.pre, shownName(f.name) + " failed requires");
     let dispatch = head + "{return $dispatch(" + quote(f.name) + ",[" + join(params, ",") + "]);}\n";
     if (len(f.params) == 2 && len(f.alternatives) > 0) {
         const family = "$family_" + f.name;

@@ -94,7 +94,7 @@ A statement inside an `if` or `else` branch may be anything. When it has no nati
 
 - **Without effects.** When a check fails, the function sets the carry flag and returns. Its native callers do the same, up to checked code, which runs the ordinary function from the start and reports the failure or finds the answer.
 - **Writing to a buffer.** Such a function cannot start over. It moves its variables into a runtime frame, continues in its own checked code at the statement that failed and returns that result to its native caller. A call to one must be a whole statement or the whole value of an assignment or `return`, so that nothing after it can fail and repeat it. It cannot have an `ensures` clause.
-- **With a record parameter.** There is no native form for a record. A function whose body is one returned expression or one buffer write replaces the call instead. `at(grid, x, y)` and `put(grid, x, y, v)` cost what their bodies cost.
+- **With a record parameter.** There is no native form for a record. If a function only reads fields that never change, [Records.am](../compiler/lowering/Records.am) makes a version of it that takes those fields instead, and calls use that one. This covers most functions on tables and grids. Otherwise, a function whose body is one returned expression or one buffer write replaces the call. `at(grid, x, y)` and `put(grid, x, y, v)` cost what their bodies cost.
 
 - **Returning a character, or taking a character as a string.** A small one, such as `digit(c)`, is inlined.
 

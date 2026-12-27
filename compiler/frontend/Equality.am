@@ -1,0 +1,165 @@
+// What == means for a type, and the hash of a value for tables.
+
+// Values of a declared type equal only values of the same type.
+function comparable(p, left, right) {
+    if (!p.checking || left.ty == "Any" || right.ty == "Any") { return; }
+    if (fallible(left.ty) || fallible(right.ty)) { complain(p, left.offset, "match a Result before using it"); }
+    if (slice(left.ty, 0, 4) == "Vec:") { complain(p, left.offset, "compare the elements of a List with Lists.equal"); }
+    const a = find(p.world.types, left.ty);
+    const b = find(p.world.types, right.ty);
+    if ((a != false || b != false) && left.ty != right.ty) {
+        complain(p, right.offset, "cannot compare " + typeName(left.ty) + " with " + typeName(right.ty));
+    }
+    if (a != false && a.kind == "fn") { complain(p, left.offset, "cannot compare functions"); }
+    const bad = incomparable(p.world, left.ty, false, list());
+    if (bad != "") { complain(p, left.offset, "cannot compare " + typeName(left.ty) + " because of its field " + bad); }
+}
+// The first field inside a type that rules out ==, or a hash. A record equals
+// only itself, which says nothing that a hash could use.
+function incomparable(world, ty, hashed, seen): string {
+    const def = find(world.types, ty);
+    if (def == false || contains(seen, ty) || (def.kind != "struct" && def.kind != "enum")) { return ""; }
+    push(seen, ty);
+    let i = 0;
+    while (i < len(def.members)) {
+        let fields = list(def.members[i]);
+        if (def.kind == "enum") { fields = def.members[i].fields; }
+        let j = 0;
+        while (j < len(fields)) {
+            const inner = find(world.types, fields[j].ty);
+            const plain = contains(list("Z", "N", "R", "Number", "Bool", "String"), fields[j].ty);
+            if (!plain && (inner == false || inner.kind == "fn" || (hashed && inner.kind == "record"))) { return fields[j].name; }
+            const deeper = incomparable(world, fields[j].ty, hashed, seen);
+            if (deeper != "") { return fields[j].name + "." + deeper; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return "";
+}
+// A value that == has to open with match. The pieces of any other struct can
+// be compared side by side.
+function hasVariants(world, ty): boolean {
+    const def = find(world.types, ty);
+    if (def == false) { return false; }
+    if (def.kind == "enum") { return !plainEnum(def); }
+    if (def.kind != "struct") { return false; }
+    let i = 0;
+    while (i < len(def.members)) {
+        if (hasVariants(world, def.members[i].ty)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+function equality(p, left, op, right): Expr {
+    comparable(p, left, right);
+    let same = Expr(left.offset, "binary", "Bool", "==", list(left, right));
+    if (p.checking && left.ty == right.ty && hasVariants(p.world, left.ty)) {
+        raised(p);
+        same = preludeCall(p, left.offset, "sameOf", list(left, right));
+        if (op == "!=") { return Expr(left.offset, "unary", "Bool", "!", list(same)); }
+        return same;
+    }
+    if (op == "!=") { return Expr(left.offset, "binary", "Bool", "!=", list(left, right)); }
+    return same;
+}
+
+// sameOf<T> and hashOf<T> in the prelude ask for one level of a type with
+// sys.same and sys.hash, because an enum can contain itself.
+function deriving(id): boolean { return id == "sys.same" || id == "sys.hash"; }
+function derived(p, start, id, args): Expr {
+    const e = args[0];
+    const def = find(p.world.types, e.ty);
+    if (id == "sys.hash") {
+        const bad = incomparable(p.world, e.ty, true, list());
+        const plain = contains(list("Z", "N", "R", "Number", "Bool", "String"), e.ty);
+        if (bad != "") { complain(p, start, typeName(e.ty) + " cannot be a key because of its field " + bad); }
+        if (!plain && (def == false || (def.kind != "struct" && def.kind != "enum"))) {
+            complain(p, start, typeName(e.ty) + " cannot be a key");
+        }
+        if (plain) { return hashPlain(p, e); }
+    } else if (def == false || !hasVariants(p.world, e.ty)) { return equality(p, e, "==", args[1]); }
+    if (def.kind == "struct") {
+        const mine = fieldsOf(e, def.members);
+        if (id == "sys.hash") { return hashFields(p, start, 1, mine); }
+        return sameFields(p, start, mine, fieldsOf(args[1], def.members));
+    }
+    if (plainEnum(def)) { return hashPlain(p, Expr(start, "enumIndex", "N", "", list(e))); }
+    const arms = list();
+    let i = 0;
+    while (i < len(def.members)) {
+        const variant = def.members[i];
+        const names = partNames(variant, "part");
+        const others = partNames(variant, "other");
+        let value = literalBool(start, true);
+        if (id == "sys.hash") { value = hashFields(p, start, i + 1, partsOf(start, names)); }
+        else {
+            const same = Arm(list(variant.name), others, list(sameFields(p, start, partsOf(start, names), partsOf(start, others))));
+            const inner = list(same);
+            if (len(def.members) > 1) { push(inner, Arm(list(), list(), list(literalBool(start, false)))); }
+            value = Expr(start, "match", "Bool", "", list(args[1], inner));
+        }
+        push(arms, Arm(list(variant.name), names, list(value)));
+        i = i + 1;
+    }
+    let ty = "Bool";
+    if (id == "sys.hash") { ty = "Z"; }
+    return Expr(start, "match", ty, "", list(e, arms));
+}
+function literalBool(at, value): Expr { return Expr(at, "literal", "Bool", text(value), list()); }
+function fieldsOf(e, members): Array {
+    const out = list();
+    let i = 0;
+    while (i < len(members)) {
+        push(out, Expr(e.offset, "field", members[i].ty, members[i].name, list(e)));
+        i = i + 1;
+    }
+    return out;
+}
+// Names for the data of a variant. A program cannot write these.
+function partNames(variant, prefix): Array {
+    const names = list();
+    let i = 0;
+    while (i < len(variant.fields)) {
+        push(names, Binding(prefix + text(i) + "$", variant.fields[i].ty, false));
+        i = i + 1;
+    }
+    return names;
+}
+function partsOf(at, names): Array {
+    const out = list();
+    let i = 0;
+    while (i < len(names)) {
+        push(out, Expr(at, "var", names[i].ty, names[i].name, list()));
+        i = i + 1;
+    }
+    return out;
+}
+function sameFields(p, at, mine, others): Expr {
+    if (len(mine) == 0) { return literalBool(at, true); }
+    let same = equality(p, mine[0], "==", others[0]);
+    let i = 1;
+    while (i < len(mine)) {
+        same = Expr(at, "binary", "Bool", "&&", list(same, equality(p, mine[i], "==", others[i])));
+        i = i + 1;
+    }
+    return same;
+}
+function hashPlain(p, e): Expr {
+    if (e.ty == "String") { return preludeCall(p, e.offset, "hashText", list(e)); }
+    if (e.ty == "Bool") {
+        const one = Expr(e.offset, "literal", "N", "1", list());
+        return Expr(e.offset, "cases", "Z", "", list(e, one, Expr(e.offset, "literal", "N", "2", list())));
+    }
+    if (integer(e.ty)) { return preludeCall(p, e.offset, "hashWhole", list(e)); }
+    return preludeCall(p, e.offset, "hashNumber", list(e));
+}
+function hashFields(p, at, first, parts): Expr {
+    let hash = Expr(at, "literal", "N", text(first), list());
+    let i = 0;
+    while (i < len(parts)) {
+        hash = preludeCall(p, at, "hashMore", list(hash, preludeCall(p, at, "hashOf", list(parts[i]))));
+        i = i + 1;
+    }
+    return hash;
+}

@@ -25,6 +25,8 @@ function expression(p, minimum): Expr {
         take(p);
         let next = precedence(op, p.math) + 1;
         if (op == "^") { next = next - 1; }
+        // In x == Option.None the left side says which Option is meant.
+        if ((op == "==" || op == "!=") && find(p.world.types, left.ty) != false) { p.expected = left.ty; }
         const right = expression(p, next);
         left = binary(p, left, op, right);
     }
@@ -63,6 +65,21 @@ function sharedType(p, yes, no): string {
     return ty;
 }
 
+// Whether a list with elements of this type is a List<T> without being told.
+// Scalars can also go into an immutable Array<T> or a dynamic list.
+function grouped(p, ty): boolean {
+    const def = find(p.world.types, ty);
+    return def != false && !(def.kind == "enum" && plainEnum(def));
+}
+function collected(p, value, want): Expr {
+    if (!p.checking || want != "Any" || !grouped(p, value.args[0].ty)) { return value; }
+    let i = 1;
+    while (i < len(value.args)) {
+        if (value.args[i].ty != value.args[0].ty) { return value; }
+        i = i + 1;
+    }
+    return checked(p, value, listOf(value.args[0].ty), "list");
+}
 function bracket(p, want): Expr {
     const start = previous(p);
     if (eat(p, "]")) { return Expr(start, "array", "List", "", list()); }
@@ -72,12 +89,13 @@ function bracket(p, want): Expr {
     const first = expression(p, 1);
     if (!eat(p, "->")) {
         const items = list(first);
+        if (item == "Any" && grouped(p, first.ty)) { item = first.ty; }
         while (eat(p, ",") && peek(p) != "]") {
             p.expected = item;
             push(items, expression(p, 1));
         }
         expect(p, "]");
-        return Expr(start, "array", "List", "", items);
+        return collected(p, Expr(start, "array", "List", "", items), want);
     }
     const cases = list(checked(p, first, "Bool", "case"), expression(p, 1));
     expect(p, ";");

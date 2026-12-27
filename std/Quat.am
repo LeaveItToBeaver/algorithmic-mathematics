@@ -1,0 +1,68 @@
+module Quat
+import std.Math
+import std.Vec3
+use Vec3.Vec3
+export Quat, IDENTITY, around, euler, conjugate, normalized, rotate, dot, slerp, near
+
+// A rotation in space, as a quaternion of length 1. a * b turns by b first and
+// then by a. Turning is counterclockwise for a viewer that the axis points at.
+struct Quat(x: number, y: number, z: number, w: number);
+const IDENTITY = Quat(0, 0, 0, 1);
+
+operator *(a: Quat, b: Quat): Quat {
+    return Quat(
+        a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+        a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+        a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+        a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    );
+}
+// A turn around an axis of length 1.
+function around(axis: Vec3, angle: number): Quat {
+    const s = Math.sin(angle / 2);
+    return Quat(axis.x * s, axis.y * s, axis.z * s, Math.cos(angle / 2));
+}
+// Around z by roll, then around x by pitch, then around y by yaw, which is how
+// a camera looks around.
+function euler(yaw: number, pitch: number, roll: number): Quat {
+    return around(Vec3.Y, yaw) * around(Vec3.X, pitch) * around(Vec3.Z, roll);
+}
+// The opposite rotation.
+function conjugate(q: Quat): Quat { return Quat(-q.x, -q.y, -q.z, q.w); }
+function dot(a: Quat, b: Quat): number { return a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w; }
+// Rounding makes a product of many rotations drift from length 1.
+function normalized(q: Quat): Quat {
+    const size = sqrt(dot(q, q));
+    return Quat(q.x / size, q.y / size, q.z / size, q.w / size);
+}
+function rotate(q: Quat, v: Vec3): Vec3 {
+    // v + 2w(u x v) + 2(u x (u x v)), where u is the part without w.
+    const tx = 2 * (q.y * v.z - q.z * v.y);
+    const ty = 2 * (q.z * v.x - q.x * v.z);
+    const tz = 2 * (q.x * v.y - q.y * v.x);
+    return Vec3(
+        v.x + q.w * tx + q.y * tz - q.z * ty,
+        v.y + q.w * ty + q.z * tx - q.x * tz,
+        v.z + q.w * tz + q.x * ty - q.y * tx
+    );
+}
+// From a to b at a steady speed, the short way around.
+function slerp(a: Quat, b: Quat, t: number): Quat {
+    const cosine = dot(a, b);
+    const sign = cosine < 0 ? -1 : 1;
+    const c = min(1, abs(cosine));
+    let from = 1 - t;
+    let to = t;
+    // For rotations that are almost equal a straight line is as good, and the
+    // division by the sine would not be.
+    if (c < 0.9995) {
+        const angle = Math.acos(c);
+        const s = Math.sin(angle);
+        from = Math.sin(from * angle) / s;
+        to = Math.sin(to * angle) / s;
+    }
+    const k = to * sign;
+    return normalized(Quat(a.x * from + b.x * k, a.y * from + b.y * k, a.z * from + b.z * k, a.w * from + b.w * k));
+}
+// Whether both turn the same way. q and its negative do.
+function near(a: Quat, b: Quat, tolerance: number): boolean { return 1 - abs(dot(a, b)) <= tolerance; }
