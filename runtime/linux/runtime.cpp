@@ -29,6 +29,15 @@ int main(int argc, char** argv) {
 }
 
 static Value literal(const string& s) {
+    if (s.rfind("i64:",0)==0 || s.rfind("u64:",0)==0) {
+        const bool negative = s.size()>4 && s[4]=='-';
+        uint64_t magnitude = 0;
+        const char* end = s.data()+s.size();
+        const auto parsed = from_chars(s.data()+(negative ? 5 : 4), end, magnitude);
+        if (parsed.ec != errc() || parsed.ptr != end) fail("invalid 64-bit integer literal");
+        return wide(negative ? -__int128(magnitude) : __int128(magnitude), s[0]=='i');
+    }
+    if (s.rfind("Enum:",0)==0) return Choice{make_shared<const string>(s)};
     if (s=="true") return true;
     if (s=="false") return false;
     if (s=="pi") return acos(-1.);
@@ -55,9 +64,30 @@ static double power(double x,double y) {
     if (isnan(y) || (abs(x)==1 && isinf(y))) return numeric_limits<double>::quiet_NaN();
     return pow(x,y);
 }
+static Value wideBinary(string_view op, Wide a, Wide b) {
+    const auto x = a.value(), y = b.value();
+    const bool sign = a.signedKind;
+    if (op=="<") return x<y;
+    if (op==">") return x>y;
+    if (op=="<=") return x<=y;
+    if (op==">=") return x>=y;
+    if (op=="+") return wide(x+y, sign);
+    if (op=="-") return wide(x-y, sign);
+    if (op=="*") {
+        __int128 product;
+        if (__builtin_mul_overflow(x, y, &product)) fail(sign ? "i64 overflow" : "u64 overflow");
+        return wide(product, sign);
+    }
+    if (!y) fail(sign ? "i64 division by zero" : "u64 division by zero");
+    if (op=="/") return wide(x/y, sign);
+    if (op=="%") return wide(x%y, sign);
+    fail("unsupported wide integer operator");
+}
 static Value binary(string_view op, const Value& a, const Value& b, bool checked) {
     if (op=="==") return equal(a,b);
     if (op=="!=") return !equal(a,b);
+    if (!checked && holds_alternative<Wide>(a) && holds_alternative<Wide>(b))
+        return wideBinary(op, get<Wide>(a), get<Wide>(b));
     if (holds_alternative<String>(a)) {
         const auto& x=stringOf(a);
         const auto& y=stringOf(b); // Joining two strings never gets here.
@@ -396,12 +426,15 @@ void rt_checked(const char* op) {
 }
 void rt_unary(const char* op) {
     if (*op=='!') give(!boolean(take()));
-    else give(-num(take()));
+    else if (holds_alternative<Wide>(top())) {
+        const auto w = get<Wide>(take());
+        give(wide(-w.value(), w.signedKind));
+    } else give(-num(take()));
 }
 void rt_check(const char* type) {
     // Conversions that keep the value need no copy of it.
     const Value& v=top();
-    if (!type[1]) {
+    if (!type[1] && !holds_alternative<Wide>(v)) {
         if (*type=='Z') { integer(num(v)); return; }
         if (*type=='N') {
             if (num(v)<0) fail("expected uint");
@@ -507,7 +540,7 @@ void rt_slice() {
     if (holds_alternative<List>(xs)) {
         auto copy=make_shared<Array>();
         auto source=arrayOf(xs);
-        copy->type=source->type;
+        if (source->type.rfind("List:",0)==0) copy->type=source->type;
         if (source->packed()) copy->words.assign(source->words.begin()+i,source->words.begin()+j);
         else copy->items.assign(source->items.begin()+i,source->items.begin()+j);
         give(copy);

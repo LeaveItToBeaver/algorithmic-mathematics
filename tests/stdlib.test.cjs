@@ -476,6 +476,212 @@ test("optional HTTP adapter preserves HTTP failures, body bytes and redirect sta
         }
     });
 
+test("typed replay keeps adjacent ticks and produces the same position", () => temporary(dir => {
+    const file = examples("replay.am");
+    ok(run(dir, ["check",file,"--strict"]));
+    assert.match(ok(run(dir, ["test",file])), /PASS exactTicks/);
+    assert.equal(ok(run(dir, ["run",file])), "tick 9007199254740994 Wait\n[1,1]\n");
+}));
+
+test("enum matches evaluate once, including imported, aliased and forward types", () => fixture({
+    Controls: `module Controls export Key, readKey
+        function readKey():Key{print("read");return Key.Jump;}
+        enum Key { Left, Jump, }`,
+    app: `import Controls as C use C.Key
+        function nameOf(k:C.Key):string {
+            match(k){Key.Jump{return "jump";} C.Key.Left{return "left";}}
+        }
+        function main(){
+            match(C.readKey()){Key.Left{fail("wrong");}Key.Jump{print(nameOf(C.Key.Jump));}}
+            match(only()){Single.Unique{print(text(Single.Unique));}}
+            const keys:Array<Key> = [Key.Left, C.Key.Jump];
+            assert(keys[0]==C.Key.Left && keys[1]!=Key.Left);
+            print(encode(keys));
+        }
+        function only():Single{return Single.Unique;}
+        enum Single {Unique}`
+},dir=>{
+    ok(run(dir,["check","app.am","--strict"]));
+    assert.equal(ok(run(dir,["run","app.am"])), 'read\njump\nUnique\n["Left","Jump"]\n');
+}));
+
+test("destructuring evaluates once and keeps each slot's type and mutability", () => fixture({
+    app: `function main(){
+        const (key, value)=later();
+        assert(key=="key" && value==255);
+        let (x, y):(int,int) = (1,2);
+        x+=y;
+        assert((x+y)>=5);
+        const rows:Array<(int,string)>=[(x,key)];
+        const (numberPart,textPart)=rows[0];
+        print(text((numberPart,textPart)));
+    }
+    function later():(string,u8){print("once");return ("key",255);}`
+},dir=>{
+    ok(run(dir,["check","app.am","--strict"]));
+    assert.equal(ok(run(dir,["run","app.am"])),'once\n[3,"key"]\n');
+}));
+
+test("type parameters, enum declarations and calls may span parts", () => fixture({
+    app: `part Helpers; part Data;
+        function main(){assert(choice()==Mode.End);print(id(9007199254740993u64));}`,
+    Helpers: `function choice():Mode{return id(Mode.End);}`,
+    Data: `enum Mode{Start,End} function id<T>(x:T):T{return x;}`
+},dir=>assert.equal(ok(run(dir,["run","app.am"])),"9007199254740993\n")));
+
+test("tuple snapshots, structural equality, optional results and checked tuple writes", () => fixture({
+    app: `import std.Arrays
+        record State(let pos:(i8, (string, f32)));
+        function get(t:(u8, char)):Result<(byte, char),string>{return Ok(t);}
+        function main(){
+            const s=State((127,("a",16777217)));
+            assert(s.pos[1][1]==16777216);
+            s.pos=(0,("b",1));
+            const xs:Array<(u8,char)> = [(0,"A"),(255,"β")];
+            match(Arrays.at(xs,1)){
+                Some(t){match(get(t)){Ok(pair){assert(pair==xs[1] && pair!=xs[0]);}Err(e){fail(e);}}}
+                None{fail("expected pair");}
+            }
+            match(Arrays.at(xs,2)){None{}Some(t){fail("expected absence");}}
+            const a=(xs, (true, "x"));
+            const b=(slice(xs,0,2), (true, "x"));
+            assert(a==b);
+            print(encode(s.pos));
+        }`
+},dir=>{
+    ok(run(dir,["check","app.am","--strict"]));
+    assert.equal(ok(run(dir,["run","app.am"])),'[0,["b",1]]\n');
+}));
+
+test("generic calls specialize in their declaring module and reuse recursive instances", () => fixture({
+    Tools: `module Tools export pair, swap, keep, repeated
+        function pair<A,B>(a:A,b:B):(A,B){return (a,b);}
+        function swap<X,Y>(p:(X,Y)):(Y,X){return pair(p[1], p[0]);}
+        function keep<T>(value:T,n:uint):T{
+            if(n==0){return local(value);}return keep(value,n-1);
+        }
+        function local<T>(x:T):T{return x;}
+        function repeated<T>(x:T):Array<T>{return [x,x];}`,
+    app: `import Tools as T import std.Arrays use T.swap
+        enum Direction{North,South}
+        function local(x:int):int{return x+1;}
+        function main(){
+            const p=T.pair<u8,Direction>(5,Direction.North);
+            const q=swap(p);
+            assert(q[0]==Direction.North && q[1]==5);
+            assert(T.keep(5,10)==5 && T.keep("text",1)=="text");
+            const a=T.repeated(q);
+            match(Arrays.first(a)){Some(item){assert(item==q);}None{fail("empty");}}
+            match(Arrays.first([4,5])){Some(n){assert(n==4);}None{fail("empty");}}
+            match(Arrays.last<char>([])){None{}Some(c){fail(c);}}
+            print(copy(10u64));
+        }
+        function copy<T>(x:T):T{return x;}`
+},dir=>{
+    ok(run(dir,["check","app.am","--strict"]));
+    assert.equal(ok(run(dir,["run","app.am"])), "10\n");
+    const ir=JSON.parse(ok(run(dir,["ir","app.am"])));
+    const keep=ir.functions.filter(f=> f.name.endsWith("$Tools$keep") && f.kind==="function");
+    assert.equal(keep.length,2);
+    assert.deepEqual(new Set(keep.map(f=>f.ty)),new Set(["String","Z"]));
+}));
+
+test("generated 64-bit integer cases agree with BigInt on both runtimes", () => {
+    const lines = [];
+    let state = 1487521n;
+    const next = () => state = BigInt.asUintN(64,state*6364136223846793005n+1442695040888963407n);
+    for (let i=0; i<48; i++) {
+        const signed = i%2 === 1;
+        const kind = signed ? "i64" : "u64";
+        const narrow = signed ? BigInt.asIntN : BigInt.asUintN;
+        const a=narrow(64,next()), b=narrow(32,next()) || 1n, c=narrow(32,next());
+        for (const [left,op,right,answer] of [[a,"/",b,a/b],[a,"%",b,a%b],[c,"*",b,c*b]]) {
+            lines.push(`assert((${left}${kind}) ${op} (${right}${kind}) == (${answer}${kind}));`);
+        }
+    }
+    fixture({app:"function main(){\n"+lines.join("\n")+"\n}"},dir=>ok(run(dir,["run","app.am"])));
+});
+
+test("64-bit limits, exact arithmetic, narrowing and decimal JSON", () => fixture({
+    app: `function main(){
+        const top:u64=18446744073709551615;
+        const bottom:i64=-9223372036854775808;
+        assert(top==18446744073709551615u64 && bottom == -9223372036854775808i64);
+        assert(top>9007199254740993u64 && top>=0 && bottom<0 && bottom<=-1);
+        assert(top/3 == 6148914691236517205u64 && top%10==5);
+        assert(bottom % -1 == 0 && -9i64 / 2 == -4 && -9i64 % 2 == -1);
+        assert(4294967295u64 * 4294967295u64 == 18446744065119617025u64);
+        let n:u64=9007199254740992;
+        let count=0;
+        while(count<3){n+=1;count+=1;}
+        assert(n==9007199254740995u64);
+        const xs:Array<i64> = [bottom,9223372036854775807,42];
+        const asInt:int=xs[2];
+        const asUint:uint=xs[2];
+        const asByte:byte=xs[2];
+        const asWide:u64=xs[2];
+        assert(asInt==42 && asUint==42 && asByte==42 && asWide==42);
+        print(encode((n,top,bottom)));
+        print(-(bottom+1));
+    }`
+},dir=>{
+    ok(run(dir,["check","app.am","--strict"]));
+    assert.equal(ok(run(dir,["run","app.am"])),
+        '["9007199254740995","18446744073709551615","-9223372036854775808"]\n9223372036854775807\n');
+}));
+
+for (const [label,body,pattern] of [
+    ["empty enum","enum E{} function main(){}",/at least one member/],
+    ["duplicate member","enum E{A,A} function main(){}",/duplicate enum member/],
+    ["unknown member","enum E{A} function main(){print(E.B);}",/unknown enum member/],
+    ["wrong enum","enum A{X} enum B{X} function main(){const x:A=B.X;}",/expected A, got B/],
+    ["different enums","enum A{X} enum B{X} function main(){print(A.X==B.X);}",/cannot compare/],
+    ["missing tag","enum E{A,B} function main(){match(E.A){E.A{}}}",/missing match arm B/],
+    ["repeated tag","enum E{A,B} function main(){match(E.A){E.A{}E.A{}}}",/duplicate match arm/],
+    ["foreign arm","enum A{X} enum B{X} function main(){match(A.X){B.X{}}}",/expected a member of A/],
+    ["nonliteral index","function main(){const i=0;print((1,2)[i]);}",/tuple index must be/],
+    ["invalid index","function main(){print((1,2)[2]);}",/tuple index out of bounds/],
+    ["destructuring arity","function main(){const (a,b)=(1,2,3);}",/tuple binding needs 2/],
+    ["duplicate names","function main(){const (a,a)=(1,2);}",/duplicate binding/],
+    ["typed destructured write",'function main(){let (x,y)=(0,1);x="wrong";}',/expected int/],
+    ["tuple arity","function main(){const p:(int,int)=(1,2,3);}",/wrong tuple arity/],
+    ["tuple item",'function main(){const p:(int,bool)=(1,"true");}',/expected boolean/],
+    ["invalid generic body","function f<T>(x:T):T{return 0;} function main(){}",/expected T, got int/],
+    ["generic arithmetic","function f<T>(x:T):T{return x+1;} function main(){}",/expected number/],
+    ["repeated parameter","function f<T,T>(x:T):T{return x;} function main(){}",/duplicate or reserved/],
+    ["inference conflict",'function f<T>(x:T,y:T):T{return x;} function main(){f(1,"1");}',/conflicting types/],
+    ["unknown type","function f<T>(x:T):T{return x;} function main(){f<Bad>(1);}",/type argument/],
+    ["extra type","function f<T>(x:T):T{return x;} function main(){f<int,int>(1);}",/wrong number of type/],
+    ["empty array inference","import std.Arrays function main(){match(Arrays.first([])){None{}Some(n){}}}",/cannot infer/],
+    ["discard generic option","import std.Arrays function main(){Arrays.first([1]);}",/handle Arrays.first/],
+    ["unhandled wide mixing","function main(){print(1u64+1i64);}",/common type/],
+    ["floating operand","function main(){print(1i64+1.5);}",/expected i64/],
+    ["signed high","function main(){print(9223372036854775808i64);}",/i64 literal out of range/],
+    ["signed low","function main(){const n:i64=-9223372036854775809;}",/i64 literal out of range/],
+    ["unsigned high","function main(){const n:u64=18446744073709551616;}",/u64 literal out of range/],
+    ["unsigned negative","function main(){print(-1u64);}",/negative u64/]
+]) test("data types reject " + label, () => fixture({app:body},dir=>reject(run(dir,["check","app.am"]),pattern)));
+
+for (const [label,body,pattern] of [
+    ["tuple narrowing","const t:(byte,int)=(256,1);",/expected u8/],
+    ["generic narrowing","identity<u8>(300);",/expected u8/],
+    ["tuple alias mutation","alias((1,2));",/cannot mutate/],
+    ["unsigned addition","print(18446744073709551615u64+1);",/u64 overflow/],
+    ["unsigned subtraction","print(0u64-1);",/u64 overflow/],
+    ["unsigned multiplication","const m=18446744073709551615u64;print(m*m);",/u64 overflow/],
+    ["signed multiplication","print(9223372036854775807i64*2);",/i64 overflow/],
+    ["intermediate overflow","print((9223372036854775807i64+1)-1);",/i64 overflow/],
+    ["most negative negation","const x=-9223372036854775808i64;print(-x);",/i64 overflow/],
+    ["most negative quotient","print(-9223372036854775808i64 / -1);",/i64 overflow/],
+    ["zero division","print(1u64/0);",/division by zero/],
+    ["zero remainder","print(10i64%0);",/division by zero/],
+    ["large narrowing","const unsafe:int=9007199254740992u64;",/outside the safe range/],
+    ["unsigned to signed","const n:i64=18446744073709551615u64;",/i64 overflow/],
+    ["signed to unsigned","const n:u64=-1i64;",/u64 overflow/]
+]) test("runtime guards catch " + label, () => fixture({
+    app:"function identity<T>(v:T):T{return v;} function alias(v){push(v,3);} function main(){"+body+"}"
+},dir=>reject(run(dir,["run","app.am"]),pattern)));
+
 // These use the same source and expectations on Node and the standalone SDK.
 for (const [ty, lo, hi] of [
     ["i8",-128,127], ["u8",0,255], ["i16",-32768,32767], ["u16",0,65535],

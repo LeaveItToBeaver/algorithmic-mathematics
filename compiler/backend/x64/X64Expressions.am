@@ -52,6 +52,15 @@ function xExpr(c, e) {
     const v = e.value;
     if (k == "empty") { xOp(c, "unit"); }
     else if (k == "var") { xSlot(c, "load", v); }
+    else if (k == "wide") { xString(c, "literal", e.ty + ":" + v); }
+    else if (k == "wideOp") { xArgs(c, a); xString(c, "binary", v); }
+    else if (k == "wideNeg") { xExpr(c, a[0]); xString(c, "unary", v); }
+    else if (k == "enum") { xString(c, "literal", e.ty + "#" + v); }
+    else if (k == "same") {
+        xArgs(c, a);
+        xOp(c, "same");
+        if (v == "!=") { xString(c, "unary", "!"); }
+    }
     else if (wordLiteral(e)) { xInt(c, "box_i64", v); }
     else if (k == "literal" || k == "constant") { xString(c, "literal", v); }
     else if (k == "check") {
@@ -65,10 +74,10 @@ function xExpr(c, e) {
         if (find(c.functions, v) != false) { xJump(c, "e8", "fn_" + v); }
         else if (v == "list") { xInt(c, "list", len(a)); }
         else { xOp(c, v); }
-    } else if (k == "array") {
+    } else if (k == "array" || k == "tuple") {
         xArgs(c, a);
         xInt(c, "list", len(a));
-        if (typedList(e.ty)) { xString(c, "check", e.ty); }
+        if (typedList(e.ty) || k == "tuple") { xString(c, "check", e.ty); }
     } else if (k == "at") {
         xArgs(c, a);
         xOp(c, "at");

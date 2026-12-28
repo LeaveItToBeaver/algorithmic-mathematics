@@ -105,7 +105,7 @@ function xProgram(program, mode): string {
     i = 0;
     while (i < len(program.functions)) {
         const f = program.functions[i];
-        if (f.kind != "test" || mode == "x64-test") { xFunction(c, f); }
+        if (f.kind != "enum" && f.kind != "generic" && (f.kind != "test" || mode == "x64-test")) { xFunction(c, f); }
         i = i + 1;
     }
     return join(c.lines, "\n");

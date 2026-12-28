@@ -1,5 +1,17 @@
 module Arrays
-export strings, appendString, toStrings, ints, filled, appendInt, intAt, setInt, swap, toInts, chunks, range, reversed
+export strings, appendString, toStrings, ints, filled, appendInt, intAt, setInt, swap, toInts, chunks, range, reversed, at, first, last
+
+// Typed snapshots can report an absent element without a sentinel.
+function at<T>(items: Array<T>, index: uint): Option<T> {
+    if (index >= len(items)) { return None; }
+    return Some(items[index]);
+}
+
+function first<T>(items: Array<T>): Option<T> { return at(items, 0); }
+function last<T>(items: Array<T>): Option<T> {
+    if (len(items) == 0) { return None; }
+    return Some(items[len(items) - 1]);
+}
 
 // Builders are mutable. A finished snapshot is independent of later appends.
 function strings(): StringBuffer { return sys.newStrings(); }

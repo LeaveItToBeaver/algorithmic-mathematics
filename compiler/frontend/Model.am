@@ -14,5 +14,5 @@ record Parser(
     path: string, source: string, tokens: Array, let pos: uint,
     defs: Array, let locals: Array, let checking: boolean, let math: boolean,
     let output: string, let prefix: string, uses: Array, let pure: boolean,
-    let scratch: Array
+    let scratch: Array, work: GenericBuild, let vars: Array, instance
 );

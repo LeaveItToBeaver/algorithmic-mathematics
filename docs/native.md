@@ -65,7 +65,9 @@ From a repository checkout, `AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs`
 
 ## What is self-hosted
 
-The SDK supports [bounded integer types, `f32`, `char` and `Option<T>`](compiler.md#types-and-safety-boundaries). The compiler keeps range checks and binary32 rounding on the ordinary execution path. The width in a type name specifies the allowed values. It does not set the size of an array element or field in memory.
+The SDK supports [bounded integers, `f32`, `char`, enums, tuples, generic functions and `Option<T>`](compiler.md#types-and-safety-boundaries). The compiler keeps range checks and binary32 rounding on the ordinary execution path. The width in a type name specifies the allowed values. It does not set the size of an array element or field in memory.
+
+An `i64` or `u64` has a dedicated 64-bit payload. Checks use wider intermediate integers for arithmetic, including the signed minimum divided by −1. Multiplication checks even the case where a product exceeds a signed 128-bit temporary. Typed tuples use an immutable snapshot with a type for each slot. Generic instances are ordinary functions in the generated executable.
 
 The front end in [compiler.am](../compiler/compiler.am) parses and checks the same source files as the existing Node path. [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am) and [X64Functions.am](../compiler/backend/x64/X64Functions.am) generate AMD64 instructions for calls, branches, loops, short-circuiting and returns. The System V calling convention carries arguments to runtime primitives. A separate value stack and local frames hold AMLang values. The original algorithm runs in checked mode, followed by the first eligible variant. Results compare by value, and typed arrays element by element at any depth. A disagreement fails the program.
 

@@ -86,6 +86,7 @@ function statement(p): Block {
     }
     if (peek(p) == "const" || peek(p) == "let") {
         const writable = take(p) == "let";
+        if (eat(p, "(")) { return unpackTuple(p, start, writable); }
         const id = name(p);
         let ty = annotation(p, ":");
         expect(p, "=");

@@ -103,7 +103,7 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(record)\\s+([A-Za-z_]\\w*)",
+          "match": "\\b(record|enum)\\s+([A-Za-z_]\\w*)",
           "captures": {
             "1": { "name": "storage.type.record.amlang" },
             "2": { "name": "entity.name.type.record.amlang" }
@@ -167,7 +167,7 @@
     "type-name": {
       "patterns": [
         {
-          "match": "\\b(int|uint|i8|u8|i16|u16|i32|u32|byte|number|f32|f64|string|char|boolean|bool|void|Array|Option|Result|Z|N|R|Number|Bool|String|Unit|Any|List|StringMap|StringSet|StringBuffer|IntBuffer)\\b",
+          "match": "\\b(int|uint|i8|u8|i16|u16|i32|u32|i64|u64|byte|number|f32|f64|string|char|boolean|bool|void|Array|Option|Result|Z|N|R|Number|Bool|String|Unit|Any|List|StringMap|StringSet|StringBuffer|IntBuffer)\\b",
           "name": "support.type.builtin.amlang"
         },
         {
@@ -186,7 +186,7 @@
         { "match": "\\b(if|else|while|for|return|match)\\b", "name": "keyword.control.amlang" },
         { "match": "\\b(of|in)\\b", "name": "keyword.operator.expression.amlang" },
         { "match": "\\b(const|let)\\b", "name": "storage.type.amlang" },
-        { "match": "\\b(function|record)\\b", "name": "storage.type.amlang" },
+        { "match": "\\b(function|record|enum)\\b", "name": "storage.type.amlang" },
         { "match": "\\b(requires|ensures)\\b", "name": "keyword.other.contract.amlang" },
         { "match": "\\bwhen\\b(?=\\s*\\()", "name": "keyword.control.when.amlang" },
         { "match": "\\bmod\\b", "name": "keyword.operator.arithmetic.amlang" }
@@ -201,7 +201,7 @@
           "match": "\\b0[0-9]+(?:\\.[0-9]+)?\\b",
           "name": "invalid.illegal.numeric.amlang"
         },
-        { "match": "\\b(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?\\b", "name": "constant.numeric.amlang" }
+        { "match": "\\b(?:0|[1-9][0-9]*)(?:\\.[0-9]+|[iu]64)?\\b", "name": "constant.numeric.amlang" }
       ]
     },
     "calls": {

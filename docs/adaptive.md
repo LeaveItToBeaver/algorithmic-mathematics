@@ -6,7 +6,7 @@ Start with [search.am](../examples/search.am), then compare [Search.am](../std/S
 
 ## Define the domain
 
-- Inputs can be any integer type (including `i8` through `u32`), a boolean, a one-dimensional typed array of integers or an `IntBuffer`. Results can be integers, booleans or typed arrays of them at any depth, such as `Array<Array<int>>`. Checked dispatch compares scalars by value and arrays element by element. Equal contents in a fresh allocation agree, negative zero equals zero, and the same entries in another order disagree. These restrictions give the checker an exact comparison and stable inputs.
+- Inputs can be any integer type (including `i8` through `u64`), a boolean, a one-dimensional typed array of integers or an `IntBuffer`. Results can be integers, booleans or typed arrays of them at any depth, such as `Array<Array<int>>`. Checked dispatch compares scalars by value and arrays element by element. Equal contents in a fresh allocation agree, negative zero equals zero, and the same entries in another order disagree. These restrictions give the checker an exact comparison and stable inputs.
 - Use multiple `requires(...)` and `ensures(...)` clauses after the signature. Each applies to the reference and candidate. A guard refines the domain. A false guard skips a candidate. A throwing guard is an error.
 - Inside algorithms, guards and contracts, calls are restricted to `len`, `isSorted`, `lowerBound`, `half`, `min`, `max`, `abs`, `floor` and `sqrt`, plus `ints`, `filled`, `appendInt`, `toInts` and `chunks` from `std.Arrays`, and other algorithms. The compiler matches the library calls by resolved name, so a local module called Arrays cannot stand in. An algorithm's body follows these same rules, so calling one, declared earlier or later or in another module, keeps the caller repeatable. This includes recursion. A called algorithm with variants runs its own checked dispatch. Local assignment and loops work. No calls to ordinary functions, field mutations, file access or printing. This restriction keeps comparisons repeatable. The compiler does not establish termination.
 - An algorithm reads its `IntBuffer` inputs and never writes or resizes them, so every implementation sees the same values during one call. For scratch storage, bind a `const` directly to `Arrays.ints()` or `Arrays.filled(count, value)` in the same body. That binding accepts indexed writes, compound updates and `Arrays.appendInt`. Parameters, aliases such as `const b = a` and `let` bindings stay read-only, since they could refer to an input. Return a snapshot with `Arrays.toInts`, or rows with `Arrays.chunks`. These are compile-time rules. They do not bound memory use.
@@ -21,6 +21,17 @@ node -e 'console.log(JSON.stringify([Array.from({length:256}, (_,i) => i)]))' > 
 ./am verify examples/palette.am shade "$domain"
 rm "$domain"
 ```
+
+### Checking wide integers
+
+For `i64` and `u64` inputs, including array elements, supply a safe JSON integer or a quoted decimal integer such as `"18446744073709551615"`. The probe rejects unsafe JSON numbers, fractions, leading zeros in strings, invalid signs and out-of-range values. Counterexamples preserve large integers in decimal strings so a failure can be replayed. JavaScript library calls use `bigint` directly.
+
+```sh
+./am verify examples/replay.am middleTick examples/replay.domains.json
+./am compete examples/replay.am middleTick
+```
+
+The reference calculates a midpoint as `first + (last - first) / 2`. The variant halves each endpoint separately and adds the carry. The supplied domain includes adjacent values above the safe-integer limit and the maximum unsigned tick. Of 36 pairs, 15 violate `first <= last` and the implementations agree on the remaining 21. This checks those inputs only.
 
 ## When a loop becomes an index
 

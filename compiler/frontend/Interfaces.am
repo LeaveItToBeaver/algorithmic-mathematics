@@ -5,6 +5,11 @@ function memberType(dep, ty): string {
     return dep.name + "$" + ty;
 }
 function importMember(p, dep, sig, key) {
+    if (sig.kind == "generic") {
+        declare(p, genericAlias(key, sig));
+        push(p.uses, Link(key, sig.origin));
+        return;
+    }
     const params = list();
     let i = 0;
     while (i < len(sig.params)) {
@@ -21,7 +26,7 @@ function importMember(p, dep, sig, key) {
     }
 }
 function checkExport(p, exports, sig, key) {
-    if (sig == false || !contains(list("fn", "algorithm", "struct"), sig.kind) || find(p.uses, key) != false) {
+    if (sig == false || !contains(list("fn", "algorithm", "struct", "enum", "generic"), sig.kind) || find(p.uses, key) != false) {
         error(p, "expected a local function to export: " + key);
     }
     if (!primitive(sig.ty) && !contains(exports, sig.ty)) { error(p, "cannot export a local record type"); }

@@ -1,0 +1,46 @@
+// Keep wide values out of the binary64 and safe-integer optimizers.
+function wideInteger(ty): boolean { return ty == "i64" || ty == "u64"; }
+function wideSuffix(token): string {
+    if (len(token) > 3 && digit(token[0])) {
+        const kind = slice(token, len(token) - 3, len(token));
+        if (wideInteger(kind)) { return kind; }
+    }
+    return "";
+}
+// Check the decimal spelling before either backend can round it.
+function wideLiteral(p, start, raw, ty): Expr {
+    let limit = "9223372036854775807";
+    let digits = raw;
+    if (ty == "u64") { limit = "18446744073709551615"; }
+    if (raw[0] == "-") {
+        if (ty == "u64") { diagnostic(p.path, p.source, start, "negative u64 literal"); }
+        digits = slice(raw, 1, len(raw));
+        limit = "9223372036854775808";
+    }
+    if (len(digits) > len(limit) || (len(digits) == len(limit) && digits > limit)) {
+        diagnostic(p.path, p.source, start, ty + " literal out of range");
+    }
+    return Expr(start, "wide", ty, raw, list());
+}
+function wideCompatible(from, to): boolean {
+    if (wideInteger(to)) { return integral(from) || wideInteger(from); }
+    return wideInteger(from) && integral(to);
+}
+function wideBinary(p, left, op, right): Expr {
+    let kind = left.ty;
+    if (!wideInteger(kind)) { kind = right.ty; }
+    if (p.checking && wideInteger(left.ty) && wideInteger(right.ty) && left.ty != right.ty) {
+        error(p, "convert i64 and u64 to a common type before arithmetic or comparison");
+    }
+    let operator = op;
+    if (op == "mod") { operator = "%"; }
+    if (op == "=") { operator = "=="; }
+    let ty = kind;
+    if (contains(list("==", "!=", "<", "<=", ">", ">="), operator)) { ty = "Bool"; }
+    else if (!contains(list("+", "-", "*", "/", "%"), operator)) {
+        error(p, "unsupported " + kind + " operator " + op);
+    }
+    const a = checked(p, left, kind, op);
+    const b = checked(p, right, kind, op);
+    return Expr(left.offset, "wideOp", ty, operator, list(a, b));
+}

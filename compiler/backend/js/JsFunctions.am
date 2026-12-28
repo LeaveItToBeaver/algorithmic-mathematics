@@ -65,7 +65,8 @@ function jsLibrary(program): string {
         if (optional(f.ty)) { options = ",\"option\""; }
         else if (fallible(f.ty)) { options = ",\"result\""; }
         else if (!primitive(f.ty)) { options = ",true"; }
-        push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "]" + options + ")");
+        if (f.kind == "enum") { push(names, "[" + quote(id) + "]:$enumType(" + quote(f.ty) + ")"); }
+        else if (f.kind != "generic") { push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "]" + options + ")"); }
         i = i + 1;
     }
     return "module.exports = {" + join(names, ",") + "};";

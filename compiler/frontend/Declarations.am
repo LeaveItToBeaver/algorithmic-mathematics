@@ -52,12 +52,14 @@ function requiredBlock(p, id, ty): Array {
 
 // Implementations of an algorithm must agree exactly. Scalars compare by
 // value and typed arrays element by element, at any depth.
+function algorithmInteger(ty): boolean { return integral(ty) || wideInteger(ty); }
 function comparable(ty): boolean {
     if (typedList(ty)) { return comparable(element(ty)); }
-    return integral(ty) || ty == "Bool";
+    return algorithmInteger(ty) || ty == "Bool";
 }
 
 function functionDef(p): Fn {
+    const initial = p.pos;
     const start = position(p);
     if (eat(p, "test")) {
         const testName = name(p);
@@ -70,6 +72,10 @@ function functionDef(p): Fn {
     const adaptive = !math && eat(p, "algorithm");
     if (!math && !adaptive) { expect(p, "function"); }
     const id = name(p);
+    const variables = typeParameters(p);
+    if (len(variables) > 0 && (math || adaptive || id == "main" || id == "Main")) {
+        error(p, "type parameters require an ordinary non-entry function");
+    }
     expect(p, "(");
     const params = parameters(p, false);
     let marker = ":";
@@ -80,8 +86,12 @@ function functionDef(p): Fn {
     }
     let callable = "fn";
     if (adaptive) { callable = "algorithm"; }
-    declare(p, Signature(id, params, ty, callable));
     let kind = "function";
+    if (len(variables) > 0 && p.instance == false) {
+        kind = "generic";
+        declare(p, GenericDef(id, params, ty, kind, variables, p.prefix + id, p.prefix,
+            p.path, p.source, p.tokens, initial));
+    } else { declare(p, Signature(id, params, ty, callable)); }
     if (adaptive) {
         kind = "algorithm";
         if (!comparable(ty)) {
@@ -93,8 +103,8 @@ function functionDef(p): Fn {
         const param = params[i];
         // An algorithm cannot write to or resize a buffer parameter, so every
         // implementation reads the same values during one call.
-        if (adaptive && !integral(param.ty) && param.ty != "Bool" && param.ty != "IntBuffer"
-            && !(typedList(param.ty) && integral(element(param.ty)))) {
+        if (adaptive && !algorithmInteger(param.ty) && param.ty != "Bool" && param.ty != "IntBuffer"
+            && !(typedList(param.ty) && algorithmInteger(element(param.ty)))) {
             error(p, "use an integer, boolean, an array of integers or IntBuffer for an algorithm parameter");
         }
         bind(p, param.name, param.ty, false);
@@ -132,5 +142,8 @@ function functionDef(p): Fn {
     p.scratch = list();
     let scan = "";
     if (p.checking) { scan = recognizeScan(params, ty, body); }
-    return Fn(p.path, start, p.prefix + id, kind, params, ty, before, after, body, alternatives, scan);
+    p.vars = list();
+    let symbol = p.prefix + id;
+    if (p.instance != false) { symbol = p.instance.symbol; }
+    return Fn(p.path, start, symbol, kind, params, ty, before, after, body, alternatives, scan);
 }

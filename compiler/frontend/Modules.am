@@ -1,7 +1,11 @@
 // Resolve dependencies, then collect and check declarations across a unit.
 function pass(p, program) {
     while (peek(p) != "") {
-        if (eat(p, "record")) { push(program.functions, recordDef(p)); }
+        if (eat(p, "enum")) {
+            const start = previous(p);
+            const def = enumDef(p);
+            push(program.functions, Fn(p.path, start, p.prefix + def.name, "enum", list(), def.ty, list(), list(), list(), list(), ""));
+        } else if (eat(p, "record")) { push(program.functions, recordDef(p)); }
         else { push(program.functions, functionDef(p)); }
     }
 }
@@ -25,7 +29,7 @@ function checkParts(root, program) {
         const file = sibling(root.path, relative + ".am");
         const contents = read(file);
         const child = Parser(file, contents, lex(file, contents), 0, root.defs, list(),
-            false, false, "Any", root.prefix, root.uses, false, list());
+            false, false, "Any", root.prefix, root.uses, false, list(), root.work, list(), false);
         if (contains(list("module", "part", "import", "use", "export"), peek(child))) {
             error(child, "put the module header and part declarations in the root file");
         }
@@ -33,6 +37,8 @@ function checkParts(root, program) {
     }
     push(files, root);
     let i = 0;
+    while (i < len(files)) { collectEnums(files[i]); i = i + 1; }
+    i = 0;
     while (i < len(files)) {
         const fileParser = files[i];
         const start = fileParser.pos;
@@ -50,7 +56,7 @@ function checkParts(root, program) {
 
 // Modules are sibling files. Resolve each once per build, before the two passes.
 // A module's private declarations get a prefix containing '$', outside source syntax.
-function dependency(path, id, modules, program) {
+function dependency(path, id, modules, program, work) {
     const known = find(modules, id);
     if (known != false) {
         if (!known.ready) { fail(path + ": circular import of " + id); }
@@ -60,7 +66,7 @@ function dependency(path, id, modules, program) {
     if (slice(id, 0, 4) == "std$") {
         file = sibling(arg(2), slice(id, 4, len(id)) + ".am");
     }
-    return unit(file, read(file), id, modules, program);
+    return unit(file, read(file), id, modules, program, work);
 }
 
 function header(p, modules, program) {
@@ -76,7 +82,7 @@ function header(p, modules, program) {
             }
             if (eat(p, "as")) { alias = name(p); }
             if (find(imports, alias) != false) { error(p, "duplicate import " + alias); }
-            const dep = dependency(p.path, id, modules, program);
+            const dep = dependency(p.path, id, modules, program, p.work);
             let index = 0;
             while (index < len(dep.exports)) {
                 const member = dep.exports[index];
@@ -112,8 +118,8 @@ function header(p, modules, program) {
     }
     return exports;
 }
-function unit(path, source, requested, modules, program) {
-    const p = Parser(path, source, lex(path, source), 0, builtins(), list(), false, false, "Any", "", list(), false, list());
+function unit(path, source, requested, modules, program, work) {
+    const p = Parser(path, source, lex(path, source), 0, builtins(), list(), false, false, "Any", "", list(), false, list(), work, list(), false);
     let id = "";
     if (eat(p, "module")) { id = name(p); eat(p, ";"); }
     if (requested != "") {
@@ -128,6 +134,7 @@ function unit(path, source, requested, modules, program) {
     const current = Module(id, list(), false);
     push(modules, current);
     const exports = header(p, modules, program);
+    push(work.scopes, GenericScope(p.prefix, p.defs, p.uses));
     checkParts(p, program);
     let i = 0;
     while (i < len(exports)) {

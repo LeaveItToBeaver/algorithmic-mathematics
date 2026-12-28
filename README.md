@@ -9,11 +9,15 @@ Write a readable algorithm, then give it faster implementations for inputs where
 ## Try the current compiler
 
 ```sh
+./am run examples/replay.am
+./am verify examples/replay.am middleTick examples/replay.domains.json
 ./am run examples/palette.am
 ./am run examples/rollup.am --input examples/expenses.csv
 ./am library std/Ranking.am ranking.cjs
 node examples/leaderboard.cjs ./ranking.cjs 2 < examples/feed.ndjson
 ```
+
+[Replay game input](examples/replay.am) with `Array<(u64, Action)>`. The program prints `tick 9007199254740994 Wait` followed by `[1,1]`. The second command [checks the midpoint](docs/adaptive.md#checking-wide-integers) on 21 valid tick pairs. See [enums and tuples](docs/compiler.md#enums-and-tuples), [generic functions](docs/compiler.md#generic-functions) and [64-bit arithmetic](docs/compiler.md#exact-64-bit-integers).
 
 [Render a terminal palette](examples/palette.am) with checked byte values, Unicode characters and `Option<char>`. The example prints `░▒▓██▓▒░`. See [numeric types](docs/compiler.md#types-and-safety-boundaries) and [geometry and color](std/README.md#geometry-and-color) for more examples.
 

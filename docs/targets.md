@@ -20,7 +20,16 @@ node -e 'const {hasValue} = require("./search.cjs"); console.log(hasValue([1,2,3
 
 Declare exports at the top of the source, e.g. `export first, second`. A library can omit the entry point. Loading it never calls `main`. The generated wrapper enforces arity and declared input types, including snapshots of typed arrays. Plain `Array` is shared. Avoid untyped boundaries when consuming external data.
 
-A library accepts bounded integers as JavaScript numbers within the declared range, rounds `f32` inputs with `Math.fround` and accepts a one-scalar string for `char`. An `Option<T>` return becomes the checked payload or `null` for `None`. Test `value === null` to distinguish absence from `false`, `0` or an empty string. Typed arrays inside `Some` are frozen on export.
+A library accepts integer widths through 32 bits as JavaScript numbers within the declared range, rounds `f32` inputs with `Math.fround` and accepts a one-scalar string for `char`. An `Option<T>` return becomes the checked payload or `null` for `None`. Test `value === null` to distinguish absence from `false`, `0` or an empty string. Typed arrays inside `Some` are frozen on export.
+
+For `i64` and `u64`, pass JavaScript `bigint` values or safe integer numbers. Wide results are always `bigint`. The wrapper rejects unsafe numbers and strings. Supply tuples as arrays of exactly the declared length. The library copies and validates inputs, and freezes exported tuples and nested typed snapshots. Access a member of an exported enum through its library, for example `r.Action.Jump`. Strings, lookalikes and members of other enums fail validation.
+
+```sh
+./am library examples/replay.am replay.cjs
+node -e 'const r = require("./replay.cjs"); console.log(r.replay([[9007199254740993n, r.Action.Jump]]))'
+```
+
+Generic functions are available to AMLang importers. Export a concrete wrapper for JavaScript. The library emitter omits unspecialized definitions.
 
 Exported immutable record results become frozen objects with ordinary JavaScript field names. Use the constructor exported by the same library for a record argument. A caller cannot substitute a lookalike plain object. A typed input array is checked and copied. Typed output arrays are frozen.
 
@@ -55,7 +64,7 @@ node am.cjs native examples/stats.am stats
 
 The native emitter consumes the same typed IR as the Node emitter, writes temporary Rust and invokes `rustc --edition=2024 -O -C overflow-checks=yes`. It uses safe Rust for program logic. An explicit `function main()` is required. The ABI for ordinary AMLang calls stays internal.
 
-The new bounded integers, `f32`, `char` and `Option` are available on Node and the standalone Linux SDK. The Rust emitter and its Python and Wasm bridges retain their smaller subset. Use explicit parameter and result types, immutable records, `int`, `uint`, `boolean`, `string`, `void` or `Array<int>`. Integer operations enforce the Node safe-integer range. Integer arrays share immutable storage. Element reads borrow local buffers. `len`, `sorted`, `isSorted`, `half`, scalar `text`, `arg`, `assert` and scalar `print` work in this subset. Host builds have been exercised on x86-64 Linux. This Rust-based path uses the Node driver. The independent AMD64 path also supports the dynamic constructs used by the compiler itself.
+Bounded integers, `f32`, `char`, enums, tuples and `Option` are available on Node and the standalone Linux SDK. The Rust emitter and its Python and Wasm bridges retain their smaller subset. A generic call can be compiled if its concrete signature and body stay in that subset. Bridge exports must be concrete. Use explicit parameter and result types, immutable records, `int`, `uint`, `boolean`, `string`, `void` or `Array<int>`. Integer operations enforce the Node safe-integer range. Integer arrays share immutable storage. Element reads borrow local buffers. `len`, `sorted`, `isSorted`, `half`, scalar `text`, `arg`, `assert` and scalar `print` work in this subset. Host builds have been exercised on x86-64 Linux. This Rust-based path uses the Node driver. The independent AMD64 path also supports the dynamic constructs used by the compiler itself.
 
 The native subset excludes dynamic values, floating-point division and powers, most string operations, general array mutation, mutable records and legacy case expressions. The emitter visits the whole program, including unused functions. Unsupported code can fail in the emitter or rustc. It never switches to JS automatically. `check --strict` checks types, while a successful target build is the portability check. Tests run on Node and are omitted from compiled applications. Native failed checks cause a nonzero exit.
 

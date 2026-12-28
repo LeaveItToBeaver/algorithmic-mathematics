@@ -1,0 +1,108 @@
+// Tuple type codes contain nested parenthesized products. Split only at
+// commas belonging to the outermost product.
+function tupleType(ty): boolean { return slice(ty, 0, 1) == "("; }
+function tupleItems(ty): Array {
+    const items = list();
+    let i = 1;
+    let start = 1;
+    let depth = 0;
+    while (i < len(ty)) {
+        if (depth == 0 && (ty[i] == "," || ty[i] == ")")) {
+            push(items, slice(ty, start, i));
+            start = i + 1;
+        } else if (ty[i] == "(") { depth = depth + 1; }
+        else if (ty[i] == ")") { depth = depth - 1; }
+        i = i + 1;
+    }
+    return items;
+}
+function productType(items): string { return "(" + join(items, ",") + ")"; }
+function tupleAnnotation(p): string {
+    const items = list(dataType(p, "tuple item"));
+    expect(p, ",");
+    let more = true;
+    while (more) {
+        push(items, dataType(p, "tuple item"));
+        more = eat(p, ",");
+    }
+    expect(p, ")");
+    return productType(items);
+}
+function tupleExpression(p, start): Expr {
+    const first = expression(p, 1);
+    if (!eat(p, ",")) { expect(p, ")"); return first; }
+    const values = list(first);
+    let more = true;
+    while (more) {
+        push(values, expression(p, 1));
+        more = eat(p, ",");
+    }
+    expect(p, ")");
+    const types = list();
+    const items = list();
+    let i = 0;
+    while (i < len(values)) {
+        const value = values[i];
+        let ty = value.ty;
+        if (ty == "Number") { ty = "R"; }
+        if (p.checking && !dataValue(ty)) { error(p, "tuple items need concrete immutable types"); }
+        push(types, ty);
+        push(items, checked(p, value, ty, "tuple item"));
+        i = i + 1;
+    }
+    return Expr(start, "tuple", productType(types), "", items);
+}
+function checkTuple(p, value, target, where): Expr {
+    const fields = tupleItems(target);
+    if (len(fields) != len(value.args)) { error(p, "wrong tuple arity for " + typeName(target)); }
+    const items = list();
+    let i = 0;
+    while (i < len(fields)) {
+        push(items, checked(p, value.args[i], fields[i], where + "[" + text(i) + "]"));
+        i = i + 1;
+    }
+    return Expr(value.offset, "tuple", target, "", items);
+}
+function tupleAt(p, value, index): Expr {
+    const fields = tupleItems(value.ty);
+    if (index.kind != "literal" || index.ty != "Z") { error(p, "tuple index must be an integer literal"); }
+    let i = 0;
+    while (i < len(fields) && text(i) != index.value) { i = i + 1; }
+    if (i == len(fields)) { error(p, "tuple index out of bounds"); }
+    return Expr(value.offset, "at", fields[i], "", list(value, index));
+}
+
+// A declaration such as const (x, y) = position() evaluates the call once.
+// The generated temporary cannot collide with any source identifier.
+function unpackTuple(p, start, writable): Block {
+    const names = list(name(p));
+    expect(p, ",");
+    let more = true;
+    while (more) {
+        push(names, name(p));
+        more = eat(p, ",");
+    }
+    expect(p, ")");
+    const target = annotation(p, ":");
+    expect(p, "=");
+    const value = checked(p, expression(p, 1), target, "tuple");
+    expect(p, ";");
+    const key = "$tuple" + text(start);
+    const saved = Expr(start, "var", value.ty, key, list());
+    const lines = list(Expr(start, "const", value.ty, key, list(value)));
+    let fields = list();
+    if (tupleType(value.ty)) { fields = tupleItems(value.ty); }
+    if (p.checking && len(fields) != len(names)) { error(p, "tuple binding needs " + text(len(names)) + " items"); }
+    let kind = "const";
+    if (writable) { kind = "let"; }
+    let i = 0;
+    while (i < len(names)) {
+        let ty = "Any";
+        if (i < len(fields)) { ty = fields[i]; }
+        bind(p, names[i], ty, writable);
+        const item = resultSlot(saved, text(i), ty);
+        push(lines, Expr(start, kind, ty, names[i], list(item)));
+        i = i + 1;
+    }
+    return Block(lines, false);
+}

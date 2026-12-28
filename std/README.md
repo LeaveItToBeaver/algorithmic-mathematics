@@ -79,6 +79,7 @@ Integer and string builders, string maps and string sets are mutable handles. Al
 
 | Module | Calls and behavior |
 | --- | --- |
+| [Arrays](Arrays.am) | `at<T>(items, index)`, `first<T>(items)` and `last<T>(items)` return `Option<T>` for typed snapshots. An index at or past the end yields `None`. The index must be a `uint`. For an empty literal, specify the type as in `Arrays.first<int>([])`. |
 | [Arrays](Arrays.am) | `strings()`, `appendString(b, s)`, `toStrings(b)` and the corresponding `ints()`, `appendInt(b, n)`, `toInts(b)`. `intAt(b, i)` and `setInt(b, i, n)` check the existing bounds. `range(start, end)` counts up, excluding the end. `reversed(items)` returns reversed integers. `slice(xs, start, end)` preserves typed snapshots. |
 | Arrays | `filled(count, value)` creates an `IntBuffer` with that many copies of a checked integer. `len(b)`, `b[i]`, `b[i] = value` and compound updates like `b[i] += delta` work on buffer variables and on read-only buffer fields of a variable, such as `bodies.x[i] = 0`. A `let` field must be bound to a local first. Indexed writes require an existing slot. `swap(b, i, j)` exchanges two elements. It checks both indices before either write and moves the stored values unchanged, including negative zero. |
 | Arrays | `chunks(values, width)` splits an integer snapshot into consecutive rows of that width, such as `Array<Array<int>>` pairs. The width must be positive and divide the length. Each row is its own immutable snapshot. |

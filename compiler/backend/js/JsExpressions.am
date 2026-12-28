@@ -32,6 +32,18 @@ function jsValue(e, direct): string {
     const k = e.kind;
     if (k == "empty") { return "undefined"; }
     if (k == "var") { return "v_" + v; }
+    if (k == "wide") { return "(" + v + "n)"; }
+    if (k == "wideNeg") { return "$wide(-(" + jsValue(a[0], direct) + "), " + quote("i64") + ")"; }
+    if (k == "wideOp") {
+        return "$wideOp(" + quote(v) + "," + quote(a[0].ty) + "," + jsArgs(a, direct) + ")";
+    }
+    if (k == "enum") { return "$enumType(" + quote(e.ty) + ")[" + quote(v) + "]"; }
+    if (k == "tuple") { return "$tuple([" + jsArgs(a, direct) + "]," + quote(e.ty) + ")"; }
+    if (k == "same") {
+        const compare = "$same(" + jsArgs(a, direct) + ")";
+        if (v == "!=") { return "(!" + compare + ")"; }
+        return compare;
+    }
     if (k == "literal") {
         // Decimal integers up to MAX_SAFE_INTEGER are exact JS literals.
         if (e.ty == "Z" && (len(v) > 16 || (len(v) == 16 && v > "9007199254740991"))) {
@@ -48,7 +60,7 @@ function jsValue(e, direct): string {
         // Widening a previously checked scalar cannot introduce a bad value.
         if (e.ty == "Number" && numeric(a[0].ty)) { return jsValue(a[0], direct); }
         if (e.ty == "Z" && a[0].ty == "N") { return jsValue(a[0], direct); }
-        if (e.ty == "N") { return "$uint(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
+        if (e.ty == "N" && !wideInteger(a[0].ty) && a[0].ty != "Any") { return "$uint(" + jsValue(a[0], direct) + "," + quote(v) + ")"; }
         return "$check(" + jsValue(a[0], direct) + "," + quote(a[1]) + "," + quote(v) + ")";
     }
     // In a direct loop every buffer read, write or length names a view. Other

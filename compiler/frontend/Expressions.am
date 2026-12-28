@@ -42,6 +42,7 @@ function resolvedCall(p, id, handled): Expr {
     const def = find(p.defs, id);
     if (p.checking && def == false) { diagnostic(p.path, p.source, start, "unknown function " + id); }
     if (def != false && def.kind == "test") { diagnostic(p.path, p.source, start, "test blocks are not callable"); }
+    if (def != false && def.kind == "enum") { error(p, "use a named enum member"); }
     const imported = find(p.uses, id);
     let target = id;
     if (imported != false) { target = imported.target; }
@@ -50,19 +51,26 @@ function resolvedCall(p, id, handled): Expr {
     if (p.pure && p.checking && !pureCall(target) && !(def != false && def.kind == "algorithm")) {
         diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
     }
+    const generic = def != false && def.kind == "generic";
+    const types = typeArguments(p);
+    if (p.checking && !generic && len(types) > 0) { error(p, id + " has no type parameters"); }
     const args = list();
     expect(p, "(");
     if (!eat(p, ")")) {
         let more = true;
         while (more) {
             const value = expression(p, 1);
-            if (def != false && len(args) < len(def.params)) {
+            if (!generic && def != false && len(args) < len(def.params)) {
                 const param = def.params[len(args)];
                 push(args, checked(p, value, param.ty, id + "." + param.name));
             } else { push(args, value); }
             more = eat(p, ",");
         }
         expect(p, ")");
+    }
+    if (generic) {
+        if (p.checking) { return genericCall(p, def, start, types, args, handled); }
+        return Expr(start, "call", "Any", target, args);
     }
     let ty = "Any";
     if (def != false) {
@@ -117,22 +125,27 @@ function primary(p): Expr {
     const start = position(p);
     const token = peek(p);
     if (token == "") { diagnostic(p.path, p.source, start, "expected an expression"); }
-    if (eat(p, "(")) {
-        const value = expression(p, 1);
-        expect(p, ")");
-        return value;
-    }
+    if (eat(p, "(")) { return tupleExpression(p, start); }
     if (eat(p, "[")) { return bracket(p); }
     if (eat(p, "!")) {
         return Expr(start, "unary", "Bool", "!", list(checked(p, expression(p, 7), "Bool", "!")));
     }
     if (eat(p, "-")) {
+        const suffix = wideSuffix(peek(p));
+        if (suffix != "") {
+            const literal = take(p);
+            return wideLiteral(p, start, "-" + slice(literal, 0, len(literal) - 3), suffix);
+        }
         const operand = expression(p, 7);
+        if (operand.ty == "u64") { error(p, "cannot negate u64"); }
+        if (operand.ty == "i64") { return Expr(start, "wideNeg", "i64", "-", list(operand)); }
         if (integral(operand.ty)) { return Expr(start, "unary", "Z", "-", list(operand)); }
         return Expr(start, "unary", "Number", "-", list(checked(p, operand, "Number", "-")));
     }
     if (digit(token[0])) {
         take(p);
+        const suffix = wideSuffix(token);
+        if (suffix != "") { return wideLiteral(p, start, slice(token, 0, len(token) - 3), suffix); }
         if (contains(token, ".")) { return Expr(start, "literal", "Number", token, list()); }
         return Expr(start, "literal", "Z", token, list());
     }
@@ -150,8 +163,11 @@ function primary(p): Expr {
         return Expr(start, "letIn", body.ty, id, list(value, body));
     }
     const id = name(p);
-    if (peek(p) == "(") { return call(p, id); }
-    if (peek(p) == "." && p.pos + 2 < len(p.tokens) && p.tokens[p.pos + 2].raw == "(") {
+    if (peek(p) == "." && find(p.locals, id) == false && enumStart(p, id)) { return enumValue(p, start, id); }
+    if (peek(p) == "(" || (peek(p) == "<" && find(p.locals, id) == false
+        && !contains(list("pi", "inf", "NaN"), id))) { return call(p, id); }
+    if (peek(p) == "." && p.pos + 2 < len(p.tokens) && (p.tokens[p.pos + 2].raw == "("
+        || (p.tokens[p.pos + 2].raw == "<" && find(p.locals, id) == false))) {
         take(p);
         return call(p, id + "." + name(p));
     }
@@ -173,7 +189,8 @@ function atom(p): Expr {
             expect(p, "[");
             const offset = expression(p, 1);
             expect(p, "]");
-            if (value.ty == "IntBuffer") {
+            if (tupleType(value.ty)) { value = tupleAt(p, value, offset); }
+            else if (value.ty == "IntBuffer") {
                 const index = checked(p, offset, "N", "buffer index");
                 value = Expr(value.offset, "host", "Z", "intAt", list(value, index));
             } else {

@@ -249,7 +249,7 @@ function lower(program, trust = false, abi = null) {
         code += "{" + (trust && f.alternatives.length ? reference : "reference") + "};\n";
         return code + contracts(f.post, "ensures") + "v_result\n}";
     }
-    const functions = program.functions.filter(f => f.kind !== "test").map(emit);
+    const functions = program.functions.filter(f => f.kind !== "test" && f.kind !== "generic").map(emit);
     if (abi) {
         if (!program.exports.length) throw new Error("library needs an export declaration");
         // Rust requires a link-name attribute for the external ABI. Deny unsafe
@@ -257,7 +257,7 @@ function lower(program, trust = false, abi = null) {
         const wrappers = program.exports.map((id, i) => {
             const f = defs.get(id);
             const scalar = t => int(t) || t === "Bool";
-            if (!scalar(f.ty) || !f.params.every(p => scalar(p.ty)))
+            if (f.kind === "generic" || !scalar(f.ty) || !f.params.every(p => scalar(p.ty)))
                 throw new Error("library export " + id + " needs int, uint or boolean inputs and output");
             const params = f.params.map((_, j) => "x" + j + ":i64");
             const values = f.params.map((p, j) => {

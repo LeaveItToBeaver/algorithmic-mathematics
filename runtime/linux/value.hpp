@@ -27,7 +27,22 @@ using List = shared_ptr<Array>;
 using Object = shared_ptr<Record>;
 struct Collection;
 using Handle = shared_ptr<Collection>;
-using Value = variant<monostate, bool, double, String, List, Object, Handle>;
+struct Choice {
+    shared_ptr<const string> id;
+    bool operator==(const Choice& other) const { return *id == *other.id; }
+};
+// The wide kinds share a 64-bit payload. Promote before operating so even
+// signed minimum divided by -1 can be checked without undefined behavior.
+struct Wide {
+    uint64_t bits;
+    bool signedKind;
+    __int128 value() const {
+        if (signedKind && bits > INT64_MAX) return __int128(bits) - (__int128(1) << 64);
+        return bits;
+    }
+    bool operator==(const Wide& other) const { return value() == other.value(); }
+};
+using Value = variant<monostate, bool, double, String, List, Object, Handle, Choice, Wide>;
 // A safe integer never occupies INT64_MIN. Keep the observable sign of
 // zero in a spare word, including across snapshots and ordinary indexing.
 using Words = vector<int64_t>;
@@ -55,6 +70,11 @@ struct Record { string type; vector<Field> fields; };
 [[noreturn]] inline void fail(const string& message) {
     cerr << message << '\n';
     exit(1);
+}
+inline Wide wide(__int128 n, bool sign) {
+    if (sign ? n < INT64_MIN || n > INT64_MAX : n < 0 || n > __int128(UINT64_MAX))
+        fail(sign ? "i64 overflow" : "u64 overflow");
+    return Wide{static_cast<uint64_t>(n), sign};
 }
 inline Text decode(const string& s) {
     try { return wstring_convert<codecvt_utf8_utf16<char16_t>,char16_t>().from_bytes(s); }
@@ -115,6 +135,17 @@ inline bool oneScalar(const Text& s) {
 }
 inline Value check(Value v, const string& type) {
     if (type == "Any") return v;
+    if (type == "i64" || type == "u64") {
+        if (auto w = get_if<Wide>(&v)) return wide(w->value(), type == "i64");
+        if (!holds_alternative<double>(v)) fail("expected " + type);
+        return wide(static_cast<int64_t>(integer(num(v))), type == "i64");
+    }
+    if (auto w = get_if<Wide>(&v); w && (type == "Z" || type == "N" || type == "i8" || type == "u8"
+          || type == "i16" || type == "u16" || type == "i32" || type == "u32")) {
+        const auto n = w->value();
+        if (n < -9007199254740991LL || n > 9007199254740991LL) fail("integer outside the safe range");
+        v = static_cast<double>(n);
+    }
     if (type == "Z" || type == "N") {
         if (type == "N" && num(v) < 0) fail("expected uint");
         integer(num(v));
@@ -140,6 +171,26 @@ inline Value check(Value v, const string& type) {
         if (!isfinite(num(v))) fail("expected finite number");
     } else if (type == "Unit") {
         if (v.index() != 0) fail("expected void");
+    } else if (type.rfind("Enum:", 0) == 0) {
+        auto e = get_if<Choice>(&v);
+        if (!e || e->id->compare(0, e->id->find('#'), type) != 0)
+            fail("expected " + type.substr(5, type.find(':', 5) - 5));
+    } else if (!type.empty() && type[0] == '(') {
+        auto xs = arrayOf(v);
+        if (xs->type == type) return v;
+        auto copy = make_shared<Array>();
+        copy->type = type;
+        size_t start = 1, depth = 0;
+        for (size_t i = 1; i < type.size(); ++i) {
+            if (depth == 0 && (type[i] == ',' || type[i] == ')')) {
+                if (copy->size() == xs->size()) fail("wrong tuple length");
+                copy->items.push_back(check(xs->at(copy->size()), type.substr(start, i-start)));
+                start = i + 1;
+            } else if (type[i] == '(') ++depth;
+            else if (type[i] == ')') --depth;
+        }
+        if (copy->size() != xs->size()) fail("wrong tuple length");
+        return copy;
     } else if (type == "List") arrayOf(v);
     else if (type.rfind("List:",0) == 0) {
         auto xs = arrayOf(v);
@@ -216,6 +267,14 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
         const auto e=shown.find('e');
         if (e!=string::npos && shown[e+2]=='0') shown.erase(e+2,1);
         return shown;
+    }
+    if (auto p=get_if<Wide>(&v)) {
+        const auto digits = p->signedKind ? to_string(static_cast<int64_t>(p->value())) : to_string(p->bits);
+        return json ? quoteText(decode(digits)) : digits;
+    }
+    if (auto p=get_if<Choice>(&v)) {
+        const auto name = p->id->substr(p->id->find('#')+1);
+        return json ? quoteText(decode(name)) : name;
     }
     if (auto p=get_if<String>(&v)) return json ? quoteText(**p) : utf8(**p);
     if (holds_alternative<Handle>(v)) fail("use a snapshot to encode a collection");

@@ -1,0 +1,117 @@
+// Encode the defining module and all tags in the type. This preserves
+// nominal identity through aliases, typed snapshots and generic instances.
+function enumType(ty): boolean { return slice(ty, 0, 5) == "Enum:"; }
+function enumName(ty): string {
+    let i = 5;
+    while (ty[i] != ":") { i = i + 1; }
+    return slice(ty, 5, i);
+}
+function enumDef(p) {
+    const id = name(p);
+    expect(p, "{");
+    const tags = list();
+    while (peek(p) != "}") {
+        const tag = name(p);
+        if (contains(tags, tag)) { error(p, "duplicate enum member " + tag); }
+        push(tags, tag);
+        if (!eat(p, ",")) { expect(p, "}"); return enumSignature(p, id, tags); }
+    }
+    expect(p, "}");
+    return enumSignature(p, id, tags);
+}
+function enumSignature(p, id, tags) {
+    if (len(tags) == 0) { error(p, "an enum needs at least one member"); }
+    eat(p, ";");
+    return Signature(id, list(), "Enum:" + p.prefix + id + ":" + join(tags, ".") + ".", "enum");
+}
+// All type annotations, including those in earlier parts, need complete
+// enum identities when signatures are collected.
+function collectEnums(p) {
+    const start = p.pos;
+    let depth = 0;
+    while (peek(p) != "") {
+        if (depth == 0 && eat(p, "enum")) { declare(p, enumDef(p)); }
+        else {
+            const token = take(p);
+            if (token == "{") { depth = depth + 1; }
+            if (token == "}" && depth > 0) { depth = depth - 1; }
+        }
+    }
+    p.pos = start;
+}
+function enumTags(ty): Array {
+    const names = list();
+    let i = len(enumName(ty)) + 6;
+    let start = i;
+    while (i < len(ty)) {
+        if (ty[i] == ".") { push(names, slice(ty, start, i)); start = i + 1; }
+        i = i + 1;
+    }
+    return names;
+}
+function enumValue(p, start, id): Expr {
+    let key = id;
+    if (p.pos + 1 < len(p.tokens) && peek(p) == ".") {
+        const qualified = key + "." + p.tokens[p.pos + 1].raw;
+        const member = find(p.defs, qualified);
+        if (member != false && member.kind == "enum") {
+            take(p);
+            name(p);
+            key = qualified;
+        }
+    }
+    const def = find(p.defs, key);
+    if (def == false || def.kind != "enum") { error(p, "expected an enum name"); }
+    expect(p, ".");
+    const tag = name(p);
+    if (!contains(enumTags(def.ty), tag)) { error(p, "unknown enum member " + key + "." + tag); }
+    return Expr(start, "enum", def.ty, tag, list());
+}
+function enumStart(p, id): boolean {
+    const def = find(p.defs, id);
+    if (def != false && def.kind == "enum") { return true; }
+    const member = find(p.defs, id + "." + p.tokens[p.pos + 1].raw);
+    return member != false && member.kind == "enum";
+}
+function enumMatch(p, start, value): Block {
+    const key = "$enum" + text(start);
+    const saved = Expr(start, "var", value.ty, key, list());
+    const tags = list();
+    const values = list();
+    const arms = list();
+    let done = true;
+    while (!eat(p, "}")) {
+        const here = position(p);
+        const item = enumValue(p, here, name(p));
+        if (p.checking && value.ty != item.ty) { error(p, "expected a member of " + typeName(value.ty)); }
+        if (contains(tags, item.value)) { error(p, "duplicate match arm " + item.value); }
+        push(tags, item.value);
+        push(values, item);
+        const arm = block(p);
+        push(arms, arm.nodes);
+        done = done && arm.returns;
+    }
+    if (p.checking) {
+        const required = enumTags(value.ty);
+        let n = 0;
+        while (n < len(required)) {
+            if (!contains(tags, required[n])) { error(p, "missing match arm " + required[n]); }
+            n = n + 1;
+        }
+    }
+    // The last arm is guaranteed by the enum's checked type.
+    if (len(arms) == 0) { error(p, "empty enum match"); }
+    let i = len(arms) - 1;
+    let nodes = arms[i];
+    while (i > 0) {
+        i = i - 1;
+        const testNode = binary(p, saved, "==", values[i]);
+        nodes = list(Expr(start, "if", "Unit", "", list(testNode, arms[i], nodes)));
+    }
+    const save = Expr(start, "const", value.ty, key, list(value));
+    // A single member still needs its own lexical block.
+    if (len(arms) == 1) {
+        return Block(list(save, Expr(start, "if", "Unit", "", list(Expr(start, "literal", "Bool", "true", list()), nodes, list()))), done);
+    }
+    return Block(list(save, nodes[0]), done);
+}

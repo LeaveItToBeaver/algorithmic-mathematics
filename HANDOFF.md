@@ -6,6 +6,14 @@
 
 **0.2 and 0.3 are complete as development milestones on `main`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
 
+### Game replay and generic functions
+
+[Replay](examples/replay.am) records `(u64, Action)` events. Adjacent ticks above the safe number range must stay distinct, every action needs a handler, and an empty history needs a typed result. The same source exercises [enums, tuple destructuring and generic functions](docs/compiler.md#enums-and-tuples). [Arrays](std/Arrays.am) now provides optional element, first and last lookups. [The midpoint algorithm](docs/adaptive.md#checking-wide-integers) compares two checked implementations without overflowing the sum of its endpoints.
+
+Node 24 and standalone Linux x86-64 both converged during self-compilation. Locally, 197 Node integration tests and 190 SDK integration tests passed, including 144 arithmetic comparisons against BigInt. The native regression script, feeds and collision benchmarks and all 500 differential programs completed. Of 294 rejected generated programs, 91 differed in diagnostic wording. The local environment lacked Rust, so the independent bootstrap and Rust-dependent tests run in [CI](.github/workflows/checks.yml).
+
+Keep wide values separate from the existing safe-integer optimizations. JavaScript uses `bigint` and the Linux runtime uses a 64-bit payload with checked wider arithmetic. The compiler specializes ordinary functions with immutable data arguments. Generic records and type constraints remain open. The next experiment is to measure the allocation cost of tuple snapshots during a long replay and compare it with parallel arrays while checking the final state and every tick.
+
 ### Checked data types and game data
 
 The terminal renderer in [palette.am](examples/palette.am) needs to distinguish a missing glyph from a valid character, keep channels in 0–255 and check the brightness calculation across all possible inputs. The compiler now supports [bounded integers, binary32 and Unicode scalars](docs/compiler.md#types-and-safety-boundaries) and [optional returns](docs/compiler.md#handling-an-absent-value). [Geometry and Color](std/README.md#geometry-and-color) implement vectors, rectangles and packed pixels in AMLang without new host primitives.

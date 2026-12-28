@@ -4,9 +4,16 @@
 
 The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `main`. The current published preview is still v0.1.0.
 
+### Replay data and exact arithmetic
+
+- Declare payload-free enums with `enum Action { Left, Right }` and match each member once. Immutable tuples support literal indexes, structural equality and `const` or `let` destructuring.
+- Ordinary functions can declare type parameters. The compiler infers types or accepts explicit arguments, checks the generic body and reuses concrete implementations across calls and module aliases. `Arrays.at`, `Arrays.first` and `Arrays.last` return `Option<T>`.
+- `i64` and `u64` provide exact, checked arithmetic on Node and standalone Linux. Wide division truncates toward zero. Wide results cross the Node library boundary as `bigint` and JSON boundaries as decimal strings. `enum`, `i64` and `u64` are reserved in their respective positions.
+- [Replay](examples/replay.am) uses all four features. `compete` and `verify` accept exact 64-bit decimal inputs and preserve them in counterexamples.
+
 ### Types for game and math code
 
-- Node and the standalone Linux SDK support checked `i8`, `u8`, `i16`, `u16`, `i32` and `u32`, finite `f32`, single-scalar `char` and the aliases `byte`, `bool` and `f64`. These names are now reserved. Integer arithmetic widens to checked `int` before narrowing on assignment.
+- Node and the standalone Linux SDK support checked `i8`, `u8`, `i16`, `u16`, `i32` and `u32`, finite `f32`, single-scalar `char` and the aliases `byte`, `bool` and `f64`. These names are now reserved. Integer arithmetic on widths up to 32 bits widens to checked `int` before narrowing on assignment.
 - `Option<T>` lets ordinary functions return `Some(value)` or `None`. Callers match both cases or forward the same type. Node libraries return the payload or `null`.
 - Adaptive algorithms accept bounded integer inputs, integer arrays and bounded results. [Palette](examples/palette.am) compares two ways to map a byte to a brightness level.
 - [Geometry and Color](std/README.md#geometry-and-color) provide `Vec2`, `Vec3`, `Rect` and `Rgba` with vector arithmetic, point tests and 32-bit color packing.

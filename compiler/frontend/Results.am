@@ -15,12 +15,7 @@ function payloadType(ty, success): string {
     return slice(ty, i + 1, len(ty));
 }
 function payloadAnnotation(p, kind): string {
-    const ty = canonical(name(p));
-    if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
-    if (!scalarType(ty)) {
-        error(p, kind + " payload must be a scalar or typed array");
-    }
-    return ty;
+    return dataType(p, kind + " payload");
 }
 function functionOutput(p, marker): string {
     // A plain record named Result or Option remains legal.
@@ -89,9 +84,20 @@ function resultArm(p, pair, tag): Block {
 }
 function matchResult(p, start): Block {
     expect(p, "(");
-    const value = handledCall(p);
+    let value = Expr(start, "empty", "Any", "", list());
+    let after = p.pos + 1;
+    if (after < len(p.tokens) && p.tokens[after].raw == ".") { after = after + 2; }
+    if (after < len(p.tokens) && contains(list("(", "<"), p.tokens[after].raw)) {
+        let id = name(p);
+        if (eat(p, ".")) { id = id + "." + name(p); }
+        value = resolvedCall(p, id, true);
+    } else { value = expression(p, 1); }
     expect(p, ")");
     expect(p, "{");
+    if (enumType(value.ty) || (!p.checking && p.pos + 1 < len(p.tokens) && p.tokens[p.pos + 1].raw == ".")) {
+        return enumMatch(p, start, value);
+    }
+    if (p.checking && !fallible(value.ty)) { error(p, "expected a Result call, Option call or enum value"); }
     const key = "$result" + text(start);
     const pair = Expr(start, "var", value.ty, key, list());
     let first = "Ok";

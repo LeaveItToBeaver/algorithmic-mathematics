@@ -1,0 +1,147 @@
+// Check each polymorphic definition with abstract parameters, then compile
+// each requested concrete signature in its original module. The work list
+// contains no Parser references, keeping the compiler's object graph acyclic.
+record GenericBuild(scopes: Array, jobs: Array);
+record GenericScope(name: string, defs: Array, uses: Array);
+record GenericDef(name: string, params: Array, ty: string, kind: string,
+    variables: Array, origin: string, prefix: string, path: string,
+    source: string, tokens: Array, pos: uint);
+record Instance(name: string, symbol: string, def: GenericDef, bindings: Array);
+
+function typeParameters(p): Array {
+    const ids = list();
+    if (eat(p, "<")) {
+        let more = true;
+        while (more) {
+            const id = name(p);
+            if (primitive(canonical(id)) || contains(ids, id)) { error(p, "duplicate or reserved type parameter " + id); }
+            push(ids, id);
+            if (p.instance == false) { push(p.vars, Binding(id, "?" + id, false)); }
+            more = eat(p, ",");
+        }
+        expect(p, ">");
+    }
+    return ids;
+}
+function typeArguments(p): Array {
+    const types = list();
+    if (eat(p, "<")) {
+        let more = true;
+        while (more) {
+            push(types, dataType(p, "type argument"));
+            more = eat(p, ",");
+        }
+        expect(p, ">");
+    }
+    return types;
+}
+function genericAlias(key, def): GenericDef {
+    return GenericDef(key, def.params, def.ty, "generic", def.variables, def.origin,
+        def.prefix, def.path, def.source, def.tokens, def.pos);
+}
+function substitute(ty, bindings): string {
+    if (!contains(ty, "?")) { return ty; }
+    if (slice(ty, 0, 1) == "?") { return find(bindings, slice(ty, 1, len(ty))).ty; }
+    if (typedList(ty)) { return "List:" + substitute(element(ty), bindings); }
+    if (optional(ty)) { return "Option|" + substitute(payloadType(ty, true), bindings); }
+    if (fallible(ty)) {
+        return "Result|" + substitute(payloadType(ty, true), bindings) + "|" + substitute(payloadType(ty, false), bindings);
+    }
+    const fields = tupleItems(ty);
+    const items = list();
+    let i = 0;
+    while (i < len(fields)) {
+        push(items, substitute(fields[i], bindings));
+        i = i + 1;
+    }
+    return productType(items);
+}
+function inferBinding(p, shape, ty, bindings) {
+    if (!contains(shape, "?")) { return; }
+    if (slice(shape, 0, 1) == "?") {
+        let actual = ty;
+        if (actual == "Number") { actual = "R"; }
+        if (!dataValue(actual)) { return; }
+        const id = slice(shape, 1, len(shape));
+        const old = find(bindings, id);
+        if (old == false) { push(bindings, Binding(id, actual, false)); }
+        else if (old.ty != actual) { error(p, "conflicting types for " + id + ": " + typeName(old.ty) + " and " + typeName(actual)); }
+    } else if (typedList(shape) && typedList(ty)) {
+        inferBinding(p, element(shape), element(ty), bindings);
+    } else if (tupleType(shape) && tupleType(ty)) {
+        const fields = tupleItems(shape);
+        const values = tupleItems(ty);
+        let i = 0;
+        while (i < len(fields) && i < len(values)) {
+            inferBinding(p, fields[i], values[i], bindings);
+            i = i + 1;
+        }
+    }
+}
+function inferValue(p, shape, value, bindings) {
+    if (typedList(shape) && value.kind == "array" && value.ty == "List") {
+        let i = 0;
+        while (i < len(value.args)) {
+            inferValue(p, element(shape), value.args[i], bindings);
+            i = i + 1;
+        }
+    } else { inferBinding(p, shape, value.ty, bindings); }
+}
+function genericCall(p, def, start, types, args, handled): Expr {
+    if (len(args) != len(def.params)) { error(p, def.name + " expects " + text(len(def.params)) + " arguments"); }
+    const bindings = list();
+    let i = 0;
+    if (len(types) > 0) {
+        if (len(types) != len(def.variables)) { error(p, "wrong number of type arguments for " + def.name); }
+        while (i < len(types)) {
+            push(bindings, Binding(def.variables[i], types[i], false));
+            i = i + 1;
+        }
+    } else {
+        while (i < len(args)) {
+            inferValue(p, def.params[i].ty, args[i], bindings);
+            i = i + 1;
+        }
+        i = 0;
+        while (i < len(def.variables)) {
+            const inferred = find(bindings, def.variables[i]);
+            if (inferred == false) { error(p, "cannot infer " + def.variables[i] + " for " + def.name + ", supply type arguments"); }
+            push(types, inferred.ty);
+            i = i + 1;
+        }
+    }
+    const values = list();
+    i = 0;
+    while (i < len(args)) {
+        const param = def.params[i];
+        push(values, checked(p, args[i], substitute(param.ty, bindings), def.name + "." + param.name));
+        i = i + 1;
+    }
+    const output = substitute(def.ty, bindings);
+    if (!handled && fallible(output)) { error(p, "handle " + def.name + " with match or return its " + resultKind(output)); }
+    let target = def.origin;
+    if (len(p.vars) == 0 || p.instance != false) {
+        const key = def.origin + "|" + join(types, "|");
+        const jobs = p.work.jobs;
+        let job = find(jobs, key);
+        if (job == false) {
+            if (len(jobs) >= 512 || len(key) > 2048) { error(p, "generic specialization limit exceeded for " + def.name); }
+            job = Instance(key, "$instance" + text(len(jobs)) + "$" + def.origin, def, bindings);
+            push(jobs, job);
+        }
+        target = job.symbol;
+    }
+    return Expr(start, "call", output, target, values);
+}
+function specialize(work, program) {
+    let i = 0;
+    while (i < len(work.jobs)) {
+        const job = work.jobs[i];
+        const def = job.def;
+        const scope = find(work.scopes, def.prefix);
+        const p = Parser(def.path, def.source, def.tokens, def.pos, scope.defs, list(),
+            true, false, "Any", def.prefix, scope.uses, false, list(), work, job.bindings, job);
+        push(program.functions, functionDef(p));
+        i = i + 1;
+    }
+}

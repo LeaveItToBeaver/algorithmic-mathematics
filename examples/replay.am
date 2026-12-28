@@ -1,0 +1,67 @@
+// Replay input without losing adjacent ticks above the safe number range.
+import std.Arrays
+export Action, step, replay, middleTick
+
+enum Action { Left, Right, Jump, Wait }
+
+// Seek halfway through a replay without overflowing first + last.
+algorithm middleTick(first: u64, last: u64): u64
+    requires(first <= last) ensures(result >= first && result <= last)
+{
+    return first + (last - first) / 2;
+}
+variant split when (true) {
+    return first / 2 + last / 2 + (first % 2 + last % 2) / 2;
+}
+
+function step(position: (int, int), action: Action): (int, int) {
+    const (x, y) = position;
+    match (action) {
+        Action.Left  { return (x - 1, y); }
+        Action.Right { return (x + 1, y); }
+        Action.Jump  { return (x, y + 1); }
+        Action.Wait  { return position; }
+    }
+}
+
+function replay(events: Array<(u64, Action)>): (int, int) {
+    let position = (0, 0);
+    let previous = 0u64;
+    for (const event of events) {
+        const (tick, action) = event;
+        assert(tick > previous);
+        previous = tick;
+        position = step(position, action);
+    }
+    return position;
+}
+
+function main() {
+    const start = 9007199254740992u64;
+    const events: Array<(u64, Action)> = [
+        (start, Action.Right),
+        (start + 1, Action.Jump),
+        (start + 2, Action.Wait)
+    ];
+    match (Arrays.last(events)) {
+        Some(event) { print("tick " + text(event[0]) + " " + text(event[1])); }
+        None { print("empty replay"); }
+    }
+    print(encode(replay(events)));
+}
+
+test exactTicks {
+    const first = 9007199254740992u64;
+    assert(replay([(first, Action.Left), (first + 1, Action.Jump)]) == (-1, 1));
+    assert(replay([]) == (0, 0));
+    assert(middleTick(first, first + 2) == first + 1);
+    const top = 18446744073709551615u64;
+    assert(middleTick(top - 3, top) == top - 2);
+}
+
+test missingEvent {
+    match (Arrays.first<(u64, Action)>([])) {
+        None {}
+        Some(event) { fail("expected empty history"); }
+    }
+}

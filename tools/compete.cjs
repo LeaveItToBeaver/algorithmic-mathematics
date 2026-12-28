@@ -4,8 +4,13 @@ const fs = require("node:fs");
 const { performance } = require("node:perf_hooks");
 
 const widths = require("./widths.cjs");
+const wideProbes = new Map([
+    ["i64", ["-9223372036854775808","9223372036854775807","-9007199254740993","9007199254740993"]],
+    ["u64", ["0","18446744073709551615","9007199254740992","9007199254740993"]]
+]);
+function decimal(_, x) { return typeof x === "bigint" ? String(x) : x; }
 function generatedInt(ty, value) {
-    if (ty === "N") return Math.abs(value);
+    if (ty === "N" || ty === "u64") return Math.abs(value);
     const bounds = widths.get(ty);
     if (!bounds) return value;
     const [lo, hi] = bounds;
@@ -35,6 +40,9 @@ function generated(types) {
                     if (sequences[i]) return sequences[i];
                     const v = probes[(k + index++) % probes.length];
                     if (ty === "Bool") return v % 2 === 0;
+                    const extremes = wideProbes.get(ty);
+                    if (extremes && n === 0 && k < extremes.length)
+                        return extremes[(k + pattern * (index-1)) % extremes.length];
                     const bounds = widths.get(ty);
                     if (bounds && n === 0 && k < 2) return bounds[k];
                     return generatedInt(ty, v);
@@ -117,11 +125,11 @@ function same(a, b) {
 function without(xs, ys) {
     const counts = new Map();
     for (const y of ys) {
-        const key = JSON.stringify(y);
+        const key = JSON.stringify(y, decimal);
         counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     return xs.filter(x => {
-        const key = JSON.stringify(x);
+        const key = JSON.stringify(x, decimal);
         const left = counts.get(key) ?? 0;
         counts.set(key, left - 1);
         return left <= 0;
@@ -145,6 +153,12 @@ function failure(f, alt, args) {
 }
 // Candidates closer to zero, nearest to zero first.
 function simpler(x) {
+    if (typeof x === "string") {
+        const n = BigInt(x);
+        const abs = m => m < 0n ? -m : m;
+        return [...new Set([0n, 1n, -1n, n/2n, n+(n<0n?1n:-1n)])]
+            .filter(m => abs(m) < abs(n)).map(String);
+    }
     if (!Number.isSafeInteger(x)) return [];
     return [...new Set([0, 1, -1, Math.trunc(x / 2), x - Math.sign(x)])]
         .filter(n => Math.abs(n) < Math.abs(x)).sort((a, b) => Math.abs(a) - Math.abs(b));
@@ -194,14 +208,16 @@ function shrink(f, alt, initial, prepare) {
         for (const group of columns.values()) if (group.length > 1 && cut(group)) progress = true;
         for (let i = 0; i < row.length; i++) if (Array.isArray(row[i]) && cut([i])) progress = true;
         for (let i = 0; i < row.length; i++) {
-            if (typeof row[i] === "number") {
+            if (typeof row[i] === "number" || typeof row[i] === "string") {
                 for (const n of simpler(row[i])) if (attempt(i, n)) { progress = true; break; }
             }
-            if (!Array.isArray(row[i]) || !row[i].length || !row[i].every(Number.isSafeInteger)) continue;
-            const low = row[i].reduce((a, b) => Math.min(a, b));
-            const high = row[i].reduce((a, b) => Math.max(a, b));
-            const shift = low > 0 ? low : high < 0 ? high : 0;
-            if (shift && attempt(i, row[i].map(x => x - shift))) progress = true;
+            if (!Array.isArray(row[i]) || !row[i].length) continue;
+            if (row[i].every(Number.isSafeInteger)) {
+                const low = row[i].reduce((a, b) => Math.min(a, b));
+                const high = row[i].reduce((a, b) => Math.max(a, b));
+                const shift = low > 0 ? low : high < 0 ? high : 0;
+                if (shift && attempt(i, row[i].map(x => x - shift))) progress = true;
+            }
             for (let j = 0; j < row[i].length; j++) {
                 for (const n of simpler(row[i][j])) {
                     const values = row[i].slice();
@@ -215,6 +231,7 @@ function shrink(f, alt, initial, prepare) {
 }
 // Fold scalar and list results into a number so timed work stays observable.
 function digest(value) {
+    if (typeof value === "bigint") return Number(BigInt.asIntN(32, value ^ (value >> 32n)));
     if (!Array.isArray(value)) return Number(value);
     let hash = value.length;
     for (const x of value) hash = (Math.imul(hash, 31) + digest(x)) | 0;
@@ -308,7 +325,7 @@ if (require.main === module) {
     try {
         const data = input ? JSON.parse(fs.readFileSync(input, "utf8")) : undefined;
         const report = compete(require(modulePath), name, data, mode === "verify");
-        console.log(JSON.stringify(report, null, 2));
+        console.log(JSON.stringify(report, decimal, 2));
         if (!report.ok) process.exitCode = 1;
     } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

@@ -11,10 +11,17 @@ function $run(main) {
     }
 }
 // console.log shows negative zero as -0, unlike text and the Linux target.
-function am_print(value) { console.log(value === 0 ? 0 : value); }
+function am_print(value) {
+    if (typeof value === "bigint" || $enumNames.has(value)) return console.log(String(value));
+    if ($Typed.of(value)?.startsWith("(")) return console.log(am_encode(value));
+    console.log(value === 0 ? 0 : value);
+}
 function am_read(path) { return $fs.readFileSync(path, "utf8"); }
 function am_arg(i) { return process.argv[2 + i] ?? ""; }
-function am_text(value) { return String(value); }
+function am_text(value) {
+    if ($Typed.of(value)?.startsWith("(")) return am_encode(value);
+    return String(value);
+}
 function am_quote(value) { return JSON.stringify(value); }
 function am_list(...items) { return items; }
 function am_len(xs) {
@@ -36,7 +43,7 @@ function am_slice(xs, start, end) {
     const value = $seq(xs).slice(start, end);
     const ty = $Typed.of(xs);
     // The elements of a typed snapshot were checked when it was made.
-    return ty ? $typed(value, ty) : value;
+    return ty?.startsWith("List:") ? $typed(value, ty) : value;
 }
 function am_contains(xs, x) { return $seq(xs).includes(x); }
 function am_join(xs, sep) { return $check(xs, "List", "join").join(sep); }
@@ -103,8 +110,76 @@ function $record(value) {
     Object.freeze(value.$writable);
     return Object.keys(value.$writable).length ? Object.seal(value) : Object.freeze(value);
 }
+// A member is interned by the declaring type. Equal-looking strings and
+// objects cannot substitute for a checked enum value at a JS boundary.
+const $enums = new Map(), $enumNames = new WeakMap();
+function $enumType(ty) {
+    if (!$enums.has(ty)) {
+        const members = Object.create(null);
+        for (const tag of ty.split(":")[2].split(".").filter(Boolean)) {
+            const value = Object.freeze({toString: () => tag, toJSON: () => tag});
+            $enumNames.set(value, ty);
+            members[tag] = value;
+        }
+        $enums.set(ty, Object.freeze(members));
+    }
+    return $enums.get(ty);
+}
+const $products = new Map();
+function $tuple(xs, ty, where = "tuple") {
+    if ($Typed.of(xs) === ty) return $Typed.enter(xs);
+    if (!$products.has(ty)) {
+        const parts = [];
+        let start = 1, depth = 0;
+        for (let i = 1; i < ty.length; i++) {
+            if (!depth && (ty[i] === "," || ty[i] === ")")) {
+                parts.push(ty.slice(start, i));
+                start = i + 1;
+            } else if (ty[i] === "(") depth++;
+            else if (ty[i] === ")") depth--;
+        }
+        $products.set(ty, parts);
+    }
+    const parts = $products.get(ty);
+    if (!Array.isArray(xs) || xs.length !== parts.length) am_fail(where + " expected tuple of length " + parts.length);
+    return $typed(parts.map((item, i) => $check(xs[i], item, where + "[" + i + "]")), ty);
+}
+function $wide(x, ty, where = "arithmetic") {
+    if (Number.isSafeInteger(x)) x = BigInt(x);
+    if (typeof x !== "bigint") am_fail(where + " expected " + ty);
+    if (ty === "i64" ? x < -9223372036854775808n || x > 9223372036854775807n
+                     : x < 0n || x > 18446744073709551615n) am_fail(ty + " overflow");
+    return x;
+}
+function $wideOp(op, ty, x, y) {
+    if ((op === "/" || op === "%") && y === 0n) am_fail(ty + " division by zero");
+    switch (op) {
+        case "==": return x === y;
+        case "!=": return x !== y;
+        case "<": return x < y;
+        case "<=": return x <= y;
+        case ">": return x > y;
+        case ">=": return x >= y;
+        case "+": return $wide(x + y, ty);
+        case "-": return $wide(x - y, ty);
+        case "*": return $wide(x * y, ty);
+        case "/": return $wide(x / y, ty);
+        case "%": return $wide(x % y, ty);
+        default: am_fail("unsupported wide integer operator");
+    }
+}
 function $check(x, ty, where) {
+    if (ty === "i64" || ty === "u64") return $wide(x, ty, where);
+    if (typeof x === "bigint" && ["Z","N","i8","u8","i16","u16","i32","u32"].includes(ty)) {
+        x = Number(x);
+        if (!Number.isSafeInteger(x)) am_fail("integer outside the safe range");
+    }
     if (ty.startsWith("List:")) return $snapshot(x, ty, where);
+    if (ty[0] === "(") return $tuple(x, ty, where);
+    if (ty.startsWith("Enum:")) {
+        if ($enumNames.get(x) !== ty) am_fail(where + " expected " + ty.split(":")[1]);
+        return x;
+    }
     switch (ty) {
         case "Any": return x;
         case "Number": if (typeof x === "number") return x; break;
@@ -225,12 +300,12 @@ class $Typed extends $Stamp {
     static enter(xs) { return xs.#inner ?? xs; }
     static freeze(xs) {
         if (xs.#left) return xs;
-        if ($nested(xs.#type)) for (const item of xs) $Typed.freeze(item);
+        if ($nested(xs.#type)) for (const item of xs) if ($Typed.of(item)) $Typed.freeze(item);
         xs.#left = true;
         return Object.freeze(xs);
     }
 }
-function $nested(ty) { return ty.startsWith("List:List:"); }
+function $nested(ty) { return ty.startsWith("List:List:") || ty[0] === "(" || ty.startsWith("List:("); }
 // Stamp an array this runtime built from checked elements.
 function $typed(xs, ty) {
     new $Typed(xs, ty);
@@ -297,6 +372,7 @@ function am_sorted(xs) {
 }
 function am_encode(value) {
     return JSON.stringify(value, (_, item) => {
+        if (typeof item === "bigint") return String(item);
         if (!item?.$type) return item;
         if ($Handle.is(item)) am_fail("use a snapshot to encode a collection");
         return Object.fromEntries(Object.keys(item).filter(k => k.startsWith("am_"))
@@ -309,9 +385,20 @@ function $prepare(types, args) {
 }
 // compete, verify and tune read JSON rows. Give each IntBuffer parameter a
 // fresh checked buffer, so a candidate never shares storage with the harness.
+// JSON domains can use decimal strings for values that JSON.parse would
+// round. Ordinary JS library calls still require bigint or a safe integer.
+function $probeInt(value, ty) {
+    if (typeof value !== "string") return value;
+    if (value.length > 20 || !/^(?:0|-?[1-9][0-9]*)$/.test(value)) am_fail("invalid " + ty + " decimal");
+    return BigInt(value);
+}
 function $probe(types, row) {
     return $prepare(types, row.map((value, i) => {
-        if (types[i] !== "IntBuffer" || !Array.isArray(value)) return value;
+        const ty = types[i];
+        if (ty === "i64" || ty === "u64") return $probeInt(value, ty);
+        if ((ty === "List:i64" || ty === "List:u64") && Array.isArray(value))
+            return value.map(x => $probeInt(x, ty.slice(5)));
+        if (ty !== "IntBuffer" || !Array.isArray(value)) return value;
         const buffer = $sys.newInts();
         value.forEach((x, j) => $sys.appendInt(buffer, $check(x, "Z", "argument " + (i + 1) + "[" + j + "]")));
         return buffer;
@@ -390,7 +477,10 @@ function $same(a, b) {
 }
 // Show buffer contents in a disagreement instead of an opaque handle.
 function $shown(args) {
-    return JSON.stringify(args, (_, value) => $Handle.is(value) && value.$type === "IntBuffer" ? $store(value) : value);
+    return JSON.stringify(args, (_, value) => {
+        if (typeof value === "bigint") return String(value);
+        return $Handle.is(value) && value.$type === "IntBuffer" ? $store(value) : value;
+    });
 }
 // The family object stays live so tuning can still change the candidate order.
 // Name the variant when it throws. Otherwise the error looks like the caller's.

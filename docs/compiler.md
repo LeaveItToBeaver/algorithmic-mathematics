@@ -78,10 +78,14 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 | `i8`, `u8` (`byte`) | −128 through 127, or 0 through 255 |
 | `i16`, `u16` | −32,768 through 32,767, or 0 through 65,535 |
 | `i32`, `u32` | −2,147,483,648 through 2,147,483,647, or 0 through 4,294,967,295 |
+| `i64` | −9,223,372,036,854,775,808 through 9,223,372,036,854,775,807 |
+| `u64` | 0 through 18,446,744,073,709,551,615 |
 | `number` (`f64`), `f32` | Finite binary64 or a value rounded to finite binary32 at each typed boundary |
 | `boolean` (`bool`), `string` | Boolean and text values |
 | `char` | A string containing exactly one Unicode scalar value |
-| `Array<T>` | Immutable snapshot of any scalar above or another typed array, as in `Array<Array<byte>>` |
+| `enum State { Ready, Done }` | Named set of distinct choices |
+| `(int, string)` | Immutable tuple with one integer and one string |
+| `Array<T>` | Immutable snapshot of scalars, enums, tuples or further typed arrays |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
 | `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
 | `Option<T>` | A function can return a value or indicate absence. Match both cases or forward it. |
@@ -91,7 +95,7 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 
 The compiler infers local types from initializers when possible. Unannotated parameters and returns are dynamic. A typed function returning a value must return on every path. Known type conflicts, invalid calls, immutable assignments and unknown names are compile errors. Checks that depend on a runtime value, including numeric ranges, can fail at runtime. For example, use `let ratio: number = 0;` if you plan to assign fractions. An integer literal by itself infers `int`.
 
-Integer literals and integer addition, subtraction, multiplication and remainder use checked safe-integer results. The dynamic path also checks these operations when both runtime operands are integers. Division, powers and floating-point operations use binary64 arithmetic on Node. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
+Ordinary integer literals and integer addition, subtraction, multiplication and remainder through 32 bits use checked safe-integer results. The dynamic path also checks these operations when both runtime operands are integers. Outside 64-bit integer expressions, division, powers and floating-point operations use binary64 arithmetic on Node. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
 
 The widths constrain values on Node and the standalone Linux SDK. A parameter, field, assignment, typed array element, payload or return checks its declared type. For example, with `let red: u8 = 255;` the expression `red + 1` produces the `int` value 256, and `red += 1;` fails the write. Values never wrap or clamp. The Node `check` command also detects some constant range errors. Dynamic inputs still go through the runtime guards.
 
@@ -102,6 +106,77 @@ Use double quotes for `char`. Both `"é"` and `"🦫"` fit. A letter followed by
 Record fields are read-only unless declared with `let`, as in `record Cursor(let index: uint);`. A write to `cursor.index` checks the field type, including compound assignments such as `cursor.index += 1`. Slices of strings and typed arrays retain their types. Collections and records can be shared. A fixed binding or read-only field can still hold a mutable array. Node builds rely on the JS garbage collector. The standalone Linux runtime uses reference counting and packed integer storage. The separate Rust emitter supports a smaller subset. AMLang currently lacks an ownership or lifetime checker, concurrency guarantees and a sandbox. Run only code you trust.
 
 Contracts use `requires(condition)` and `ensures(condition)` after the signature. The latter can read `result`. Multiple clauses are checked in declaration order. Contracts can only make [the calls allowed in algorithms](adaptive.md#define-the-domain). A successful runtime check covers the actual call only.
+
+### Exact 64-bit integers
+
+Use `i64` or `u64` for counters, offsets and timestamps. A literal can carry a suffix or take its width from the declared destination. Give the first operand a width when an intermediate result would exceed the safe-integer range.
+
+```am
+function main() {
+    const start: u64 = 9007199254740992;
+    let tick = start + 1;
+    tick += 1;
+    assert(tick == 9007199254740994u64);
+    assert(-9i64 / 2 == -4);
+    assert(-9i64 % 2 == -1);
+    print(tick);
+}
+```
+
+- The compiler checks the decimal digits of wide literals before conversion. Unsuffixed arithmetic between ordinary integers keeps its usual safe-integer limits.
+- With a wide operand, `+`, `-`, `*`, `/` and `%` check every result in that width. Division truncates toward zero. The remainder follows the dividend's sign. Division by zero, remainder by zero, and the quotient of the signed minimum and −1 fail. Unary minus is available for `i64`.
+- Arithmetic and comparisons can promote an ordinary integer to the other operand's width after checking its range. To mix `i64` and `u64`, first bind one operand to a common type. Conversions to narrower integer types, including `int` and `uint`, check the range. Floating-point arithmetic and powers require a separate conversion through the safe range.
+- `text` and `print` show decimal digits. `encode` writes 64-bit values as JSON strings to preserve precision. See [the Node library boundary](targets.md#node) and [verification domains](adaptive.md#checking-wide-integers).
+
+### Enums and tuples
+
+Use an enum for a closed set of choices. A tuple combines a fixed number of immutable values with independent types. The [replay example](../examples/replay.am) records a tick and an action together.
+
+```am
+enum Direction { Left, Right }
+
+function move(p: (int, int), direction: Direction): (int, int) {
+    const (x, y) = p;
+    match (direction) {
+        Direction.Left  { return (x - 1, y); }
+        Direction.Right { return (x + 1, y); }
+    }
+}
+
+function main() {
+    const next = move((0, 3), Direction.Right);
+    assert(next == (1, 3));
+    print(next[0]);
+}
+```
+
+- Enum members have no payloads. Use `Action.Jump` or an imported name such as `Controls.Action.Jump`. Distinct declarations remain distinct even when they use the same tags. A `match` evaluates its subject once and requires each tag exactly once. Export the enum alongside functions that expose it.
+- A tuple has at least two items. Items may be scalars, enum members, typed snapshots or other tuples. Bind an array to its concrete type before putting it into a tuple. Index a tuple with a zero-based integer literal. The compiler rejects invalid indexes, mismatched shapes and attempts to change a tuple.
+- `const (x, y) = point();` evaluates `point` once. A `let` declaration makes the unpacked bindings writable. Changing them leaves the tuple intact. Tuples of the same type compare by contents, including nested snapshots.
+- `Array<(u64, Action)>`, `Option<(int, char)>` and `Result<Action, string>` are valid. Enum values encode as their member names and tuples as JSON arrays.
+
+### Generic functions
+
+An ordinary function can declare one or more type parameters. The compiler checks the body with abstract types, infers or reads concrete arguments at each call, and compiles one instance per distinct signature. A recursive call reuses an existing instance. Resolution uses the declaring module's imports and private functions.
+
+```am
+import std.Arrays
+
+function swap<A, B>(p: (A, B)): (B, A) { return (p[1], p[0]); }
+
+function main() {
+    const pair = swap((42, "score"));
+    assert(pair[0] == "score");
+    match (Arrays.first<u64>([])) {
+        Some(tick) { print(tick); }
+        None { print("empty"); }
+    }
+}
+```
+
+Inference follows parameter types through arrays and tuples. Repeated occurrences of a type parameter must agree. Use explicit type arguments for empty arrays, ambiguous calls or checked narrowing. For example, `Arrays.first<byte>([255])` succeeds, and the same call with 256 fails a range check.
+
+Arguments may be scalars, enum types, tuples and typed arrays. A generic body must work without assuming an arithmetic capability for an unknown type. The implementation supports ordinary functions, including `Option` and `Result` returns. User-defined generic records, constraints, generic algorithms and generic entry points remain future work. To bound expanding recursion, a compilation allows up to 512 instances and limits the size of an individual specialization key.
 
 ### Handling a failure
 
@@ -128,7 +203,7 @@ function main(): void {
 }
 ```
 
-- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. Both payloads must be scalars or typed arrays. Ordinary numeric conversions and runtime range checks apply.
+- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. Both payloads must be scalars, enum members, tuples or typed arrays. Ordinary numeric conversions and runtime range checks apply.
 - `match` evaluates a direct call once. Each arm binds one read-only payload in its own scope. Both arms are required exactly once in either order. You can choose an empty arm to explicitly discard that outcome. Both must return for the statement to guarantee a return.
 - The type is restricted to ordinary non-entry function returns. You cannot assign it to a variable, pass it to another call, erase it through `Any`, or use it in an algorithm or an `ensures` clause. Handle the result first. Plain records named `Result` remain valid. The statement keyword `match` and the return constructors `Ok` and `Err` have special meaning in these positions.
 - A result represents an expected failure. Contract violations, failed checks and `fail` still stop the program. See [host behavior](targets.md#node) and the [standard library](../std/README.md).
@@ -151,7 +226,7 @@ function main() {
 }
 ```
 
-`match` evaluates the call once. Both arms are required, in either order. `None` takes no parentheses or binding. `Some(false)` and `Some(0)` carry values. Like `Result`, `Option` is restricted to ordinary non-entry function returns with scalar or typed-array payloads. A caller can also forward a call with the same return type. You cannot hide an unhandled call in `Any`. A plain record named `Option` remains legal.
+`match` evaluates the call once. Both arms are required, in either order. `None` takes no parentheses or binding. `Some(false)` and `Some(0)` carry values. Like `Result`, `Option` is restricted to ordinary non-entry function returns with scalar, enum, tuple or typed-array payloads. A caller can also forward a call with the same return type. You cannot hide an unhandled call in `Any`. A plain record named `Option` remains legal.
 
 ### Sharing and lifetime
 
@@ -258,6 +333,10 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Public modules and host primitives | [std](../std/README.md), [system.cjs](../runtime/node/system.cjs), [system.hpp](../runtime/linux/system.hpp), [collections.hpp](../runtime/linux/collections.hpp), [process.hpp](../runtime/linux/process.hpp) |
 | Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
 | Operator precedence, calls and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
+| Enum declarations and exhaustive matching | [Enums.am](../compiler/frontend/Enums.am) |
+| Tuple types, literals and destructuring | [Tuples.am](../compiler/frontend/Tuples.am) |
+| Type parameters, inference and specialization | [Generics.am](../compiler/frontend/Generics.am) |
+| Exact 64-bit literals and operators | [Wide.am](../compiler/frontend/Wide.am) |
 | Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |
 | Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
 | Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |

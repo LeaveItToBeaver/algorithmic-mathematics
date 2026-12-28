@@ -448,6 +448,51 @@ test("library checks widths, floats and Unicode, and unwraps Option safely", () 
     assert.throws(() => lib.data([[256]]),/expected u8/);
 }));
 
+test("libraries validate enum identity, nested tuple snapshots and exact wide inputs", () => fixture(
+    `export Kind, Other, checkpoint, state, increment, signed
+    enum Kind{Walk,Jump}
+    enum Other{Walk,Jump}
+    function increment(t:u64):u64{return t+1;}
+    function signed(n:i64):i64{return n;}
+    function checkpoint(t:u64,k:Kind):(u64,Kind){return (t,k);}
+    function state(p:(Kind,Array<(u64,char)>)):Option<(Kind,Array<(u64,char)>)>{return Some(p);}`,
+    (file,dir) => {
+        const dest = path.join(dir,"lib.cjs");
+        ok(node(cli,"library",file,dest));
+        const lib = require(dest);
+        assert.equal(lib.increment(9007199254740992n),9007199254740993n);
+        assert.equal(lib.increment(23),24n);
+        assert.equal(lib.signed(-(1n<<63n)),-(1n<<63n));
+        assert.throws(()=>lib.signed(1n<<63n),/i64 overflow/);
+        assert.throws(()=>lib.increment((1n<<64n)-1n),/u64 overflow/);
+        for (const invalid of [-1n,2**53,1.5,NaN,"5",null]) {
+            assert.throws(()=>lib.increment(invalid),/u64/);
+        }
+        const k = lib.Kind.Walk;
+        assert.ok(Object.isFrozen(lib.Kind) && Object.isFrozen(k));
+        assert.equal(lib.checkpoint(0,k)[1],k);
+        for (const fake of ["Walk", {Walk:true}, lib.Other.Walk, {...k}]) {
+            assert.throws(()=>lib.checkpoint(0,fake),/expected Kind/);
+        }
+        const input = [k,[[18446744073709551615n,"歩"]]];
+        const saved = lib.state(input);
+        input[1][0][0] = 0;
+        assert.equal(saved[1][0][0],18446744073709551615n);
+        assert.ok([saved,saved[1],saved[1][0]].every(Object.isFrozen));
+        assert.equal(lib.state(saved),saved);
+        assert.throws(()=>lib.state([k]),/tuple of length 2/);
+        assert.throws(()=>lib.state([k,[[5,"ab"]]]),/expected char/);
+        assert.throws(()=>lib.state([k,[[2**53,"a"]]]),/expected u64/);
+    }));
+
+test("generic instantiation checks the original body and preserves argument order", () => fixture(
+    `function flip<A,B>(x:A,y:B):(B,A){return (y,x);}
+    function side(n:int):int{print(n);return n;}
+    function main(){const t=flip(side(1),side(2));print(encode(t));}`, file => {
+        assert.equal(ok(node(cli,"run",file)),"1\n2\n[2,1]");
+        assert.equal(compile(file),compile(file,seedOutput));
+    }));
+
 test("known constants respect bounded integer limits and binary32 rounding", () => fixture(
     "function main(){const x:f32=16777217;const tooLarge:i16=x-16744448;}", file => {
         rejects(node(cli,"check",file),/tooLarge expected i16, got 32768/);
@@ -488,6 +533,40 @@ test("adaptive algorithms compare bounded array results", () => fixture(
     variant opposite when(true){return [n,255-xs[0]];}
     function main(){print(mirror([0], 255));}`, file => {
         rejects(node(cli,"run",file),/disagree/);
+    }));
+
+test("wide algorithm domains preserve adjacent ticks, exact answers and counterexamples", () => temporary(dir => {
+    const file=example("replay.am");
+    const verified=JSON.parse(ok(node(cli,"verify",file,"middleTick",example("replay.domains.json"))));
+    assert.deepEqual([verified.cases,verified.excluded,verified.variants[0].eligible,verified.ok],[36,15,21,true]);
+    const run=JSON.parse(ok(node(cli,"compete",file,"middleTick")));
+    assert.equal(run.ok,true);
+    assert.ok(run.variants[0].eligible>0 && run.excluded>0);
+    const bad=path.join(dir,"miss.am"), data=path.join(dir,"inputs.json");
+    fs.writeFileSync(bad,`algorithm f(xs:Array<i64>):Array<i64>{return xs;}
+        variant miss when(len(xs)>0 && xs[0] >= 9007199254740993i64){return [xs[0]-1];}
+        function main(){print(f([9007199254740993i64]));}`);
+    rejects(node(cli,"run",bad),/disagrees with reference on .*9007199254740993/);
+    fs.writeFileSync(data,'[[["9007199254740993","7"]]]');
+    const result=node(cli,"verify",bad,"f",data);
+    assert.equal(result.status,1);
+    const failure=JSON.parse(result.stdout).variants[0].counterexample;
+    assert.deepEqual(failure.args,[["9007199254740993"]]);
+    assert.deepEqual(failure.expected,["9007199254740993"]);
+    assert.deepEqual(failure.actual,["9007199254740992"]);
+    assert.deepEqual(failure.missing,failure.expected);
+    assert.deepEqual(failure.unexpected,failure.actual);
+    for (const [value,message] of [
+        ["9007199254740992",/expected u64/], ['"1e3"',/invalid u64 decimal/],
+        ['"18446744073709551616"',/u64 overflow/], ['"-1"',/u64 overflow/]
+    ]) {
+        fs.writeFileSync(data,"[[0],["+value+"]]");
+        rejects(node(cli,"verify",file,"middleTick",data),message);
+    }
+}));
+test("generic scalar specialization also runs on the optional Rust target", () => fixture(
+    "function id<T>(x:T):T{return x;} function main(){print(id(42));}", (file,dir) => {
+        assert.equal(ok(nativeProgram(file,dir)),"42");
     }));
 
 test("generated and finite input sets are distinct", () => {
