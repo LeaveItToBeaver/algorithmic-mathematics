@@ -48,8 +48,12 @@ struct Temp {
 int main(int argc,char** argv) try {
     auto home=fs::read_symlink("/proc/self/exe").parent_path();
     string command=argc>1 ? argv[1] : "--help";
+    if ((command=="--version" || command=="version") && argc==2) {
+        cout<<"AMLang "<<AMLANG_VERSION<<'\n';
+        return 0;
+    }
     if (command=="--help" || command=="help") {
-        cout<<"AMLang / Linux x86-64\nam build source.am output\nam run source.am [args...]\n"
+        cout<<"AMLang / Linux x86-64\nam --version\nam build source.am output\nam run source.am [args...]\n"
               "am check source.am [--strict]\nam test source.am\nam ir source.am\nam loops source.am\n"
               "am rebuild compiler/compiler.am new-amc\n";
         return 0;

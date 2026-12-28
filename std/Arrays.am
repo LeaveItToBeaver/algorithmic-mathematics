@@ -1,5 +1,5 @@
 module Arrays
-export strings, appendString, toStrings, ints, filled, appendInt, intAt, setInt, swap, toInts, chunks, range, reversed, at, first, last
+export strings, appendString, toStrings, drainStrings, ints, filled, appendInt, intAt, setInt, swap, toInts, drainInts, chunks, range, reversed, at, first, last
 
 // Typed snapshots can report an absent element without a sentinel.
 function at<T>(items: Array<T>, index: uint): Option<T> {
@@ -16,7 +16,8 @@ function last<T>(items: Array<T>): Option<T> {
 // Builders are mutable. A finished snapshot is independent of later appends.
 function strings(): StringBuffer { return sys.newStrings(); }
 function appendString(b: StringBuffer, value: string): void { sys.appendString(b, value); }
-function toStrings(b: StringBuffer): Array<string> { return sys.strings(b); }
+function toStrings(b: StringBuffer): Array<string> { return sys.strings(b, false); }
+function drainStrings(b: StringBuffer): Array<string> { return sys.strings(b, true); }
 function ints(): IntBuffer { return sys.newInts(); }
 // Count with a separate integer. A loop that appends to the buffer whose
 // length it tests runs on the checked path on Linux x86-64.
@@ -39,7 +40,9 @@ function swap(b: IntBuffer, i: uint, j: uint): void {
     b[i] = b[j];
     b[j] = saved;
 }
-function toInts(b: IntBuffer): Array<int> { return sys.ints(b); }
+function toInts(b: IntBuffer): Array<int> { return sys.ints(b, false); }
+// Move the contents into a snapshot. Every alias sees the same empty buffer.
+function drainInts(b: IntBuffer): Array<int> { return sys.ints(b, true); }
 // Split a flat snapshot into consecutive rows of one width, such as pairs.
 function chunks(values: Array<int>, width: uint): Array<Array<int>>
     requires(width > 0)
@@ -54,7 +57,7 @@ function range(start: int, end: int): Array<int> {
         appendInt(items, i);
         i += 1;
     }
-    return toInts(items);
+    return drainInts(items);
 }
 function reversed(items: Array<int>): Array<int> {
     const result = ints();
@@ -63,5 +66,5 @@ function reversed(items: Array<int>): Array<int> {
         i -= 1;
         appendInt(result, items[i]);
     }
-    return toInts(result);
+    return drainInts(result);
 }

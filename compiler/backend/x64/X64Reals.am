@@ -19,7 +19,12 @@ function xLoopReal(c, plan, e, slow) {
     } else if (e.kind == "literal" || e.kind == "constant") { xRealLiteral(c, op); }
     else if (e.kind == "check") {
         xLoopReal(c, plan, e.args[0], slow);
-        if (e.ty == "R" && e.args[0].ty != "R") { xCheckFinite(c, slow); }
+        if (e.ty == "f32") {
+            // Round once at the assignment boundary, including subnormals
+            // and signed zero. Overflow and NaN resume before the write.
+            push(c.lines, "f20f5ac0f30f5ac0"); // cvtsd2ss xmm0,xmm0 / cvtss2sd xmm0,xmm0
+            xCheckFinite(c, slow);
+        } else if (e.ty == "R" && e.args[0].ty != "R") { xCheckFinite(c, slow); }
     } else if (e.kind == "unary") {
         xLoopReal(c, plan, e.args[0], slow);
         push(c.lines, "66480f7ec0480fbaf83f66480f6ec0"); // movq rax,xmm0 / btc rax,63 / movq xmm0,rax
@@ -83,7 +88,7 @@ function xRealLiteral(c, value) {
 function xRealPair(c, plan, args, slow) {
     xLoopReal(c, plan, args[0], slow);
     const rhs = args[1];
-    if (loopNamed(rhs) && !integer(rhs.ty) && !loopCell(plan, rhs)) { xGetRealRight(c, plan, loopOwner(rhs)); return 0; }
+    if (loopNamed(rhs) && !integral(rhs.ty) && !loopCell(plan, rhs)) { xGetRealRight(c, plan, loopOwner(rhs)); return 0; }
     push(c.lines, "4883ec08f20f110424"); // sub rsp,8 / movsd [rsp],xmm0
     xLoopReal(c, plan, rhs, slow);
     push(c.lines, "660f28c8f20f1004244883c408"); // movapd xmm1,xmm0 / movsd xmm0,[rsp] / add rsp,8

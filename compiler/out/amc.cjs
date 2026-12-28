@@ -13,13 +13,13 @@ function $run(main) {
 // console.log shows negative zero as -0, unlike text and the Linux target.
 function am_print(value) {
     if (typeof value === "bigint" || $enumNames.has(value)) return console.log(String(value));
-    if ($Typed.of(value)?.startsWith("(")) return console.log(am_encode(value));
+    if ($Typed.of(value)?.startsWith("(") || $isDataRecord(value)) return console.log(am_encode(value));
     console.log(value === 0 ? 0 : value);
 }
 function am_read(path) { return $fs.readFileSync(path, "utf8"); }
 function am_arg(i) { return process.argv[2 + i] ?? ""; }
 function am_text(value) {
-    if ($Typed.of(value)?.startsWith("(")) return am_encode(value);
+    if ($Typed.of(value)?.startsWith("(") || $isDataRecord(value)) return am_encode(value);
     return String(value);
 }
 function am_quote(value) { return JSON.stringify(value); }
@@ -45,7 +45,10 @@ function am_slice(xs, start, end) {
     // The elements of a typed snapshot were checked when it was made.
     return ty?.startsWith("List:") ? $typed(value, ty) : value;
 }
-function am_contains(xs, x) { return $seq(xs).includes(x); }
+function am_contains(xs, x) {
+    if (Array.isArray(xs) && ($enumNames.has(x) || $isDataRecord(x))) return xs.some(y => $same(x, y));
+    return $seq(xs).includes(x);
+}
 function am_join(xs, sep) { return $check(xs, "List", "join").join(sep); }
 function am_sqrt(x) { return Math.sqrt(x); }
 function am_abs(x) { return Math.abs(x); }
@@ -105,21 +108,40 @@ function $uint(value, where) {
 // A type tag alone does not establish the origin of a record or collection
 // passed into a compiled library by JavaScript.
 const $records = new WeakSet();
+// Immutable generic records expose their actual field names. The hidden
+// brand is checked by this library, including inside arrays and tuples.
+// Retain the exact snapshot even when the public boundary normally uses a
+// frozen copy for large arrays. A record or slice may itself leave the library.
+function $retain(value) { return $Typed.of(value) ? $Typed.freeze(value) : value; }
+function $isDataRecord(x) { return $records.has(x) && x.$type.startsWith("Rec:"); }
+function $dataRecord(ty, fields) {
+    Object.defineProperties(fields, {$type:{value:ty}, $writable:{value:{}}});
+    return $record(fields);
+}
 function $record(value) {
     $records.add(value);
     Object.freeze(value.$writable);
     return Object.keys(value.$writable).length ? Object.seal(value) : Object.freeze(value);
 }
-// A member is interned by the declaring type. Equal-looking strings and
-// objects cannot substitute for a checked enum value at a JS boundary.
-const $enums = new Map(), $enumNames = new WeakMap();
-function $enumType(ty) {
-    if (!$enums.has(ty)) {
+// Only this library can create enum values. Intern nullary members and
+// validate every factory call, including calls made directly by JavaScript.
+const $enums = new Map(), $enumNames = new WeakMap(), $payloads = new WeakMap();
+function $enumType(ty, fields) {
+    if (fields) {
         const members = Object.create(null);
-        for (const tag of ty.split(":")[2].split(".").filter(Boolean)) {
-            const value = Object.freeze({toString: () => tag, toJSON: () => tag});
-            $enumNames.set(value, ty);
-            members[tag] = value;
+        for (const [tag, shape] of fields) {
+            const brand = value => {
+                $enumNames.set(value, ty);
+                return Object.freeze(value);
+            };
+            members[tag] = shape === "Unit"
+                ? brand({tag, toString: () => tag, toJSON: () => tag})
+                : (...args) => {
+                    const values = $Typed.freeze($tuple(args, shape, tag));
+                    const value = {tag, values:$present(values), toString: () => am_encode(value)};
+                    $payloads.set(value, values);
+                    return brand(value);
+                };
         }
         $enums.set(ty, Object.freeze(members));
     }
@@ -160,6 +182,9 @@ function $wideOp(op, ty, x, y) {
         case "<=": return x <= y;
         case ">": return x > y;
         case ">=": return x >= y;
+        case "abs": return x < 0n ? $wide(-x, ty) : x;
+        case "min": return x < y ? x : y;
+        case "max": return x > y ? x : y;
         case "+": return $wide(x + y, ty);
         case "-": return $wide(x - y, ty);
         case "*": return $wide(x * y, ty);
@@ -169,6 +194,7 @@ function $wideOp(op, ty, x, y) {
     }
 }
 function $check(x, ty, where) {
+    if (x !== null && typeof x === "object") x = $publicRecords.get(x) ?? x;
     if (ty === "i64" || ty === "u64") return $wide(x, ty, where);
     if (typeof x === "bigint" && ["Z","N","i8","u8","i16","u16","i32","u32"].includes(ty)) {
         x = Number(x);
@@ -217,6 +243,10 @@ function $check(x, ty, where) {
 }
 function $contract(ok, message) { if (ok !== true) am_fail(message); }
 function $get(obj, key) {
+    if ($isDataRecord(obj)) {
+        if (!Object.hasOwn(obj, key)) am_fail("unknown field " + key);
+        return obj[key];
+    }
     if (obj == null || !Object.hasOwn(obj, "am_" + key)) am_fail("unknown field " + key);
     return obj["am_" + key];
 }
@@ -373,7 +403,7 @@ function am_sorted(xs) {
 function am_encode(value) {
     return JSON.stringify(value, (_, item) => {
         if (typeof item === "bigint") return String(item);
-        if (!item?.$type) return item;
+        if (!item?.$type || $isDataRecord(item)) return item;
         if ($Handle.is(item)) am_fail("use a snapshot to encode a collection");
         return Object.fromEntries(Object.keys(item).filter(k => k.startsWith("am_"))
             .map(k => [k.slice(3), item[k]]));
@@ -406,19 +436,42 @@ function $probe(types, row) {
 }
 // Expose public records as ordinary frozen JS data. Only this instance of
 // the compiled library can unwrap its own record for a subsequent call.
-const $publicRecords = new WeakMap();
+const $publicRecords = new WeakMap(), $publicViews = new WeakMap();
+function $present(value) {
+    if (value === null || typeof value !== "object") return value;
+    if ($publicViews.has(value)) return $publicViews.get(value);
+    const ty = $Typed.of(value);
+    let view;
+    if (ty) {
+        // Numeric snapshots stay on the existing constant-time return path.
+        if (/^List:(Z|N|R|String|Bool|char|f32|[iu](8|16|32|64))$/.test(ty)) return $leave(value);
+        for (let i=0; i<value.length; i++) {
+            const child = $present(value[i]);
+            if (child !== value[i]) {
+                if (!view) view = value.slice();
+                view[i] = child;
+            }
+        }
+        if (!view) return $leave(value);
+    } else if ($records.has(value) && !$Handle.is(value)) {
+        const data = $isDataRecord(value);
+        view = Object.fromEntries(Object.keys(value)
+            .filter(k => data || k.startsWith("am_")).map(k => [data ? k : k.slice(3), $present(value[k])]));
+    } else return $leave(value);
+    Object.freeze(view);
+    $publicRecords.set(view, value);
+    $publicViews.set(value, view);
+    return view;
+}
 function $external(fn, types, returnsRecord = false) {
     return (...args) => {
         const inputs = args.map(item => $publicRecords.get(item) ?? item);
         const result = fn(...$prepare(types, inputs));
-        if (!returnsRecord) return $leave(result);
-        if (returnsRecord === "option") return result[0] ? $leave(result[1]) : null;
+        if (returnsRecord === "option") return result[0] ? $present(result[1]) : null;
         if (returnsRecord === "result") return Object.freeze(result[0]
-            ? {ok:true, value:$leave(result[1])} : {ok:false, error:$leave(result[1])});
-        const view = Object.freeze(Object.fromEntries(Object.keys(result)
-            .filter(key => key.startsWith("am_")).map(key => [key.slice(3), $leave(result[key])])));
-        $publicRecords.set(view, result);
-        return view;
+            ? {ok:true, value:$present(result[1])} : {ok:false, error:$present(result[1])});
+        if (returnsRecord || $Typed.of(result) || $isDataRecord(result)) return $present(result);
+        return $leave(result);
     };
 }
 
@@ -468,6 +521,12 @@ function $firstIndex(xs, key) {
 // elements at every depth. Identity alone would reject an equal fresh array.
 function $same(a, b) {
     if (a === b) return true;
+    if ($enumNames.has(a)) {
+        return $enumNames.get(a) === $enumNames.get(b) && a.tag === b.tag && $same($payloads.get(a), $payloads.get(b));
+    }
+    if ($isDataRecord(a)) {
+        return $isDataRecord(b) && a.$type === b.$type && Object.keys(a).every(k => $same(a[k], b[k]));
+    }
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
         const x = a[i], y = b[i];
@@ -663,16 +722,22 @@ const $sys = {
 };
 
 // Opaque handles carry no user-accessible mutable fields. The storage is a
-// private field that only this runtime can read. Only a typed immutable copy
-// crosses into array operations and adaptive algorithms.
-class $Handle {
+// private field on a plain object. In particular, a public handle must not
+// expose the storage accessor via its prototype's constructor.
+class $Handle extends $Stamp {
     #storage;
     constructor(type, storage) {
-        this.$type = type;
-        this.$writable = {};
+        super({$type:type, $writable:{}});
         this.#storage = storage;
     }
     static storage(handle) { return handle.#storage; }
+    static snapshot(handle, ty, drain) {
+        const data = handle.#storage;
+        if (!drain) return $snapshot(data, ty);
+        // All aliases keep the handle. Only the old backing store leaves.
+        handle.#storage = [];
+        return $typed(data, ty);
+    }
     static is(value) { return value !== null && typeof value === "object" && #storage in value; }
 }
 const $handle = (type, storage) => $record(new $Handle(type, storage));
@@ -697,12 +762,12 @@ Object.assign($sys, {
     setValues: s => $strings([...$store(s)].sort()),
     newStrings: () => $handle("StringBuffer", []),
     appendString(b, v) { $store(b).push(v); },
-    strings: b => $strings($store(b)),
+    strings: (b, drain) => $Handle.snapshot(b, "List:String", drain),
     newInts: () => $handle("IntBuffer", []),
     appendInt(b, v) { $store(b).push(v); },
     intAt: (b, i) => $word($store(b), i),
     setInt(b, i, v) { $setWord($store(b), i, v); },
-    ints: b => $snapshot($store(b), "List:Z"),
+    ints: (b, drain) => $Handle.snapshot(b, "List:Z", drain),
     // std.Arrays checks the width. Each row is its own immutable snapshot of
     // elements that were checked when the integer snapshot was made.
     chunks(values, width) {
@@ -804,33 +869,34 @@ return ((((v_c>="a")&&(v_c<="z"))||((v_c>="A")&&(v_c<="Z")))||(v_c==="_"));
 }
 }
 
-function am_closesArray(v_tokens){
+function am_closesAnnotation(v_tokens){
 {
-let v_i = $int((am_len(v_tokens)-1));
-if ((v_i<2)) {
-return false;
-}
-if (($get($at(v_tokens,v_i),"raw")===">")) {
-return true;
-}
-if (($get($at(v_tokens,v_i),"raw")===")")) {
+let v_i = am_len(v_tokens);
 let v_depth = 1;
-while (((v_i>0)&&(v_depth>0))) {
-v_i = $int((v_i-1));
-if (($get($at(v_tokens,v_i),"raw")===")")) {
+while ((v_i>0)) {
+v_i = $uint($int((v_i-1)),"i");
+const v_token = $get($at(v_tokens,v_i),"raw");
+if ((v_token===">")) {
 v_depth = $int((v_depth+1));
 }
-if (($get($at(v_tokens,v_i),"raw")==="(")) {
+else {
+if ((v_token==="<")) {
 v_depth = $int((v_depth-1));
+if ((v_depth===0)) {
+if (((v_i>=4)&&($get($at(v_tokens,$int((v_i-2))),"raw")==="."))) {
+v_i = $uint($int((v_i-2)),"i");
 }
+return ((v_i>=2)&&($get($at(v_tokens,$int((v_i-2))),"raw")===":"));
 }
 }
 else {
-if (($get($at(v_tokens,$int((v_i-1))),"raw")===".")) {
-v_i = $int((v_i-2));
+if (am_contains(am_list(";","=","{","}"),v_token)) {
+return false;
 }
 }
-return (((v_i>=2)&&($get($at(v_tokens,$int((v_i-1))),"raw")==="<"))&&am_contains(am_list("Array","List"),$get($at(v_tokens,$int((v_i-2))),"raw")));
+}
+}
+return false;
 }
 }
 
@@ -935,7 +1001,7 @@ v_emit = false;
 v_i = $int((v_i+2));
 }
 else {
-if (((v_pair===">=")&&am_closesArray(v_tokens))) {
+if (((v_pair===">=")&&am_closesAnnotation(v_tokens))) {
 am_push(v_tokens,am_Token(">",$uint(v_start,"Token.offset")));
 v_emit = false;
 }
@@ -1116,12 +1182,12 @@ am_builtin(v_defs,"sys.setRemove",am_list("StringSet","String"),"Bool");
 am_builtin(v_defs,"sys.setValues",am_list("StringSet"),"List:String");
 am_builtin(v_defs,"sys.newStrings",am_list(),"StringBuffer");
 am_builtin(v_defs,"sys.appendString",am_list("StringBuffer","String"),"Unit");
-am_builtin(v_defs,"sys.strings",am_list("StringBuffer"),"List:String");
+am_builtin(v_defs,"sys.strings",am_list("StringBuffer","Bool"),"List:String");
 am_builtin(v_defs,"sys.newInts",am_list(),"IntBuffer");
 am_builtin(v_defs,"sys.appendInt",am_list("IntBuffer","Z"),"Unit");
 am_builtin(v_defs,"sys.intAt",am_list("IntBuffer","N"),"Z");
 am_builtin(v_defs,"sys.setInt",am_list("IntBuffer","N","Z"),"Unit");
-am_builtin(v_defs,"sys.ints",am_list("IntBuffer"),"List:Z");
+am_builtin(v_defs,"sys.ints",am_list("IntBuffer","Bool"),"List:Z");
 am_builtin(v_defs,"sys.chunks",am_list("List:Z","N"),"List:List:Z");
 }
 }
@@ -1237,11 +1303,18 @@ return $check(v_ty,"String","return");
 
 function am_typeName(v_ty){
 {
+if ((v_ty==="$R")) {
+return "R";
+}
 if ((am_slice(v_ty,0,1)==="?")) {
 return $check(am_slice(v_ty,1,am_len(v_ty)),"String","return");
 }
 if (am_enumType(v_ty)) {
 return am_enumName(v_ty);
+}
+if (am_instanceType(v_ty)) {
+const v_args = am_typeName(am_recordArguments(v_ty));
+return (((am_recordOrigin(v_ty)+"<")+am_slice(v_args,1,$int(((v_args).length-1))))+">");
 }
 if (am_tupleType(v_ty)) {
 const v_fields = am_tupleItems(v_ty);
@@ -1294,8 +1367,7 @@ return "Any";
 }
 const v_ty = am_readType(v_p);
 if (($check($get(v_p,"checking"),"Bool","&&")&&(!am_primitive(v_ty)))) {
-const v_def = am_find($get(v_p,"defs"),v_ty);
-if (((v_def===false)||($get(v_def,"kind")!=="struct"))) {
+if ((am_find($get($get(v_p,"work"),"ordinary"),v_ty)===false)) {
 am_error(v_p,("unknown type "+v_ty));
 }
 }
@@ -1316,14 +1388,24 @@ const v_variable = am_find($get(v_p,"vars"),v_ty);
 if ((v_variable!==false)) {
 return $check($get(v_variable,"ty"),"String","return");
 }
+const v_raw = v_ty;
 v_ty = am_canonical(v_ty);
 if (((v_ty==="List")&&am_eat(v_p,"<"))) {
 return ("List:"+am_arrayItem(v_p));
 }
-if ((!am_primitive(v_ty))) {
-const v_def = am_find($get(v_p,"defs"),v_ty);
+if (((!am_primitive(v_ty))||(v_raw==="R"))) {
+const v_def = am_find($get(v_p,"defs"),v_raw);
+if (((v_def!==false)&&($get(v_def,"kind")==="recordTemplate"))) {
+return am_recordAnnotation(v_p,v_ty,v_def);
+}
+if ((((!$check($get(v_p,"checking"),"Bool","!"))&&(v_def===false))&&(am_peek(v_p)==="<"))) {
+return am_recordAnnotation(v_p,v_ty,v_def);
+}
 if (((v_def!==false)&&(($get(v_def,"kind")==="struct")||($get(v_def,"kind")==="enum")))) {
 return $check($get(v_def,"ty"),"String","return");
+}
+if (($check($get(v_p,"checking"),"Bool","&&")&&(v_raw!=="R"))) {
+am_error(v_p,("unknown type "+v_raw));
 }
 }
 return v_ty;
@@ -1332,15 +1414,15 @@ return v_ty;
 
 function am_dataValue(v_ty){
 {
-return (((((am_slice(v_ty,0,1)==="?")||am_scalarType(v_ty))||am_typedList(v_ty))||am_enumType(v_ty))||am_tupleType(v_ty));
+return ((((((am_slice(v_ty,0,1)==="?")||am_scalarType(v_ty))||am_typedList(v_ty))||am_enumType(v_ty))||am_tupleType(v_ty))||am_instanceType(v_ty));
 }
 }
 
 function am_dataType(v_p,v_where){
 {
 const v_ty = am_readType(v_p);
-if ((!am_dataValue(v_ty))) {
-am_error(v_p,$dynamic("+",v_where," expected a scalar or typed array element, enum or tuple"));
+if ((!am_dataArgument(v_p,v_ty))) {
+am_error(v_p,$dynamic("+",v_where," expected a scalar or typed array element, enum, tuple or data record"));
 }
 return v_ty;
 }
@@ -1351,15 +1433,6 @@ function am_arrayItem(v_p){
 const v_item = am_dataType(v_p,"Array");
 am_expect(v_p,">");
 return v_item;
-}
-}
-
-function am_runtimeType(v_p,v_ty){
-{
-if ((am_primitive(v_ty)||am_contains(v_ty,"$"))) {
-return $check(v_ty,"String","return");
-}
-return $check($dynamic("+",$get(v_p,"prefix"),v_ty),"String","return");
 }
 }
 
@@ -1397,7 +1470,7 @@ am_error(v_p,"cannot infer a generic value from Any");
 if (((((($check($get(v_p,"checking"),"Bool","&&")&&($get(v_value,"ty")!=="Any"))&&(!(am_typedList(v_target)&&($get(v_value,"ty")==="List"))))&&(!am_wideCompatible($get(v_value,"ty"),v_target)))&&(!(am_numeric($get(v_value,"ty"))&&am_numeric(v_target))))&&(!(am_textual($get(v_value,"ty"))&&am_textual(v_target))))) {
 am_diagnostic($get(v_p,"path"),$get(v_p,"source"),$get(v_value,"offset"),$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_where," expected "),am_typeName(v_target)),", got "),am_typeName($get(v_value,"ty"))));
 }
-return am_Expr($check($get(v_value,"offset"),"N","Expr.offset"),"check",$check(v_target,"String","Expr.ty"),$check(v_where,"String","Expr.value"),am_list(v_value,am_runtimeType(v_p,v_target)));
+return am_Expr($check($get(v_value,"offset"),"N","Expr.offset"),"check",$check(v_target,"String","Expr.ty"),$check(v_where,"String","Expr.value"),am_list(v_value,v_target));
 }
 }
 
@@ -1430,13 +1503,11 @@ let v_compared = "==";
 if ((v_op==="!=")) {
 v_compared = "!=";
 }
-if (($check($get(v_p,"checking"),"Bool","&&")&&(((am_enumType($get(v_left,"ty"))||am_enumType($get(v_right,"ty")))||am_tupleType($get(v_left,"ty")))||am_tupleType($get(v_right,"ty"))))) {
+if (($check($get(v_p,"checking"),"Bool","&&")&&(((((am_enumType($get(v_left,"ty"))||am_enumType($get(v_right,"ty")))||am_tupleType($get(v_left,"ty")))||am_tupleType($get(v_right,"ty")))||am_instanceType($get(v_left,"ty")))||am_instanceType($get(v_right,"ty"))))) {
 if (($get(v_left,"ty")!==$get(v_right,"ty"))) {
 am_error(v_p,((("cannot compare "+am_typeName($get(v_left,"ty")))+" with ")+am_typeName($get(v_right,"ty"))));
 }
-if (am_tupleType($get(v_left,"ty"))) {
 return am_Expr($check($get(v_left,"offset"),"N","Expr.offset"),"same","Bool",v_compared,am_list(v_left,v_right));
-}
 }
 return am_Expr($check($get(v_left,"offset"),"N","Expr.offset"),"binary","Bool",v_compared,am_list(v_left,v_right));
 }
@@ -1475,7 +1546,7 @@ function am_fieldType(v_p,v_ty,v_key,v_writing){
 if (((!$check($get(v_p,"checking"),"Bool","!"))||(v_ty==="Any"))) {
 return "Any";
 }
-const v_def = am_find($get(v_p,"defs"),v_ty);
+const v_def = am_recordDefinition(v_p,v_ty);
 if (((v_def===false)||($get(v_def,"kind")!=="struct"))) {
 am_error(v_p,$dynamic("+",v_ty," has no fields"));
 }
@@ -1569,6 +1640,37 @@ return am_Expr($check($get(v_left,"offset"),"N","Expr.offset"),"wideOp",$check(v
 }
 }
 
+function am_numericBuiltin(v_p,v_start,v_def,v_args){
+{
+const v_id = $get(v_def,"name");
+if ((am_len(v_args)!==am_len($get(v_def,"params")))) {
+am_error(v_p,$dynamic("+",$dynamic("+",$dynamic("+",v_id," expects "),am_text(am_len($get(v_def,"params"))))," arguments"));
+}
+let v_ty = "Number";
+let v_i = 0;
+while ((v_i<am_len(v_args))) {
+const v_actual = $get($at(v_args,v_i),"ty");
+if (am_wideInteger(v_actual)) {
+if (((v_ty!=="Number")&&(v_ty!==v_actual))) {
+am_error(v_p,$dynamic("+","convert i64 and u64 to a common type before ",v_id));
+}
+v_ty = $check(v_actual,"String","ty");
+}
+v_i = $int((v_i+1));
+}
+const v_values = am_list();
+v_i = 0;
+while ((v_i<am_len(v_args))) {
+am_push(v_values,am_checked(v_p,$at(v_args,v_i),v_ty,$dynamic("+",$dynamic("+",v_id,"."),$get($at($get(v_def,"params"),v_i),"name"))));
+v_i = $int((v_i+1));
+}
+if (am_wideInteger(v_ty)) {
+return am_Expr($check(v_start,"N","Expr.offset"),"wideCall",v_ty,$check(v_id,"String","Expr.value"),v_values);
+}
+return am_Expr($check(v_start,"N","Expr.offset"),"call",v_ty,$check(v_id,"String","Expr.value"),v_values);
+}
+}
+
 function am_enumType(v_ty){
 {
 return (am_slice(v_ty,0,5)==="Enum:");
@@ -1585,34 +1687,71 @@ return $check(am_slice(v_ty,5,v_i),"String","return");
 }
 }
 
-function am_enumDef(v_p){
+function am_enumPayload(v_p,v_scan){
+{
+if ((!am_eat(v_p,"("))) {
+return "Unit";
+}
+if ($check(v_scan,"Bool","if")) {
+let v_depth = 1;
+while ((v_depth>0)) {
+const v_token = am_take(v_p);
+if ((v_token==="(")) {
+v_depth = $int((v_depth+1));
+}
+if ((v_token===")")) {
+v_depth = $int((v_depth-1));
+}
+}
+return "pending";
+}
+const v_types = am_list(am_dataType(v_p,"enum payload"));
+while (am_eat(v_p,",")) {
+am_push(v_types,am_dataType(v_p,"enum payload"));
+}
+am_expect(v_p,")");
+return am_productType(v_types);
+}
+}
+
+function am_enumDef(v_p,v_scan){
 {
 const v_id = am_name(v_p);
 am_expect(v_p,"{");
 const v_tags = am_list();
+const v_members = am_list();
 while ((am_peek(v_p)!=="}")) {
 const v_tag = am_name(v_p);
 if (am_contains(v_tags,v_tag)) {
 am_error(v_p,("duplicate enum member "+v_tag));
 }
 am_push(v_tags,v_tag);
+am_push(v_members,am_Binding(v_tag,am_enumPayload(v_p,v_scan),false));
 if ((!am_eat(v_p,","))) {
 am_expect(v_p,"}");
-return am_enumSignature(v_p,v_id,v_tags);
+return am_enumSignature(v_p,v_id,v_tags,v_members);
 }
 }
 am_expect(v_p,"}");
-return am_enumSignature(v_p,v_id,v_tags);
+return am_enumSignature(v_p,v_id,v_tags,v_members);
 }
 }
 
-function am_enumSignature(v_p,v_id,v_tags){
+function am_enumSignature(v_p,v_id,v_tags,v_members){
 {
 if ((am_len(v_tags)===0)) {
 am_error(v_p,"an enum needs at least one member");
 }
 am_eat(v_p,";");
-return am_Signature($check(v_id,"String","Signature.name"),am_list(),$check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+","Enum:",$get(v_p,"prefix")),v_id),":"),am_join($check(v_tags,"List","join.arg1"),".")),"."),"String","Signature.ty"),"enum");
+let v_suffix = ".";
+let v_i = 0;
+while ((v_i<am_len(v_members))) {
+if (($get($at(v_members,v_i),"ty")!=="Unit")) {
+v_suffix = ".!";
+}
+v_i = $int((v_i+1));
+}
+return am_Signature($check(v_id,"String","Signature.name"),$check(v_members,"List","Signature.params"),$check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+","Enum:",$get(v_p,"prefix")),v_id),":"),am_join($check(v_tags,"List","join.arg1"),".")),v_suffix),"String","Signature.ty"),"enum");
 }
 }
 
@@ -1622,7 +1761,14 @@ const v_start = $get(v_p,"pos");
 let v_depth = 0;
 while ((am_peek(v_p)!=="")) {
 if (((v_depth===0)&&am_eat(v_p,"enum"))) {
-am_declare(v_p,am_enumDef(v_p));
+am_declare(v_p,am_enumDef(v_p,true));
+}
+else {
+if (((v_depth===0)&&am_eat(v_p,"record"))) {
+const v_id = am_name(v_p);
+if ((am_peek(v_p)==="(")) {
+am_collectRecord(v_p,v_id);
+}
 }
 else {
 const v_token = am_take(v_p);
@@ -1631,6 +1777,7 @@ v_depth = $int((v_depth+1));
 }
 if (((v_token==="}")&&(v_depth>0))) {
 v_depth = $int((v_depth-1));
+}
 }
 }
 }
@@ -1654,7 +1801,7 @@ return v_names;
 }
 }
 
-function am_enumValue(v_p,v_start,v_id){
+function am_enumMember(v_p,v_id){
 {
 let v_key = v_id;
 if ((($check($dynamic("+",$get(v_p,"pos"),1),"Number","<")<am_len($get(v_p,"tokens")))&&(am_peek(v_p)==="."))) {
@@ -1672,10 +1819,45 @@ am_error(v_p,"expected an enum name");
 }
 am_expect(v_p,".");
 const v_tag = am_name(v_p);
-if ((!am_contains(am_enumTags($get(v_def,"ty")),v_tag))) {
+const v_field = am_find($get(v_def,"params"),v_tag);
+if ((v_field===false)) {
 am_error(v_p,$dynamic("+",$dynamic("+",$dynamic("+","unknown enum member ",v_key),"."),v_tag));
 }
-return am_Expr($check(v_start,"N","Expr.offset"),"enum",$check($get(v_def,"ty"),"String","Expr.ty"),v_tag,am_list());
+let v_types = am_list();
+if (($get(v_field,"ty")!=="Unit")) {
+v_types = am_tupleItems($get(v_field,"ty"));
+}
+return am_Signature(v_tag,v_types,$check($get(v_def,"ty"),"String","Signature.ty"),"member");
+}
+}
+
+function am_enumArity(v_p,v_member,v_count,v_parens){
+{
+if (($check($get(v_p,"checking"),"Bool","&&")&&((v_count!==am_len($get(v_member,"params")))||($check(v_parens,"Bool","&&")&&(v_count===0))))) {
+am_error(v_p,$dynamic("+",$dynamic("+",$dynamic("+",$get(v_member,"name")," expects "),am_text(am_len($get(v_member,"params"))))," payload values"));
+}
+}
+}
+
+function am_enumValue(v_p,v_start,v_id){
+{
+const v_member = am_enumMember(v_p,v_id);
+const v_args = am_list();
+const v_parens = am_eat(v_p,"(");
+if ((v_parens&&(!am_eat(v_p,")")))) {
+let v_more = true;
+while (v_more) {
+let v_value = am_expression(v_p,1);
+if (($check($get(v_p,"checking"),"Bool","&&")&&(am_len(v_args)<am_len($get(v_member,"params"))))) {
+v_value = am_checked(v_p,v_value,$at($get(v_member,"params"),am_len(v_args)),$dynamic("+",$get(v_member,"name")," payload"));
+}
+am_push(v_args,v_value);
+v_more = am_eat(v_p,",");
+}
+am_expect(v_p,")");
+}
+am_enumArity(v_p,v_member,am_len(v_args),v_parens);
+return am_Expr($check(v_start,"N","Expr.offset"),"enum",$check($get(v_member,"ty"),"String","Expr.ty"),$check($get(v_member,"name"),"String","Expr.value"),v_args);
 }
 }
 
@@ -1690,26 +1872,59 @@ return ((v_member!==false)&&($get(v_member,"kind")==="enum"));
 }
 }
 
+function am_enumArm(v_p,v_saved,v_member){
+{
+const v_start = am_position(v_p);
+const v_lines = am_list();
+const v_parens = am_eat(v_p,"(");
+if ((v_parens&&(!am_eat(v_p,")")))) {
+let v_more = true;
+while (v_more) {
+const v_id = am_name(v_p);
+let v_ty = "Any";
+if ((am_len(v_lines)<am_len($get(v_member,"params")))) {
+v_ty = $check($at($get(v_member,"params"),am_len(v_lines)),"String","ty");
+}
+am_bind(v_p,v_id,v_ty,false);
+const v_item = am_Expr(v_start,"payload",v_ty,am_text(am_len(v_lines)),am_list(v_saved));
+am_push(v_lines,am_Expr(v_start,"const",v_ty,v_id,am_list(v_item)));
+v_more = am_eat(v_p,",");
+}
+am_expect(v_p,")");
+}
+am_enumArity(v_p,v_member,am_len(v_lines),v_parens);
+const v_body = am_block(v_p);
+let v_i = 0;
+while ((v_i<am_len(v_lines))) {
+am_pop($check($get(v_p,"locals"),"List","pop.arg1"));
+v_i = $int((v_i+1));
+}
+v_i = 0;
+while ((v_i<am_len((v_body).am_nodes))) {
+am_push(v_lines,$at((v_body).am_nodes,v_i));
+v_i = $int((v_i+1));
+}
+return am_Block(v_lines,(v_body).am_returns);
+}
+}
+
 function am_enumMatch(v_p,v_start,v_value){
 {
 const v_key = ("$enum"+am_text(v_start));
 const v_saved = am_Expr($check(v_start,"N","Expr.offset"),"var",$check($get(v_value,"ty"),"String","Expr.ty"),v_key,am_list());
 const v_tags = am_list();
-const v_values = am_list();
 const v_arms = am_list();
 let v_done = true;
 while ((!am_eat(v_p,"}"))) {
-const v_here = am_position(v_p);
-const v_item = am_enumValue(v_p,v_here,am_name(v_p));
-if (($check($get(v_p,"checking"),"Bool","&&")&&($get(v_value,"ty")!==(v_item).am_ty))) {
+const v_member = am_enumMember(v_p,am_name(v_p));
+if (($check($get(v_p,"checking"),"Bool","&&")&&($get(v_value,"ty")!==$get(v_member,"ty")))) {
 am_error(v_p,("expected a member of "+am_typeName($get(v_value,"ty"))));
 }
-if (am_contains(v_tags,(v_item).am_value)) {
-am_error(v_p,("duplicate match arm "+(v_item).am_value));
+if (am_contains(v_tags,$get(v_member,"name"))) {
+am_error(v_p,$dynamic("+","duplicate match arm ",$get(v_member,"name")));
 }
-am_push(v_tags,(v_item).am_value);
-am_push(v_values,v_item);
-const v_arm = am_block(v_p);
+am_push(v_tags,$get(v_member,"name"));
+const v_arm = am_enumArm(v_p,v_saved,v_member);
 am_push(v_arms,(v_arm).am_nodes);
 v_done = (v_done&&(v_arm).am_returns);
 }
@@ -1730,7 +1945,7 @@ let v_i = $int((am_len(v_arms)-1));
 let v_nodes = $at(v_arms,v_i);
 while ((v_i>0)) {
 v_i = $int((v_i-1));
-const v_testNode = am_binary(v_p,v_saved,"==",$at(v_values,v_i));
+const v_testNode = am_Expr($check(v_start,"N","Expr.offset"),"isTag","Bool",$check($at(v_tags,v_i),"String","Expr.value"),am_list(v_saved));
 v_nodes = am_list(am_Expr($check(v_start,"N","Expr.offset"),"if","Unit","",am_list(v_testNode,$at(v_arms,v_i),v_nodes)));
 }
 const v_save = am_Expr($check(v_start,"N","Expr.offset"),"const",$check($get(v_value,"ty"),"String","Expr.ty"),v_key,am_list(v_value));
@@ -1741,8 +1956,8 @@ return am_Block(am_list(v_save,$at(v_nodes,0)),v_done);
 }
 }
 
-function am_GenericBuild(v_scopes,v_jobs) {
-return $record({$type:"GenericBuild",$writable:{},am_scopes:v_scopes,am_jobs:v_jobs});
+function am_GenericBuild(v_scopes,v_jobs,v_records,v_ordinary) {
+return $record({$type:"GenericBuild",$writable:{},am_scopes:v_scopes,am_jobs:v_jobs,am_records:v_records,am_ordinary:v_ordinary});
 }
 
 function am_GenericScope(v_name,v_defs,v_uses) {
@@ -1764,7 +1979,7 @@ if (am_eat(v_p,"<")) {
 let v_more = true;
 while (v_more) {
 const v_id = am_name(v_p);
-if ((am_primitive(am_canonical(v_id))||am_contains(v_ids,v_id))) {
+if ((((v_id!=="R")&&am_primitive(am_canonical(v_id)))||am_contains(v_ids,v_id))) {
 am_error(v_p,("duplicate or reserved type parameter "+v_id));
 }
 am_push(v_ids,v_id);
@@ -1796,7 +2011,7 @@ return v_types;
 
 function am_genericAlias(v_key,v_def){
 {
-return am_GenericDef($check(v_key,"String","GenericDef.name"),$check($get(v_def,"params"),"List","GenericDef.params"),$check($get(v_def,"ty"),"String","GenericDef.ty"),"generic",$check($get(v_def,"variables"),"List","GenericDef.variables"),$check($get(v_def,"origin"),"String","GenericDef.origin"),$check($get(v_def,"prefix"),"String","GenericDef.prefix"),$check($get(v_def,"path"),"String","GenericDef.path"),$check($get(v_def,"source"),"String","GenericDef.source"),$check($get(v_def,"tokens"),"List","GenericDef.tokens"),$check($get(v_def,"pos"),"N","GenericDef.pos"));
+return am_GenericDef($check(v_key,"String","GenericDef.name"),$check($get(v_def,"params"),"List","GenericDef.params"),$check($get(v_def,"ty"),"String","GenericDef.ty"),$check($get(v_def,"kind"),"String","GenericDef.kind"),$check($get(v_def,"variables"),"List","GenericDef.variables"),$check($get(v_def,"origin"),"String","GenericDef.origin"),$check($get(v_def,"prefix"),"String","GenericDef.prefix"),$check($get(v_def,"path"),"String","GenericDef.path"),$check($get(v_def,"source"),"String","GenericDef.source"),$check($get(v_def,"tokens"),"List","GenericDef.tokens"),$check($get(v_def,"pos"),"N","GenericDef.pos"));
 }
 }
 
@@ -1816,6 +2031,9 @@ return ("Option|"+am_substitute(am_payloadType(v_ty,true),v_bindings));
 }
 if (am_fallible(v_ty)) {
 return ((("Result|"+am_substitute(am_payloadType(v_ty,true),v_bindings))+"|")+am_substitute(am_payloadType(v_ty,false),v_bindings));
+}
+if (am_instanceType(v_ty)) {
+return (("Rec:"+am_recordOrigin(v_ty))+am_substitute(am_recordArguments(v_ty),v_bindings));
 }
 const v_fields = am_tupleItems(v_ty);
 const v_items = am_list();
@@ -1838,7 +2056,7 @@ let v_actual = v_ty;
 if ((v_actual==="Number")) {
 v_actual = "R";
 }
-if ((!am_dataValue(v_actual))) {
+if ((!am_dataArgument(v_p,v_actual))) {
 return undefined;
 }
 const v_id = am_slice(v_shape,1,am_len(v_shape));
@@ -1857,6 +2075,10 @@ if ((am_typedList(v_shape)&&am_typedList(v_ty))) {
 am_inferBinding(v_p,am_element(v_shape),am_element(v_ty),v_bindings);
 }
 else {
+if (((am_instanceType(v_shape)&&am_instanceType(v_ty))&&(am_recordOrigin(v_shape)===am_recordOrigin(v_ty)))) {
+am_inferBinding(v_p,am_recordArguments(v_shape),am_recordArguments(v_ty),v_bindings);
+}
+else {
 if ((am_tupleType(v_shape)&&am_tupleType(v_ty))) {
 const v_fields = am_tupleItems(v_shape);
 const v_values = am_tupleItems(v_ty);
@@ -1864,6 +2086,7 @@ let v_i = 0;
 while (((v_i<am_len(v_fields))&&(v_i<am_len(v_values)))) {
 am_inferBinding(v_p,$at(v_fields,v_i),$at(v_values,v_i),v_bindings);
 v_i = $int((v_i+1));
+}
 }
 }
 }
@@ -1924,7 +2147,10 @@ const v_param = $at($get(v_def,"params"),v_i);
 am_push(v_values,am_checked(v_p,$at(v_args,v_i),am_substitute($get(v_param,"ty"),v_bindings),$dynamic("+",$dynamic("+",$get(v_def,"name"),"."),$get(v_param,"name"))));
 v_i = $int((v_i+1));
 }
-const v_output = am_substitute($get(v_def,"ty"),v_bindings);
+let v_output = am_substitute($get(v_def,"ty"),v_bindings);
+if (($get(v_def,"kind")==="recordTemplate")) {
+v_output = am_recordType($get(v_def,"origin"),v_types);
+}
 if (((!$check(v_handled,"Bool","!"))&&am_fallible(v_output))) {
 am_error(v_p,$dynamic("+",$dynamic("+",$dynamic("+","handle ",$get(v_def,"name"))," with match or return its "),am_resultKind(v_output)));
 }
@@ -1952,11 +2178,176 @@ let v_i = 0;
 while ((v_i<am_len($get(v_work,"jobs")))) {
 const v_job = $at($get(v_work,"jobs"),v_i);
 const v_def = $get(v_job,"def");
+if (($get(v_def,"kind")==="recordTemplate")) {
+am_push($check($get(v_program,"functions"),"List","push.arg1"),am_recordInstance(v_job));
+}
+else {
 const v_scope = am_find($get(v_work,"scopes"),$get(v_def,"prefix"));
 const v_p = am_Parser($check($get(v_def,"path"),"String","Parser.path"),$check($get(v_def,"source"),"String","Parser.source"),$check($get(v_def,"tokens"),"List","Parser.tokens"),$check($get(v_def,"pos"),"N","Parser.pos"),$check($get(v_scope,"defs"),"List","Parser.defs"),am_list(),true,false,"Any",$check($get(v_def,"prefix"),"String","Parser.prefix"),$check($get(v_scope,"uses"),"List","Parser.uses"),false,am_list(),$check(v_work,"GenericBuild","Parser.work"),$check($get(v_job,"bindings"),"List","Parser.vars"),v_job);
 am_push($check($get(v_program,"functions"),"List","push.arg1"),am_functionDef(v_p));
+}
 v_i = $int((v_i+1));
 }
+}
+}
+
+function am_instanceType(v_ty){
+{
+return (am_slice(v_ty,0,4)==="Rec:");
+}
+}
+
+function am_recordOrigin(v_ty){
+{
+let v_i = 4;
+while (($at(v_ty,v_i)!=="(")) {
+v_i = $int((v_i+1));
+}
+return $check(am_slice(v_ty,4,v_i),"String","return");
+}
+}
+
+function am_recordArguments(v_ty){
+{
+return $check(am_slice(v_ty,$int(((am_recordOrigin(v_ty)).length+4)),am_len(v_ty)),"String","return");
+}
+}
+
+function am_recordType(v_origin,v_types){
+{
+return $check($dynamic("+",$dynamic("+","Rec:",v_origin),am_productType(v_types)),"String","return");
+}
+}
+
+function am_collectRecord(v_p,v_id){
+{
+let v_ty = $dynamic("+",$get(v_p,"prefix"),v_id);
+if ((v_ty==="R")) {
+v_ty = "$R";
+}
+const v_fields = am_list();
+am_declare(v_p,am_Signature($check(v_id,"String","Signature.name"),v_fields,$check(v_ty,"String","Signature.ty"),"struct"));
+am_push($check($get($get(v_p,"work"),"ordinary"),"List","push.arg1"),am_Signature($check(v_ty,"String","Signature.name"),v_fields,$check(v_ty,"String","Signature.ty"),"struct"));
+}
+}
+
+function am_recordData(v_p,v_ty,v_path){
+{
+if (am_dataValue(v_ty)) {
+return true;
+}
+const v_def = am_find($get($get(v_p,"work"),"ordinary"),v_ty);
+if ((v_def===false)) {
+return false;
+}
+if (((!$check($get(v_p,"checking"),"Bool","!"))||am_contains(v_path,v_ty))) {
+return true;
+}
+am_push($check(v_path,"List","push.arg1"),v_ty);
+let v_i = 0;
+while ((v_i<am_len($get(v_def,"params")))) {
+const v_field = $at($get(v_def,"params"),v_i);
+if (($check($get(v_field,"writable"),"Bool","&&")&&(!am_scalarType($get(v_field,"ty"))))) {
+return false;
+}
+if ((!am_recordData(v_p,$get(v_field,"ty"),v_path))) {
+return false;
+}
+v_i = $int((v_i+1));
+}
+am_pop($check(v_path,"List","pop.arg1"));
+return true;
+}
+}
+
+function am_dataArgument(v_p,v_ty){
+{
+return (am_dataValue(v_ty)||am_recordData(v_p,v_ty,am_list()));
+}
+}
+
+function am_recordAnnotation(v_p,v_id,v_def){
+{
+if ((am_peek(v_p)!=="<")) {
+am_error(v_p,$dynamic("+","missing type arguments for ",v_id));
+}
+const v_types = am_typeArguments(v_p);
+if ((v_def===false)) {
+return am_recordType($dynamic("+",$get(v_p,"prefix"),v_id),v_types);
+}
+if ((am_len(v_types)!==am_len($get(v_def,"variables")))) {
+am_error(v_p,$dynamic("+","wrong number of type arguments for ",v_id));
+}
+return am_recordType($get(v_def,"origin"),v_types);
+}
+}
+
+function am_recordFields(v_def,v_bindings){
+{
+const v_fields = am_list();
+let v_i = 0;
+while ((v_i<am_len($get(v_def,"params")))) {
+const v_field = $at($get(v_def,"params"),v_i);
+am_push(v_fields,am_Binding($check($get(v_field,"name"),"String","Binding.name"),am_substitute($get(v_field,"ty"),v_bindings),false));
+v_i = $int((v_i+1));
+}
+return v_fields;
+}
+}
+
+function am_recordDefinition(v_p,v_ty){
+{
+if ((!am_instanceType(v_ty))) {
+return am_find($get($get(v_p,"work"),"ordinary"),v_ty);
+}
+const v_def = am_find($get($get(v_p,"work"),"records"),am_recordOrigin(v_ty));
+if ((v_def===false)) {
+am_error(v_p,("unknown record type "+am_typeName(v_ty)));
+}
+const v_types = am_tupleItems(am_recordArguments(v_ty));
+const v_bindings = am_list();
+let v_i = 0;
+while ((v_i<am_len(v_types))) {
+am_push(v_bindings,am_Binding($check($at($get(v_def,"variables"),v_i),"String","Binding.name"),$check($at(v_types,v_i),"String","Binding.ty"),false));
+v_i = $int((v_i+1));
+}
+return am_Signature($check(v_ty,"String","Signature.name"),am_recordFields(v_def,v_bindings),$check(v_ty,"String","Signature.ty"),"struct");
+}
+}
+
+function am_recordTemplate(v_p,v_start,v_id,v_variables,v_fields){
+{
+if (((v_id==="Result")||(v_id==="Option"))) {
+am_error(v_p,$dynamic("+","reserved generic record name ",v_id));
+}
+let v_i = 0;
+while ((v_i<am_len(v_fields))) {
+if (($check($get($at(v_fields,v_i),"writable"),"Bool","||")||(!am_dataArgument(v_p,$get($at(v_fields,v_i),"ty"))))) {
+am_error(v_p,$dynamic("+",$dynamic("+",$dynamic("+","generic records need immutable data fields: ",v_id),"."),$get($at(v_fields,v_i),"name")));
+}
+v_i = $int((v_i+1));
+}
+const v_origin = $dynamic("+",$get(v_p,"prefix"),v_id);
+const v_def = am_GenericDef($check(v_id,"String","GenericDef.name"),$check(v_fields,"List","GenericDef.params"),$check(v_origin,"String","GenericDef.ty"),"recordTemplate",$check(v_variables,"List","GenericDef.variables"),$check(v_origin,"String","GenericDef.origin"),$check($get(v_p,"prefix"),"String","GenericDef.prefix"),$check($get(v_p,"path"),"String","GenericDef.path"),$check($get(v_p,"source"),"String","GenericDef.source"),$check($get(v_p,"tokens"),"List","GenericDef.tokens"),$check(v_start,"N","GenericDef.pos"));
+am_declare(v_p,v_def);
+if ((!$check($get(v_p,"checking"),"Bool","!"))) {
+am_push($check($get($get(v_p,"work"),"records"),"List","push.arg1"),am_genericAlias(v_origin,v_def));
+}
+$set(v_p,"vars",am_list());
+return am_Fn($check($get(v_p,"path"),"String","Fn.path"),$check(v_start,"N","Fn.offset"),$check(v_origin,"String","Fn.name"),"generic",$check(v_fields,"List","Fn.params"),$check(v_origin,"String","Fn.ty"),am_list(),am_list(),am_list(),am_list(),"");
+}
+}
+
+function am_recordInstance(v_job){
+{
+const v_def = $get(v_job,"def");
+const v_types = am_list();
+let v_i = 0;
+while ((v_i<am_len($get(v_def,"variables")))) {
+am_push(v_types,$get(am_find($get(v_job,"bindings"),$at($get(v_def,"variables"),v_i)),"ty"));
+v_i = $int((v_i+1));
+}
+return am_Fn($check($get(v_def,"path"),"String","Fn.path"),$check($get(v_def,"pos"),"N","Fn.offset"),$check($get(v_job,"symbol"),"String","Fn.name"),"record",am_recordFields(v_def,$get(v_job,"bindings")),am_recordType($get(v_def,"origin"),v_types),am_list(),am_list(),am_list(),am_list(),"");
 }
 }
 
@@ -2036,7 +2427,7 @@ let v_ty = $get(v_value,"ty");
 if ((v_ty==="Number")) {
 v_ty = "R";
 }
-if (($check($get(v_p,"checking"),"Bool","&&")&&(!am_dataValue(v_ty)))) {
+if (($check($get(v_p,"checking"),"Bool","&&")&&(!am_dataArgument(v_p,v_ty)))) {
 am_error(v_p,"tuple items need concrete immutable types");
 }
 am_push(v_types,v_ty);
@@ -2168,7 +2559,7 @@ return v_left;
 
 function am_pureCall(v_target){
 {
-return am_contains(am_list("len","lowerBound","isSorted","half","min","max","abs","floor","sqrt","std$Arrays$ints","std$Arrays$filled","std$Arrays$appendInt","std$Arrays$toInts","std$Arrays$chunks"),v_target);
+return am_contains(am_list("len","lowerBound","isSorted","half","min","max","abs","floor","sqrt","std$Arrays$ints","std$Arrays$filled","std$Arrays$appendInt","std$Arrays$toInts","std$Arrays$chunks","std$Arrays$drainInts"),v_target);
 }
 }
 
@@ -2210,7 +2601,8 @@ v_target = $dynamic("+",$get(v_p,"prefix"),v_id);
 if (((($check($get(v_p,"pure"),"Bool","&&")&&$check($get(v_p,"checking"),"Bool","&&"))&&(!am_pureCall(v_target)))&&(!((v_def!==false)&&($get(v_def,"kind")==="algorithm"))))) {
 am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,$dynamic("+","algorithm or contract cannot call ",v_id));
 }
-const v_generic = ((v_def!==false)&&($get(v_def,"kind")==="generic"));
+const v_generic = ((v_def!==false)&&(($get(v_def,"kind")==="generic")||($get(v_def,"kind")==="recordTemplate")));
+const v_overload = (((v_def!==false)&&($get(v_def,"kind")==="builtin"))&&am_contains(am_list("min","max","abs"),v_id));
 const v_types = am_typeArguments(v_p);
 if ((($check($get(v_p,"checking"),"Bool","&&")&&(!v_generic))&&(am_len(v_types)>0))) {
 am_error(v_p,$dynamic("+",v_id," has no type parameters"));
@@ -2221,7 +2613,7 @@ if ((!am_eat(v_p,")"))) {
 let v_more = true;
 while (v_more) {
 const v_value = am_expression(v_p,1);
-if ((((!v_generic)&&(v_def!==false))&&(am_len(v_args)<am_len($get(v_def,"params"))))) {
+if (((((!v_generic)&&(!v_overload))&&(v_def!==false))&&(am_len(v_args)<am_len($get(v_def,"params"))))) {
 const v_param = $at($get(v_def,"params"),am_len(v_args));
 am_push(v_args,am_checked(v_p,v_value,$get(v_param,"ty"),$dynamic("+",$dynamic("+",v_id,"."),$get(v_param,"name"))));
 }
@@ -2232,6 +2624,9 @@ v_more = am_eat(v_p,",");
 }
 am_expect(v_p,")");
 }
+if (v_overload) {
+return am_numericBuiltin(v_p,v_start,v_def,v_args);
+}
 if (v_generic) {
 if ($check($get(v_p,"checking"),"Bool","if")) {
 return am_genericCall(v_p,v_def,v_start,v_types,v_args,v_handled);
@@ -2240,7 +2635,7 @@ return am_Expr(v_start,"call","Any",$check(v_target,"String","Expr.value"),v_arg
 }
 let v_ty = "Any";
 if ((v_def!==false)) {
-if (((v_id!=="list")&&(am_len(v_args)!==am_len($get(v_def,"params"))))) {
+if ((((v_id!=="list")&&($check($get(v_p,"checking"),"Bool","||")||($get(v_def,"kind")!=="struct")))&&(am_len(v_args)!==am_len($get(v_def,"params"))))) {
 am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_id," expects "),am_text(am_len($get(v_def,"params"))))," arguments, got "),am_text(am_len(v_args))));
 }
 v_ty = $check($get(v_def,"ty"),"String","ty");
@@ -2255,6 +2650,9 @@ am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,"cannot mutate a typed
 }
 if (((($check($get(v_p,"pure"),"Bool","&&")&&(v_target==="std$Arrays$appendInt"))&&(am_len(v_args)>0))&&(!am_scratch(v_p,$at(v_args,0))))) {
 am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,"an algorithm can only append to a scratch buffer it allocated");
+}
+if ((($check($get(v_p,"pure"),"Bool","&&")&&(v_target==="std$Arrays$drainInts"))&&(!am_scratch(v_p,$at(v_args,0))))) {
+am_diagnostic($get(v_p,"path"),$get(v_p,"source"),v_start,"an algorithm can only drain a scratch buffer it allocated");
 }
 if ((v_imported!==false)) {
 return am_Expr(v_start,"call",v_ty,$check($get(v_imported,"target"),"String","Expr.value"),v_args);
@@ -2572,7 +2970,7 @@ let v_after = $dynamic("+",$get(v_p,"pos"),1);
 if ((($check(v_after,"Number","<")<am_len($get(v_p,"tokens")))&&($get($at($get(v_p,"tokens"),$check(v_after,"Number","index")),"raw")==="."))) {
 v_after = $dynamic("+",v_after,2);
 }
-if ((($check(v_after,"Number","<")<am_len($get(v_p,"tokens")))&&am_contains(am_list("(","<"),$get($at($get(v_p,"tokens"),$check(v_after,"Number","index")),"raw")))) {
+if (((($check(v_after,"Number","<")<am_len($get(v_p,"tokens")))&&am_contains(am_list("(","<"),$get($at($get(v_p,"tokens"),$check(v_after,"Number","index")),"raw")))&&(!am_enumStart(v_p,am_peek(v_p))))) {
 let v_id = am_name(v_p);
 if (am_eat(v_p,".")) {
 v_id = ((v_id+".")+am_name(v_p));
@@ -2651,7 +3049,7 @@ return true;
 if ((($get(v_e,"kind")!=="field")||($get($at($get(v_e,"args"),0),"kind")!=="var"))) {
 return false;
 }
-const v_def = am_find($get(v_p,"defs"),$get($at($get(v_e,"args"),0),"ty"));
+const v_def = am_recordDefinition(v_p,$get($at($get(v_e,"args"),0),"ty"));
 if (((v_def===false)||($get(v_def,"kind")!=="struct"))) {
 return false;
 }
@@ -2853,7 +3251,8 @@ return v_params;
 function am_declare(v_p,v_sig){
 {
 if ((!$check($get(v_p,"checking"),"Bool","!"))) {
-if ((am_primitive(am_canonical($get(v_sig,"name")))||(am_find($get(v_p,"defs"),$get(v_sig,"name"))!==false))) {
+const v_namedR = (($get(v_sig,"name")==="R")&&(($get(v_sig,"kind")==="struct")||($get(v_sig,"kind")==="recordTemplate")));
+if ((((!v_namedR)&&am_primitive(am_canonical($get(v_sig,"name"))))||(am_find($get(v_p,"defs"),$get(v_sig,"name"))!==false))) {
 am_error(v_p,$dynamic("+","duplicate or reserved definition ",$get(v_sig,"name")));
 }
 am_push($check($get(v_p,"defs"),"List","push.arg1"),v_sig);
@@ -2865,11 +3264,22 @@ function am_recordDef(v_p){
 {
 const v_start = am_position(v_p);
 const v_id = am_name(v_p);
+const v_variables = am_typeParameters(v_p);
 am_expect(v_p,"(");
 const v_fields = am_parameters(v_p,true);
 am_expect(v_p,";");
-am_declare(v_p,am_Signature(v_id,v_fields,v_id,"struct"));
-return am_Fn($check($get(v_p,"path"),"String","Fn.path"),v_start,$check($dynamic("+",$get(v_p,"prefix"),v_id),"String","Fn.name"),"record",v_fields,v_id,am_list(),am_list(),am_list(),am_list(),"");
+if ((am_len(v_variables)>0)) {
+return am_recordTemplate(v_p,v_start,v_id,v_variables,v_fields);
+}
+const v_def = am_find($get(v_p,"defs"),v_id);
+if ((!$check($get(v_p,"checking"),"Bool","!"))) {
+let v_i = 0;
+while ((v_i<am_len(v_fields))) {
+am_push($check($get(v_def,"params"),"List","push.arg1"),$at(v_fields,v_i));
+v_i = $int((v_i+1));
+}
+}
+return am_Fn($check($get(v_p,"path"),"String","Fn.path"),v_start,$check($dynamic("+",$get(v_p,"prefix"),v_id),"String","Fn.name"),"record",v_fields,$check($get(v_def,"ty"),"String","Fn.ty"),am_list(),am_list(),am_list(),am_list(),"");
 }
 }
 
@@ -3125,6 +3535,9 @@ return ("a "+v_shown);
 
 function am_loopType(v_ty){
 {
+if ((am_enumType(v_ty)||am_instanceType(v_ty))) {
+return am_typeName(v_ty);
+}
 if ((v_ty==="Z")) {
 return "int";
 }
@@ -3202,6 +3615,9 @@ function am_loopAssign(v_plan,v_line){
 {
 const v_kind = am_loopKind(v_plan,$get(v_line,"ty"));
 if ((v_kind==="")) {
+if ((am_slice($get(v_line,"value"),0,5)==="$enum")) {
+return am_loopReject(v_plan,(("matches "+am_typeName($get(v_line,"ty")))+" with payloads"));
+}
 return am_loopReject(v_plan,$dynamic("+",(("stores "+am_loopTyped($get(v_line,"ty")))+" in "),$get(v_line,"value")));
 }
 if (((v_kind==="unit")&&am_loopBuilds(v_plan,v_line))) {
@@ -3414,7 +3830,11 @@ const v_here = $get(v_item,"offset");
 const v_cursor = am_Expr($check(v_here,"N","Expr.offset"),"var","Z",$check(v_index,"String","Expr.value"),am_list());
 const v_size = am_Expr($check(v_here,"N","Expr.offset"),"call","N","len",am_list(v_xs));
 const v_condition = am_Expr($check(v_here,"N","Expr.offset"),"binary","Bool","<",am_list(v_cursor,v_size));
-const v_readItem = am_Expr($check(v_here,"N","Expr.offset"),"at",$check($get(v_item,"ty"),"String","Expr.ty"),"",am_list(v_xs,v_cursor));
+let v_mode = "";
+if (($get(v_xs,"ty")==="String")) {
+v_mode = "codePoint";
+}
+const v_readItem = am_Expr($check(v_here,"N","Expr.offset"),"at",$check($get(v_item,"ty"),"String","Expr.ty"),v_mode,am_list(v_xs,v_cursor));
 const v_body = am_list(am_Expr($check(v_here,"N","Expr.offset"),"const",$check($get(v_item,"ty"),"String","Expr.ty"),$check($get(v_item,"value"),"String","Expr.value"),am_list(v_readItem)));
 let v_i = 0;
 while ((v_i<am_len($at($get(v_item,"args"),1)))) {
@@ -3430,17 +3850,26 @@ return am_list(v_condition,v_body);
 
 function am_forLoopEligible(v_item){
 {
-return ((am_typedList($get($at($get(v_item,"args"),0),"ty"))&&am_integer($get(v_item,"ty")))||(($get($at($get(v_item,"args"),0),"ty")==="String")&&($get(v_item,"ty")==="String")));
+return ((am_typedList($get($at($get(v_item,"args"),0),"ty"))&&(am_integral($get(v_item,"ty"))||am_nativeEnum($get(v_item,"ty"))))||(($get($at($get(v_item,"args"),0),"ty")==="String")&&($get(v_item,"ty")==="String")));
+}
+}
+
+function am_loopInteger(v_plan,v_ty){
+{
+return (am_integer(v_ty)||($check($get(v_plan,"wide"),"Bool","&&")&&am_boundedInteger(v_ty)));
 }
 }
 
 function am_loopKind(v_plan,v_ty){
 {
-if (am_integer(v_ty)) {
+if (am_loopInteger(v_plan,v_ty)) {
 return "int";
 }
-if (($check($get(v_plan,"wide"),"Bool","&&")&&((v_ty==="R")||(v_ty==="Number")))) {
+if (($check($get(v_plan,"wide"),"Bool","&&")&&(((v_ty==="R")||(v_ty==="Number"))||(v_ty==="f32")))) {
 return "real";
+}
+if (($check($get(v_plan,"wide"),"Bool","&&")&&am_nativeEnum(v_ty))) {
+return $check(v_ty,"String","return");
 }
 if (($check($get(v_plan,"wide"),"Bool","&&")&&(v_ty==="Bool"))) {
 return "flag";
@@ -3454,6 +3883,9 @@ return "";
 
 function am_loopScalar(v_plan,v_e,v_kind){
 {
+if (am_nativeEnum(v_kind)) {
+return am_loopChoice(v_plan,v_e);
+}
 if ((v_kind==="int")) {
 return am_loopOperand(v_plan,v_e);
 }
@@ -3553,7 +3985,7 @@ return am_Expr($check($get(v_e,"offset"),"N","Expr.offset"),"field",$check($get(
 
 function am_loopViewed(v_ty){
 {
-return am_contains(am_list("IntBuffer","List:Z","List:N","String"),v_ty);
+return (((v_ty==="IntBuffer")||(v_ty==="String"))||(am_typedList(v_ty)&&(am_integral(am_element(v_ty))||am_nativeEnum(am_element(v_ty)))));
 }
 }
 
@@ -3578,7 +4010,7 @@ return am_loopRefuse(v_plan,v_owner);
 if ((!am_loopNamed(v_owner))) {
 return am_loopReject(v_plan,"indexes an expression instead of a named buffer or list");
 }
-if (((!am_loopViewed($get(v_owner,"ty")))||(($get(v_owner,"ty")==="String")&&(!$check($get(v_plan,"wide"),"Bool","!"))))) {
+if (((!am_loopViewed($get(v_owner,"ty")))||((!$check($get(v_plan,"wide"),"Bool","!"))&&((($get(v_owner,"ty")==="String")||am_boundedInteger(am_element($get(v_owner,"ty"))))||am_nativeEnum(am_element($get(v_owner,"ty"))))))) {
 return am_loopReject(v_plan,(((("indexes "+am_loopOwner(v_owner))+", ")+am_loopTyped($get(v_owner,"ty")))+" rather than an IntBuffer or integer array"));
 }
 if (am_contains($get(v_plan,"names"),am_loopOwner(v_owner))) {
@@ -3616,7 +4048,7 @@ return am_matchesNode(v_e,"call",v_id);
 
 function am_loopWhole(v_plan,v_e){
 {
-if (am_integer($get(v_e,"ty"))) {
+if (am_loopInteger(v_plan,$get(v_e,"ty"))) {
 return true;
 }
 if (($get(v_e,"kind")==="check")) {
@@ -3645,7 +4077,7 @@ if (((!am_numeric($get(v_e,"ty")))||(!$check($get(v_plan,"wide"),"Bool","!")))) 
 if (((!$check($get(v_plan,"wide"),"Bool","!"))&&am_loopDivides(v_e))) {
 return am_loopReject(v_plan,"divides with /, which produces a number rather than an integer");
 }
-if ((!am_integer($get(v_e,"ty")))) {
+if ((!am_loopInteger(v_plan,$get(v_e,"ty")))) {
 return am_loopReject(v_plan,(("uses "+am_loopTyped($get(v_e,"ty")))+" value"));
 }
 }
@@ -3658,7 +4090,7 @@ return am_loopReject(v_plan,$dynamic("+",$dynamic("+","uses a ",$get(v_e,"kind")
 
 function am_loopPlural(v_ty){
 {
-if (am_integer(v_ty)) {
+if (am_integral(v_ty)) {
 return "integers";
 }
 return "numbers";
@@ -3667,7 +4099,7 @@ return "numbers";
 
 function am_loopQuotient(v_plan,v_e){
 {
-return ((((($get(v_e,"kind")==="check")&&am_integer($get(v_e,"ty")))&&am_matchesNode($at($get(v_e,"args"),0),"binary","/"))&&am_loopWhole(v_plan,$at($get($at($get(v_e,"args"),0),"args"),0)))&&am_loopWhole(v_plan,$at($get($at($get(v_e,"args"),0),"args"),1)));
+return ((((($get(v_e,"kind")==="check")&&am_loopInteger(v_plan,$get(v_e,"ty")))&&am_matchesNode($at($get(v_e,"args"),0),"binary","/"))&&am_loopWhole(v_plan,$at($get($at($get(v_e,"args"),0),"args"),0)))&&am_loopWhole(v_plan,$at($get($at($get(v_e,"args"),0),"args"),1)));
 }
 }
 
@@ -3679,7 +4111,7 @@ return false;
 if (am_loopQuotient(v_plan,v_e)) {
 return (am_loopOperand(v_plan,$at($get($at($get(v_e,"args"),0),"args"),0))&&am_loopOperand(v_plan,$at($get($at($get(v_e,"args"),0),"args"),1)));
 }
-if ((($get(v_e,"kind")==="check")&&(am_integer($get(v_e,"ty"))||($get(v_e,"ty")==="Number")))) {
+if ((($get(v_e,"kind")==="check")&&(am_loopInteger(v_plan,$get(v_e,"ty"))||($get(v_e,"ty")==="Number")))) {
 if ((($check($get(v_plan,"wide"),"Bool","&&")&&(!am_loopWhole(v_plan,$at($get(v_e,"args"),0))))&&am_numeric($get($at($get(v_e,"args"),0),"ty")))) {
 return am_loopReal(v_plan,$at($get(v_e,"args"),0));
 }
@@ -3696,7 +4128,7 @@ if ((am_loopCalls(v_e,"min")||am_loopCalls(v_e,"max"))) {
 return (am_loopOperand(v_plan,$at($get(v_e,"args"),0))&&am_loopOperand(v_plan,$at($get(v_e,"args"),1)));
 }
 }
-if ((!am_integer($get(v_e,"ty")))) {
+if ((!am_loopInteger(v_plan,$get(v_e,"ty")))) {
 return am_loopRefuse(v_plan,v_e);
 }
 if (am_loopCalls(v_e,"len")) {
@@ -3738,7 +4170,7 @@ return am_loopOperand(v_plan,v_e);
 if ((!am_loopCount(v_plan))) {
 return false;
 }
-if ((($get(v_e,"ty")!=="R")&&($get(v_e,"ty")!=="Number"))) {
+if (((($get(v_e,"ty")!=="R")&&($get(v_e,"ty")!=="Number"))&&($get(v_e,"ty")!=="f32"))) {
 return am_loopRefuse(v_plan,v_e);
 }
 if (($get(v_e,"kind")==="check")) {
@@ -3772,8 +4204,50 @@ return am_loopRefuse(v_plan,v_e);
 }
 }
 
+function am_nativeEnum(v_ty){
+{
+return (am_enumType(v_ty)&&($at(v_ty,$int((am_len(v_ty)-1)))==="."));
+}
+}
+
+function am_loopChoice(v_plan,v_e){
+{
+if ((!am_nativeEnum($get(v_e,"ty")))) {
+return am_loopReject(v_plan,"uses an enum with payloads");
+}
+if ((!am_loopCount(v_plan))) {
+return false;
+}
+if (($get(v_e,"kind")==="enum")) {
+return true;
+}
+if (($get(v_e,"kind")==="at")) {
+return (am_loopView(v_plan,$at($get(v_e,"args"),0))&&am_loopOperand(v_plan,$at($get(v_e,"args"),1)));
+}
+if (am_loopCell(v_plan,v_e)) {
+return am_loopReject(v_plan,"reads a mutable enum field");
+}
+if (am_loopNamed(v_e)) {
+return am_loopRead(v_plan,v_e,$get(v_e,"ty"));
+}
+if (($get(v_e,"kind")==="letIn")) {
+return am_loopLet(v_plan,v_e,$get(v_e,"ty"));
+}
+if (($get(v_e,"kind")==="call")) {
+return am_loopCall(v_plan,v_e,$get(v_e,"ty"));
+}
+return am_loopRefuse(v_plan,v_e);
+}
+}
+
 function am_loopCondition(v_plan,v_condition){
 {
+if (($check($get(v_plan,"wide"),"Bool","&&")&&($get(v_condition,"kind")==="isTag"))) {
+return am_loopChoice(v_plan,$at($get(v_condition,"args"),0));
+}
+if ((($check($get(v_plan,"wide"),"Bool","&&")&&($get(v_condition,"kind")==="same"))&&am_nativeEnum($get($at($get(v_condition,"args"),0),"ty")))) {
+return (am_loopChoice(v_plan,$at($get(v_condition,"args"),0))&&am_loopChoice(v_plan,$at($get(v_condition,"args"),1)));
+}
 const v_op = $get(v_condition,"value");
 if ((($get(v_condition,"kind")==="binary")&&((v_op==="&&")||(v_op==="||")))) {
 return (am_loopCondition(v_plan,$at($get(v_condition,"args"),0))&&am_loopCondition(v_plan,$at($get(v_condition,"args"),1)));
@@ -3845,7 +4319,7 @@ const v_kind = am_loopKind(v_plan,$get(v_e,"ty"));
 if ((($get(v_plan,"output")!=="")||(!$check($get(v_plan,"wide"),"Bool","!")))) {
 return am_loopReject(v_plan,"contains a record field write");
 }
-if (((v_kind==="")||(v_kind==="unit"))) {
+if ((((v_kind==="")||(v_kind==="unit"))||am_nativeEnum(v_kind))) {
 return am_loopReject(v_plan,$dynamic("+",$dynamic("+",$dynamic("+",(("stores "+am_loopTyped($get(v_e,"ty")))+" in "),$get(v_e,"value")),"."),$at($get(v_e,"args"),0)));
 }
 if (($get(v_e,"value")==="")) {
@@ -3918,7 +4392,10 @@ return $record({$type:"NativeFunction",$writable:{am_inlineOnly:"Bool",am_reason
 
 function am_nativeKind(v_ty){
 {
-if (am_integer(v_ty)) {
+if (am_nativeEnum(v_ty)) {
+return $check(v_ty,"String","return");
+}
+if (am_integral(v_ty)) {
 return "int";
 }
 if ((v_ty==="Bool")) {
@@ -3933,7 +4410,7 @@ return "real";
 
 function am_nativeScalar(v_ty){
 {
-return am_contains(am_list("Z","N","R","Bool"),v_ty);
+return ((am_nativeEnum(v_ty)||am_integral(v_ty))||am_contains(am_list("R","f32","Bool"),v_ty));
 }
 }
 
@@ -4775,58 +5252,78 @@ return am_join(v_lines,"\n");
 }
 }
 
-function am_memberType(v_dep,v_ty){
-{
-if (am_primitive(v_ty)) {
-return $check(v_ty,"String","return");
-}
-return $check($dynamic("+",$dynamic("+",$get(v_dep,"name"),"$"),v_ty),"String","return");
-}
-}
-
 function am_importMember(v_p,v_dep,v_sig,v_key){
 {
-if (($get(v_sig,"kind")==="generic")) {
+if ((($get(v_sig,"kind")==="generic")||($get(v_sig,"kind")==="recordTemplate"))) {
 am_declare(v_p,am_genericAlias(v_key,v_sig));
 am_push($check($get(v_p,"uses"),"List","push.arg1"),am_Link($check(v_key,"String","Link.name"),$check($get(v_sig,"origin"),"String","Link.target")));
 return undefined;
 }
-const v_params = am_list();
+am_declare(v_p,am_Signature($check(v_key,"String","Signature.name"),$check($get(v_sig,"params"),"List","Signature.params"),$check($get(v_sig,"ty"),"String","Signature.ty"),$check($get(v_sig,"kind"),"String","Signature.kind")));
+am_push($check($get(v_p,"uses"),"List","push.arg1"),am_Link($check(v_key,"String","Link.name"),$check($dynamic("+",$dynamic("+",$get(v_dep,"name"),"$"),$get(v_sig,"name")),"String","Link.target")));
+}
+}
+
+function am_publicType(v_p,v_exports,v_ty){
+{
+if (am_typedList(v_ty)) {
+return am_publicType(v_p,v_exports,am_element(v_ty));
+}
+if (am_fallible(v_ty)) {
+return (am_publicType(v_p,v_exports,am_payloadType(v_ty,true))&&(am_optional(v_ty)||am_publicType(v_p,v_exports,am_payloadType(v_ty,false))));
+}
+if (am_tupleType(v_ty)) {
+const v_fields = am_tupleItems(v_ty);
 let v_i = 0;
-while ((v_i<am_len($get(v_sig,"params")))) {
-const v_field = $at($get(v_sig,"params"),v_i);
-am_push(v_params,am_Binding($check($get(v_field,"name"),"String","Binding.name"),am_memberType(v_dep,$get(v_field,"ty")),false));
+while ((v_i<am_len(v_fields))) {
+if ((!am_publicType(v_p,v_exports,$at(v_fields,v_i)))) {
+return false;
+}
 v_i = $int((v_i+1));
 }
-const v_ty = am_memberType(v_dep,$get(v_sig,"ty"));
-am_declare(v_p,am_Signature($check(v_key,"String","Signature.name"),v_params,v_ty,$check($get(v_sig,"kind"),"String","Signature.kind")));
-am_push($check($get(v_p,"uses"),"List","push.arg1"),am_Link($check(v_key,"String","Link.name"),$check($dynamic("+",$dynamic("+",$get(v_dep,"name"),"$"),$get(v_sig,"name")),"String","Link.target")));
-if ((($get(v_sig,"kind")==="struct")&&(am_find($get(v_p,"defs"),v_ty)===false))) {
-am_declare(v_p,am_Signature(v_ty,v_params,v_ty,$check($get(v_sig,"kind"),"String","Signature.kind")));
+return true;
 }
+let v_origin = v_ty;
+if (am_instanceType(v_ty)) {
+if ((!am_publicType(v_p,v_exports,am_recordArguments(v_ty)))) {
+return false;
+}
+v_origin = am_recordOrigin(v_ty);
+}
+else {
+if (am_primitive(v_ty)) {
+return true;
+}
+}
+if ((v_origin==="$R")) {
+v_origin = "R";
+}
+const v_local = am_slice(v_origin,am_len($get(v_p,"prefix")),am_len(v_origin));
+if (((am_slice(v_origin,0,am_len($get(v_p,"prefix")))===$get(v_p,"prefix"))&&(!am_contains(v_local,"$")))) {
+return am_contains(v_exports,v_local);
+}
+return true;
 }
 }
 
 function am_checkExport(v_p,v_exports,v_sig,v_key){
 {
-if ((((v_sig===false)||(!am_contains(am_list("fn","algorithm","struct","enum","generic"),$get(v_sig,"kind"))))||(am_find($get(v_p,"uses"),v_key)!==false))) {
+if ((((v_sig===false)||(!am_contains(am_list("fn","algorithm","struct","enum","generic","recordTemplate"),$get(v_sig,"kind"))))||(am_find($get(v_p,"uses"),v_key)!==false))) {
 am_error(v_p,$dynamic("+","expected a local function to export: ",v_key));
 }
-if (((!am_primitive($get(v_sig,"ty")))&&(!am_contains(v_exports,$get(v_sig,"ty"))))) {
+if ((($get(v_sig,"kind")!=="recordTemplate")&&(!am_publicType(v_p,v_exports,$get(v_sig,"ty"))))) {
 am_error(v_p,"cannot export a local record type");
 }
 let v_i = 0;
 while ((v_i<am_len($get(v_sig,"params")))) {
 const v_param = $at($get(v_sig,"params"),v_i);
 if (($get(v_sig,"kind")==="struct")) {
-if (((($check($get(v_param,"writable"),"Bool","||")||am_collection($get(v_param,"ty")))||(!am_primitive($get(v_param,"ty"))))||am_contains(am_list("Any","List","Unit"),$get(v_param,"ty")))) {
+if (($check($get(v_param,"writable"),"Bool","||")||(!am_dataArgument(v_p,$get(v_param,"ty"))))) {
 am_error(v_p,$dynamic("+",$dynamic("+",$dynamic("+","exported records need immutable scalar or typed array fields: ",v_key),"."),$get(v_param,"name")));
 }
 }
-else {
-if (((!am_primitive($get(v_param,"ty")))&&(!am_contains(v_exports,$get(v_param,"ty"))))) {
+if ((!am_publicType(v_p,v_exports,$get(v_param,"ty")))) {
 am_error(v_p,"cannot export a local record type");
-}
 }
 v_i = $int((v_i+1));
 }
@@ -4838,8 +5335,19 @@ function am_pass(v_p,v_program){
 while ((am_peek(v_p)!=="")) {
 if (am_eat(v_p,"enum")) {
 const v_start = am_previous(v_p);
-const v_def = am_enumDef(v_p);
-am_push($check($get(v_program,"functions"),"List","push.arg1"),am_Fn($check($get(v_p,"path"),"String","Fn.path"),v_start,$check($dynamic("+",$get(v_p,"prefix"),$get(v_def,"name")),"String","Fn.name"),"enum",am_list(),$check($get(v_def,"ty"),"String","Fn.ty"),am_list(),am_list(),am_list(),am_list(),""));
+const v_def = am_enumDef(v_p,false);
+if ((!$check($get(v_p,"checking"),"Bool","!"))) {
+const v_members = $get(am_find($get(v_p,"defs"),$get(v_def,"name")),"params");
+while ((am_len(v_members)>0)) {
+am_pop($check(v_members,"List","pop.arg1"));
+}
+let v_i = 0;
+while ((v_i<am_len($get(v_def,"params")))) {
+am_push($check(v_members,"List","push.arg1"),$at($get(v_def,"params"),v_i));
+v_i = $int((v_i+1));
+}
+}
+am_push($check($get(v_program,"functions"),"List","push.arg1"),am_Fn($check($get(v_p,"path"),"String","Fn.path"),v_start,$check($dynamic("+",$get(v_p,"prefix"),$get(v_def,"name")),"String","Fn.name"),"enum",$check($get(v_def,"params"),"List","Fn.params"),$check($get(v_def,"ty"),"String","Fn.ty"),am_list(),am_list(),am_list(),am_list(),""));
 }
 else {
 if (am_eat(v_p,"record")) {
@@ -5174,11 +5682,24 @@ return $check($dynamic("+",$dynamic("+","(",v_v),"n)"),"String","return");
 if ((v_k==="wideNeg")) {
 return (((("$wide(-("+am_jsValue($at(v_a,0),v_direct))+"), ")+am_quote("i64"))+")");
 }
+if ((v_k==="wideCall")) {
+return (((((("$wideOp("+am_quote($check(v_v,"String","quote.arg1")))+",")+am_quote($check($get(v_e,"ty"),"String","quote.arg1")))+",")+am_jsArgs(v_a,v_direct))+")");
+}
 if ((v_k==="wideOp")) {
 return (((((("$wideOp("+am_quote($check(v_v,"String","quote.arg1")))+",")+am_quote($check($get($at(v_a,0),"ty"),"String","quote.arg1")))+",")+am_jsArgs(v_a,v_direct))+")");
 }
 if ((v_k==="enum")) {
-return (((("$enumType("+am_quote($check($get(v_e,"ty"),"String","quote.arg1")))+")[")+am_quote($check(v_v,"String","quote.arg1")))+"]");
+const v_member = (((("$enumType("+am_quote($check($get(v_e,"ty"),"String","quote.arg1")))+")[")+am_quote($check(v_v,"String","quote.arg1")))+"]");
+if ((am_len(v_a)===0)) {
+return v_member;
+}
+return (((v_member+"(")+am_jsArgs(v_a,v_direct))+")");
+}
+if ((v_k==="isTag")) {
+return (((("("+am_jsValue($at(v_a,0),v_direct))+".tag===")+am_quote($check(v_v,"String","quote.arg1")))+")");
+}
+if ((v_k==="payload")) {
+return $check($dynamic("+",$dynamic("+",(("$payloads.get("+am_jsValue($at(v_a,0),v_direct))+")["),v_v),"]"),"String","return");
 }
 if ((v_k==="tuple")) {
 return (((("$tuple(["+am_jsArgs(v_a,v_direct))+"],")+am_quote($check($get(v_e,"ty"),"String","quote.arg1")))+")");
@@ -5423,13 +5944,25 @@ return (((((("{\n"+v_before)+"const v_result = (() => ")+v_blockCode)+")();\n")+
 }
 }
 
+function am_jsEnum(v_f){
+{
+const v_members = am_list();
+let v_i = 0;
+while ((v_i<am_len($get(v_f,"params")))) {
+const v_field = $at($get(v_f,"params"),v_i);
+am_push(v_members,(((("["+am_quote($check($get(v_field,"name"),"String","quote.arg1")))+",")+am_quote($check($get(v_field,"ty"),"String","quote.arg1")))+"]"));
+v_i = $int((v_i+1));
+}
+return (((("$enumType("+am_quote($check($get(v_f,"ty"),"String","quote.arg1")))+",[")+am_join(v_members,","))+"]);");
+}
+}
+
 function am_jsFunction(v_f,v_mode){
 {
 const v_params = am_list();
 const v_fields = am_list();
 const v_types = am_list();
 const v_inputs = am_list();
-const v_split = $int((am_len($get(v_f,"name"))-am_len($get(v_f,"ty"))));
 let v_i = 0;
 while ((v_i<am_len($get(v_f,"params")))) {
 const v_param = $at($get(v_f,"params"),v_i);
@@ -5437,20 +5970,24 @@ const v_key = $dynamic("+","am_",$get(v_param,"name"));
 const v_argName = $dynamic("+","v_",$get(v_param,"name"));
 am_push(v_params,v_argName);
 am_push(v_inputs,am_quote($check($get(v_param,"ty"),"String","quote.arg1")));
-am_push(v_fields,$dynamic("+",$dynamic("+",v_key,":"),v_argName));
-if ($check($get(v_param,"writable"),"Bool","if")) {
-let v_t = $get(v_param,"ty");
-if (((!am_primitive(v_t))&&(!am_contains(v_t,"$")))) {
-v_t = $dynamic("+",am_slice($get(v_f,"name"),0,v_split),v_t);
+if ((($get(v_f,"kind")==="record")&&am_instanceType($get(v_f,"ty")))) {
+am_push(v_fields,$dynamic("+",$dynamic("+",(("["+am_quote($check($get(v_param,"name"),"String","quote.arg1")))+"]:$retain("),v_argName),")"));
 }
-am_push(v_types,$dynamic("+",$dynamic("+",v_key,":"),am_quote($check(v_t,"String","quote.arg1"))));
+else {
+am_push(v_fields,$dynamic("+",$dynamic("+",v_key,":"),v_argName));
+}
+if ($check($get(v_param,"writable"),"Bool","if")) {
+am_push(v_types,$dynamic("+",$dynamic("+",v_key,":"),am_quote($check($get(v_param,"ty"),"String","quote.arg1"))));
 }
 v_i = $int((v_i+1));
 }
 const v_args = (("("+am_join(v_params,","))+")");
 const v_head = $dynamic("+",$dynamic("+","function am_",$get(v_f,"name")),v_args);
 if (($get(v_f,"kind")==="record")) {
-return $check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_head," {\nreturn $record({$type:"),am_quote($check($get(v_f,"name"),"String","quote.arg1"))),",$writable:{"),am_join(v_types,",")),"},"),am_join(v_fields,",")),"});\n}\n"),"String","return");
+if (am_instanceType($get(v_f,"ty"))) {
+return $check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_head,"{return $dataRecord("),am_quote($check($get(v_f,"ty"),"String","quote.arg1"))),",{"),am_join(v_fields,",")),"});}\n"),"String","return");
+}
+return $check($dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",$dynamic("+",v_head," {\nreturn $record({$type:"),am_quote($check($get(v_f,"ty"),"String","quote.arg1"))),",$writable:{"),am_join(v_types,",")),"},"),am_join(v_fields,",")),"});\n}\n"),"String","return");
 }
 let v_scan = $get(v_f,"scan");
 if ((v_mode==="probe")) {
@@ -5622,6 +6159,11 @@ if ((v_k==="wide")) {
 am_xString(v_c,"literal",$dynamic("+",$dynamic("+",$get(v_e,"ty"),":"),v_v));
 }
 else {
+if ((v_k==="wideCall")) {
+am_xArgs(v_c,v_a);
+am_xOp(v_c,v_v);
+}
+else {
 if ((v_k==="wideOp")) {
 am_xArgs(v_c,v_a);
 am_xString(v_c,"binary",v_v);
@@ -5634,6 +6176,21 @@ am_xString(v_c,"unary",v_v);
 else {
 if ((v_k==="enum")) {
 am_xString(v_c,"literal",$dynamic("+",$dynamic("+",$get(v_e,"ty"),"#"),v_v));
+if ((am_len(v_a)>0)) {
+am_xArgs(v_c,v_a);
+am_xInt(v_c,"list",am_len(v_a));
+am_xOp(v_c,"variant");
+}
+}
+else {
+if ((v_k==="isTag")) {
+am_xExpr(v_c,$at(v_a,0));
+am_xString(v_c,"is_tag",v_v);
+}
+else {
+if ((v_k==="payload")) {
+am_xExpr(v_c,$at(v_a,0));
+am_xInt(v_c,"payload",v_v);
 }
 else {
 if ((v_k==="same")) {
@@ -5746,6 +6303,9 @@ am_xString(v_c,"binary",v_v);
 }
 else {
 am_fail($check($dynamic("+","x64 expression ",v_k),"String","fail.arg1"));
+}
+}
+}
 }
 }
 }
@@ -6260,12 +6820,34 @@ am_xMark(v_c,v_done);
 
 function am_xCheckKind(v_c,v_ty,v_slow){
 {
-if ((v_ty!=="N")) {
-return 0;
-}
+if ((v_ty==="N")) {
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"4885c0");
 am_xJump(v_c,"0f88",v_slow);
-return 0;
+}
+else {
+if (am_boundedInteger(v_ty)) {
+if ((v_ty==="i8")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"480fbed0");
+}
+if ((v_ty==="u8")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"480fb6d0");
+}
+if ((v_ty==="i16")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"480fbfd0");
+}
+if ((v_ty==="u16")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"480fb7d0");
+}
+if ((v_ty==="i32")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4863d0");
+}
+if ((v_ty==="u32")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"89c2");
+}
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"4839d0");
+am_xJump(v_c,"0f85",v_slow);
+}
+}
 }
 }
 
@@ -6281,7 +6863,7 @@ return $check(v_value,"Expr","return");
 
 function am_xNamedWord(v_plan,v_e){
 {
-return ((am_integer($get(v_e,"ty"))&&am_loopNamed(v_e))&&(!am_loopCell(v_plan,v_e)));
+return ((am_integral($get(v_e,"ty"))&&am_loopNamed(v_e))&&(!am_loopCell(v_plan,v_e)));
 }
 }
 
@@ -6604,8 +7186,14 @@ am_xRealLiteral(v_c,v_op);
 else {
 if (($get(v_e,"kind")==="check")) {
 am_xLoopReal(v_c,v_plan,$at($get(v_e,"args"),0),v_slow);
+if (($get(v_e,"ty")==="f32")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"f20f5ac0f30f5ac0");
+am_xCheckFinite(v_c,v_slow);
+}
+else {
 if ((($get(v_e,"ty")==="R")&&($get($at($get(v_e,"args"),0),"ty")!=="R"))) {
 am_xCheckFinite(v_c,v_slow);
+}
 }
 }
 else {
@@ -6725,7 +7313,7 @@ function am_xRealPair(v_c,v_plan,v_args,v_slow){
 {
 am_xLoopReal(v_c,v_plan,$at(v_args,0),v_slow);
 const v_rhs = $at(v_args,1);
-if (((am_loopNamed(v_rhs)&&(!am_integer($get(v_rhs,"ty"))))&&(!am_loopCell(v_plan,v_rhs)))) {
+if (((am_loopNamed(v_rhs)&&(!am_integral($get(v_rhs,"ty"))))&&(!am_loopCell(v_plan,v_rhs)))) {
 am_xGetRealRight(v_c,v_plan,am_loopOwner(v_rhs));
 return 0;
 }
@@ -6801,6 +7389,21 @@ return "0f85";
 
 function am_xLoopBranch(v_c,v_plan,v_e,v_slow,v_target,v_when){
 {
+if (($get(v_e,"kind")==="isTag")) {
+am_xChoice(v_c,v_plan,$at($get(v_e,"args"),0),v_slow);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"3d");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),("#"+am_xOrdinal($get($at($get(v_e,"args"),0),"ty"),$get(v_e,"value"))));
+am_xCompared(v_c,"==",v_target,v_when);
+return 0;
+}
+if (($get(v_e,"kind")==="same")) {
+am_xChoice(v_c,v_plan,$at($get(v_e,"args"),0),v_slow);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"50");
+am_xChoice(v_c,v_plan,$at($get(v_e,"args"),1),v_slow);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"5939c1");
+am_xCompared(v_c,$get(v_e,"value"),v_target,v_when);
+return 0;
+}
 if (($get(v_e,"kind")==="letIn")) {
 am_xLoopLet(v_c,v_plan,v_e,v_slow);
 am_xLoopBranch(v_c,v_plan,$at($get(v_e,"args"),1),v_slow,v_target,v_when);
@@ -6975,8 +7578,51 @@ return 0;
 }
 }
 
+function am_xOrdinal(v_ty,v_tag){
+{
+const v_tags = am_enumTags(v_ty);
+let v_i = 0;
+while (($at(v_tags,v_i)!==v_tag)) {
+v_i = $int((v_i+1));
+}
+return am_text(v_i);
+}
+}
+
+function am_xChoice(v_c,v_plan,v_e,v_slow){
+{
+if (($get(v_e,"kind")==="enum")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"b8");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),("#"+am_xOrdinal($get(v_e,"ty"),$get(v_e,"value"))));
+}
+else {
+if (($get(v_e,"kind")==="at")) {
+am_xReadWord(v_c,v_plan,$get(v_e,"args"),v_slow);
+}
+else {
+if (am_loopNamed(v_e)) {
+am_xGet(v_c,v_plan,am_loopOwner(v_e));
+}
+else {
+if (($get(v_e,"kind")==="letIn")) {
+am_xLoopLet(v_c,v_plan,v_e,v_slow);
+am_xChoice(v_c,v_plan,$at($get(v_e,"args"),1),v_slow);
+}
+else {
+am_xLoopCall(v_c,v_plan,v_e,$get(v_e,"ty"),v_slow,true);
+}
+}
+}
+}
+}
+}
+
 function am_xLoopScalar(v_c,v_plan,v_e,v_kind,v_slow){
 {
+if (am_nativeEnum(v_kind)) {
+am_xChoice(v_c,v_plan,v_e,v_slow);
+}
+else {
 if ((v_kind==="int")) {
 am_xLoopValue(v_c,v_plan,v_e,v_slow);
 }
@@ -6991,6 +7637,7 @@ am_xLoopUnit(v_c,v_plan,v_e,v_slow);
 else {
 am_xLoopReal(v_c,v_plan,v_e,v_slow);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"66480f7ec0");
+}
 }
 }
 }
@@ -7027,6 +7674,10 @@ else {
 if (($get(v_e,"kind")==="at")) {
 am_xCheckedIndex(v_c,v_plan,$get(v_e,"args"),v_slow);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"0fb70441");
+if (($get(v_e,"value")==="codePoint")) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"8d880028ffff81f9ff030000");
+am_xJump(v_c,"0f86",v_slow);
+}
 }
 else {
 if (($get(v_e,"kind")==="var")) {
@@ -7366,6 +8017,10 @@ function am_xLoopCall(v_c,v_plan,v_e,v_kind,v_slow,v_exact){
 {
 const v_inlined = am_loopInlined(v_plan,v_e);
 if ((v_inlined!==v_e)) {
+if (am_nativeEnum(v_kind)) {
+am_xChoice(v_c,v_plan,v_inlined,v_slow);
+}
+else {
 if ((v_kind==="int")) {
 am_xLoopInteger(v_c,v_plan,v_inlined,v_slow,v_exact);
 }
@@ -7375,6 +8030,7 @@ am_xLoopUnit(v_c,v_plan,v_inlined,v_slow);
 }
 else {
 am_xLoopReal(v_c,v_plan,v_inlined,v_slow);
+}
 }
 }
 return 0;
@@ -7535,6 +8191,10 @@ if ((v_kind==="none")) {
 am_xOp(v_c,"drop");
 }
 else {
+if (am_nativeEnum(v_kind)) {
+am_xOp(v_c,"unbox_choice");
+}
+else {
 if ((v_kind==="int")) {
 am_xOp(v_c,"unbox_i64");
 }
@@ -7546,6 +8206,7 @@ am_push($check($get(v_c,"lines"),"List","push.arg1"),"66480f7ec0");
 else {
 am_xOp(v_c,"condition");
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"89c0");
+}
 }
 }
 }
@@ -7566,6 +8227,10 @@ if ((v_ty==="IntBuffer")) {
 v_kinds = (v_kinds+"b");
 }
 else {
+if (am_nativeEnum(v_ty)) {
+v_kinds = (v_kinds+"e");
+}
+else {
 if ((v_ty==="String")) {
 v_kinds = (v_kinds+"s");
 }
@@ -7575,6 +8240,7 @@ v_kinds = (v_kinds+"l");
 }
 else {
 v_kinds = (v_kinds+$index(am_nativeKind(v_ty),0));
+}
 }
 }
 }
@@ -7596,7 +8262,14 @@ am_push($check($get(v_c,"lines"),"List","push.arg1"),"bf");
 am_push($check($get(v_c,"lines"),"List","push.arg1"),("#"+am_text(am_len($get(v_f,"params")))));
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"ba");
 am_push($check($get(v_c,"lines"),"List","push.arg1"),("#"+am_xKindCode(am_nativeKind($get(v_f,"ty")))));
+if (am_nativeEnum($get(v_f,"ty"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"488d0d");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),$dynamic("+","&",$get(v_f,"ty")));
+am_xOp(v_c,"return_choice");
+}
+else {
 am_xOp(v_c,"return_native");
+}
 am_xWord(v_c,"4881c4",v_words);
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"415c5dc3");
 am_xMark(v_c,v_slow);
@@ -7758,13 +8431,19 @@ let v_i = 0;
 while ((v_i<am_len($get(v_plan,"names")))) {
 const v_slot = $at($get(v_plan,"slots"),v_i);
 const v_id = $get(v_slot,"id");
-if ((am_contains($get(v_plan,"writes"),v_id)||(($check(v_declared,"Bool","&&")&&($at(v_id,0)!=="$"))&&(($get(v_plan,"output")!=="")||am_contains($get(v_plan,"locals"),v_id))))) {
+if ((am_contains($get(v_plan,"writes"),v_id)||(($check(v_declared,"Bool","&&")&&(($at(v_id,0)!=="$")||(am_slice(v_id,0,5)==="$enum")))&&(($get(v_plan,"output")!=="")||am_contains($get(v_plan,"locals"),v_id))))) {
 if (($get(v_slot,"kind")==="real")) {
 am_xWord(v_c,"f20f1085",$get(v_slot,"place"));
 am_xOp(v_c,"box_f64");
 }
 else {
 am_xWord(v_c,"488bbd",$get(v_slot,"place"));
+if (am_nativeEnum($get(v_slot,"kind"))) {
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"488d35");
+am_push($check($get(v_c,"lines"),"List","push.arg1"),$dynamic("+","&",$get(v_slot,"kind")));
+am_xOp(v_c,"box_choice");
+}
+else {
 if (($get(v_slot,"kind")==="int")) {
 am_xOp(v_c,"box_i64");
 }
@@ -7774,6 +8453,7 @@ am_xOp(v_c,"box_unit");
 }
 else {
 am_xOp(v_c,"box_flag");
+}
 }
 }
 }
@@ -7876,6 +8556,10 @@ am_xOp(v_c,"unbox_f64");
 am_xWord(v_c,"f20f1185",$get(v_slot,"place"));
 return 0;
 }
+if (am_nativeEnum($get(v_slot,"kind"))) {
+am_xOp(v_c,"unbox_choice");
+}
+else {
 if (($get(v_slot,"kind")==="int")) {
 am_xOp(v_c,"unbox_i64");
 }
@@ -7886,6 +8570,7 @@ am_xOp(v_c,"unbox_unit");
 else {
 am_xOp(v_c,"condition");
 am_push($check($get(v_c,"lines"),"List","push.arg1"),"89c0");
+}
 }
 }
 am_xWord(v_c,"488985",$get(v_slot,"place"));
@@ -8051,7 +8736,12 @@ am_xResumeHere(v_c,$at($at(v_shape,1),0));
 }
 am_xSlot(v_c,"load",v_data);
 am_xSlot(v_c,"load",v_index);
+if ((($get($at($get(v_item,"args"),0),"ty")==="String")||($get($at($get(v_item,"args"),0),"ty")==="Any"))) {
+am_xSlot(v_c,"iterate",v_index);
+}
+else {
 am_xOp(v_c,"at");
+}
 am_xSlot(v_c,"store",$get(v_item,"value"));
 am_xBlock(v_c,$at($get(v_item,"args"),1),v_exitLabel);
 if ((am_len(v_shape)>0)) {
@@ -8214,15 +8904,11 @@ v_i = $uint($int((v_i-1)),"i");
 am_xSlot(v_c,"store",$get($at($get(v_f,"params"),v_i),"name"));
 }
 if (($get(v_f,"kind")==="record")) {
-am_xString(v_c,"record",$get(v_f,"name"));
-const v_prefix = am_slice($get(v_f,"name"),0,$int((am_len($get(v_f,"name"))-am_len($get(v_f,"ty")))));
+am_xString(v_c,"record",$get(v_f,"ty"));
 while ((v_i<am_len($get(v_f,"params")))) {
 const v_field = $at($get(v_f,"params"),v_i);
 am_xSlot(v_c,"load",$get(v_field,"name"));
 let v_ty = $get(v_field,"ty");
-if (((!am_primitive(v_ty))&&(!am_contains(v_ty,"$")))) {
-v_ty = $dynamic("+",v_prefix,v_ty);
-}
 if ((!$check($get(v_field,"writable"),"Bool","!"))) {
 v_ty = "";
 }
@@ -8292,7 +8978,7 @@ return am_join((v_c).am_lines,"\n");
 function am_compile(v_path,v_source,v_mode){
 {
 const v_program = am_Program(am_list(),am_list(),"");
-const v_work = am_GenericBuild(am_list(),am_list());
+const v_work = am_GenericBuild(am_list(),am_list(),am_list(),am_list());
 am_unit(v_path,v_source,"",am_list(),v_program,v_work);
 am_specialize(v_work,v_program);
 if (((v_mode==="ir-strict")||(v_mode==="x64-strict"))) {
@@ -8318,8 +9004,13 @@ am_push(v_tests,(((("["+am_quote($check($get(v_f,"name"),"String","quote.arg1"))
 }
 }
 else {
-if ((($get(v_f,"kind")!=="enum")&&($get(v_f,"kind")!=="generic"))) {
+if (($get(v_f,"kind")==="enum")) {
+am_push(v_pieces,am_jsEnum(v_f));
+}
+else {
+if (($get(v_f,"kind")!=="generic")) {
 am_push(v_pieces,am_jsFunction(v_f,v_mode));
+}
 }
 }
 v_i = $int((v_i+1));

@@ -20,7 +20,7 @@ function branch(p): Block {
 function bufferOwner(p, e): boolean {
     if (e.kind == "var") { return true; }
     if (e.kind != "field" || e.args[0].kind != "var") { return false; }
-    const def = find(p.defs, e.args[0].ty);
+    const def = recordDefinition(p, e.args[0].ty);
     if (def == false || def.kind != "struct") { return false; }
     const field = find(def.params, e.value);
     return field != false && !field.writable;

@@ -40,11 +40,11 @@ function collectionBindings(defs) {
     builtin(defs, "sys.setValues", list("StringSet"), "List:String");
     builtin(defs, "sys.newStrings", list(), "StringBuffer");
     builtin(defs, "sys.appendString", list("StringBuffer", "String"), "Unit");
-    builtin(defs, "sys.strings", list("StringBuffer"), "List:String");
+    builtin(defs, "sys.strings", list("StringBuffer", "Bool"), "List:String");
     builtin(defs, "sys.newInts", list(), "IntBuffer");
     builtin(defs, "sys.appendInt", list("IntBuffer", "Z"), "Unit");
     builtin(defs, "sys.intAt", list("IntBuffer", "N"), "Z");
     builtin(defs, "sys.setInt", list("IntBuffer", "N", "Z"), "Unit");
-    builtin(defs, "sys.ints", list("IntBuffer"), "List:Z");
+    builtin(defs, "sys.ints", list("IntBuffer", "Bool"), "List:Z");
     builtin(defs, "sys.chunks", list("List:Z", "N"), "List:List:Z");
 }

@@ -12,7 +12,8 @@ function parameters(p, fields): Array {
 }
 function declare(p, sig) {
     if (!p.checking) {
-        if (primitive(canonical(sig.name)) || find(p.defs, sig.name) != false) {
+        const namedR = sig.name == "R" && (sig.kind == "struct" || sig.kind == "recordTemplate");
+        if ((!namedR && primitive(canonical(sig.name))) || find(p.defs, sig.name) != false) {
             error(p, "duplicate or reserved definition " + sig.name);
         }
         push(p.defs, sig);
@@ -21,11 +22,17 @@ function declare(p, sig) {
 function recordDef(p): Fn {
     const start = position(p);
     const id = name(p);
+    const variables = typeParameters(p);
     expect(p, "(");
     const fields = parameters(p, true);
     expect(p, ";");
-    declare(p, Signature(id, fields, id, "struct"));
-    return Fn(p.path, start, p.prefix + id, "record", fields, id, list(), list(), list(), list(), "");
+    if (len(variables) > 0) { return recordTemplate(p, start, id, variables, fields); }
+    const def = find(p.defs, id);
+    if (!p.checking) {
+        let i = 0;
+        while (i < len(fields)) { push(def.params, fields[i]); i = i + 1; }
+    }
+    return Fn(p.path, start, p.prefix + id, "record", fields, def.ty, list(), list(), list(), list(), "");
 }
 
 function contracts(p, kind): Array {

@@ -58,7 +58,8 @@ function xFor(c, item, exitLabel) {
     if (len(shape) > 0) { xResumeHere(c, shape[1][0]); }
     xSlot(c, "load", data);
     xSlot(c, "load", index);
-    xOp(c, "at");
+    if (item.args[0].ty == "String" || item.args[0].ty == "Any") { xSlot(c, "iterate", index); }
+    else { xOp(c, "at"); }
     xSlot(c, "store", item.value);
     xBlock(c, item.args[1], exitLabel);
     if (len(shape) > 0) { xResumeHere(c, shape[1][len(shape[1]) - 1]); }

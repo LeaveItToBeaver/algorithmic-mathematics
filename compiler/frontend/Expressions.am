@@ -29,7 +29,7 @@ function expression(p, minimum): Expr {
 function pureCall(target): boolean {
     return contains(list("len", "lowerBound", "isSorted", "half", "min", "max", "abs", "floor", "sqrt",
         "std$Arrays$ints", "std$Arrays$filled", "std$Arrays$appendInt", "std$Arrays$toInts",
-        "std$Arrays$chunks"), target);
+        "std$Arrays$chunks", "std$Arrays$drainInts"), target);
 }
 // Only a const binding that received a fresh buffer in this body can change.
 function scratch(p, e): boolean {
@@ -51,7 +51,8 @@ function resolvedCall(p, id, handled): Expr {
     if (p.pure && p.checking && !pureCall(target) && !(def != false && def.kind == "algorithm")) {
         diagnostic(p.path, p.source, start, "algorithm or contract cannot call " + id);
     }
-    const generic = def != false && def.kind == "generic";
+    const generic = def != false && (def.kind == "generic" || def.kind == "recordTemplate");
+    const overload = def != false && def.kind == "builtin" && contains(list("min", "max", "abs"), id);
     const types = typeArguments(p);
     if (p.checking && !generic && len(types) > 0) { error(p, id + " has no type parameters"); }
     const args = list();
@@ -60,7 +61,7 @@ function resolvedCall(p, id, handled): Expr {
         let more = true;
         while (more) {
             const value = expression(p, 1);
-            if (!generic && def != false && len(args) < len(def.params)) {
+            if (!generic && !overload && def != false && len(args) < len(def.params)) {
                 const param = def.params[len(args)];
                 push(args, checked(p, value, param.ty, id + "." + param.name));
             } else { push(args, value); }
@@ -68,13 +69,14 @@ function resolvedCall(p, id, handled): Expr {
         }
         expect(p, ")");
     }
+    if (overload) { return numericBuiltin(p, start, def, args); }
     if (generic) {
         if (p.checking) { return genericCall(p, def, start, types, args, handled); }
         return Expr(start, "call", "Any", target, args);
     }
     let ty = "Any";
     if (def != false) {
-        if (id != "list" && len(args) != len(def.params)) {
+        if (id != "list" && (p.checking || def.kind != "struct") && len(args) != len(def.params)) {
             diagnostic(p.path, p.source, start, id + " expects " + text(len(def.params)) + " arguments, got " + text(len(args)));
         }
         ty = def.ty;
@@ -87,6 +89,9 @@ function resolvedCall(p, id, handled): Expr {
     }
     if (p.pure && target == "std$Arrays$appendInt" && len(args) > 0 && !scratch(p, args[0])) {
         diagnostic(p.path, p.source, start, "an algorithm can only append to a scratch buffer it allocated");
+    }
+    if (p.pure && target == "std$Arrays$drainInts" && !scratch(p, args[0])) {
+        diagnostic(p.path, p.source, start, "an algorithm can only drain a scratch buffer it allocated");
     }
     if (imported != false) { return Expr(start, "call", ty, imported.target, args); }
     if (def != false && def.kind == "builtin") {

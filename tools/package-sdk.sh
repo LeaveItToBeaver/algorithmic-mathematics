@@ -17,10 +17,11 @@ mkdir "$stage" "$tmp/unpacked" "$tmp/dist"
 
 (
     cd "$root"
-    cp "$sdk"/{am,amc,runtime.elf,runtime.map,LICENSE} "$stage/"
+    cp "$sdk"/{am,amc,runtime.elf,runtime.map,LICENSE,VERSION} "$stage/"
     # Keep build outputs, credentials, and untracked local examples out.
     git ls-files -z -- compiler/compiler.am compiler/frontend compiler/analysis compiler/backend \
         std examples 'tests/*.am' | xargs -0 -r cp --parents -t "$stage" --
+    cmp VERSION "$stage/VERSION"
     diff -qr "$stage/std" "$sdk/std"
     cp docs/sdk.md "$stage/README.md"
     git rev-parse HEAD > "$stage/REVISION"
@@ -38,8 +39,10 @@ tar -C "$tmp" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - "
     cd "$tmp/unpacked/$name"
     sha256sum --quiet -c SHA256SUMS
     am() { env -i PATH=/nonexistent ./am "$@"; }
+    [[ $(am --version) == "AMLang $(cat VERSION)" ]]
     am rebuild compiler/compiler.am next-amc
     cmp amc next-amc
+    am test examples/frames.am
     am test tests/standard.am
     am test tests/buffer-loops.am
     am test examples/arena/lantern.am

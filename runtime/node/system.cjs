@@ -132,16 +132,22 @@ const $sys = {
 };
 
 // Opaque handles carry no user-accessible mutable fields. The storage is a
-// private field that only this runtime can read. Only a typed immutable copy
-// crosses into array operations and adaptive algorithms.
-class $Handle {
+// private field on a plain object. In particular, a public handle must not
+// expose the storage accessor via its prototype's constructor.
+class $Handle extends $Stamp {
     #storage;
     constructor(type, storage) {
-        this.$type = type;
-        this.$writable = {};
+        super({$type:type, $writable:{}});
         this.#storage = storage;
     }
     static storage(handle) { return handle.#storage; }
+    static snapshot(handle, ty, drain) {
+        const data = handle.#storage;
+        if (!drain) return $snapshot(data, ty);
+        // All aliases keep the handle. Only the old backing store leaves.
+        handle.#storage = [];
+        return $typed(data, ty);
+    }
     static is(value) { return value !== null && typeof value === "object" && #storage in value; }
 }
 const $handle = (type, storage) => $record(new $Handle(type, storage));
@@ -166,12 +172,12 @@ Object.assign($sys, {
     setValues: s => $strings([...$store(s)].sort()),
     newStrings: () => $handle("StringBuffer", []),
     appendString(b, v) { $store(b).push(v); },
-    strings: b => $strings($store(b)),
+    strings: (b, drain) => $Handle.snapshot(b, "List:String", drain),
     newInts: () => $handle("IntBuffer", []),
     appendInt(b, v) { $store(b).push(v); },
     intAt: (b, i) => $word($store(b), i),
     setInt(b, i, v) { $setWord($store(b), i, v); },
-    ints: b => $snapshot($store(b), "List:Z"),
+    ints: (b, drain) => $Handle.snapshot(b, "List:Z", drain),
     // std.Arrays checks the width. Each row is its own immutable snapshot of
     // elements that were checked when the integer snapshot was made.
     chunks(values, width) {

@@ -87,7 +87,8 @@ function matchResult(p, start): Block {
     let value = Expr(start, "empty", "Any", "", list());
     let after = p.pos + 1;
     if (after < len(p.tokens) && p.tokens[after].raw == ".") { after = after + 2; }
-    if (after < len(p.tokens) && contains(list("(", "<"), p.tokens[after].raw)) {
+    if (after < len(p.tokens) && contains(list("(", "<"), p.tokens[after].raw)
+        && !enumStart(p, peek(p))) {
         let id = name(p);
         if (eat(p, ".")) { id = id + "." + name(p); }
         value = resolvedCall(p, id, true);

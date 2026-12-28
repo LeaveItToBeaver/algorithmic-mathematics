@@ -1070,7 +1070,7 @@ for (const [label, code, pattern] of [
         "import std.Arrays algorithm f(n:int):int{const a=Arrays.range(0,n);return 0;}", /cannot call Arrays.range/],
     ["a string list result", 'algorithm f(n:int):Array<string>{return ["a"];}', /an integer, boolean or a typed array/],
     ["a string buffer input", "algorithm f(s:StringBuffer):int{return 0;}", /algorithm parameter/],
-    ["a record array element", "record Foo(n:int); function g(){const a:Array<Array<Foo>>=[];}",
+    ["a dynamic record array element", "record Foo(n:Any); function g(){const a:Array<Array<Foo>>=[];}",
         /scalar or typed array element/],
     ["an untyped inner array", "function g(){const a:Array<Array>=[];}", /scalar or typed array element/],
     ["a mixed nested literal", 'function g(){const a:Array<Array<int>>=[[1,"x"]];}', /expected int, got string/],
@@ -1103,3 +1103,72 @@ test("the Rust emitter rejects buffer algorithms and array results without writi
         });
     }
 });
+
+test("libraries retain nominal records inside snapshots, options, generic instances and payload factories",()=>fixture(
+    `import std.Arrays
+    export Player, Frame, Event, pick, frame, unwrap, roster, score
+    record Player(name:string, stats:Array<u8>);
+    record Frame<T>(t:u64,item:T);
+    enum Event{Wait, Join(Player), Move(f32,f32), Batch(Array<Player>)}
+    function pick(xs:Array<Player>):Option<Player>{return Arrays.first(xs);}
+    function roster(p:Player):Array<Player>{return [p];}
+    function frame(p:Player):Frame<Player>{return Frame(1u64,p);}
+    function unwrap(f:Frame<Player>):Player{return f.item;}
+    function score(e:Event):int{
+        match(e){
+            Event.Wait{return 0;}
+            Event.Join(p){return p.stats[0];}
+            Event.Move(dx,dy){return dx+dy;}
+            Event.Batch(players){return players[0].stats[0];}
+        }
+    }`,
+    (file,dir)=>{
+        const dest=path.join(dir,"game.cjs");
+        ok(node(cli,"library",file,dest));
+        const game=require(dest);
+        assert.equal(game.Frame,undefined);
+        const stats=[7,11], p=game.Player("Ada",stats);
+        stats[0]=3;
+        const event=game.Event.Join(p), party=game.Event.Batch([p]);
+        assert.equal(game.score(party),7);
+        assert.equal(game.score(event),7);
+        assert.equal(game.score(game.Event.Move(1.5,2.5)),4);
+        assert.equal(game.score(game.Event.Wait),0);
+        assert.equal(game.pick([]),null);
+        assert.equal(game.pick([p]),p);
+        const roster=game.roster(p), frame=game.frame(p);
+        assert.equal(game.pick(roster),p);
+        assert.equal(game.unwrap(frame),p);
+        assert.deepEqual(frame,{t:1n,item:{name:"Ada",stats:[7,11]}});
+        assert.deepEqual(event.values,[p]);
+        for (const item of [roster,frame,frame.item.stats,event,event.values,party.values[0]])
+            assert.ok(Object.isFrozen(item));
+        assert.throws(()=>game.score({...event}),/expected Event/);
+        assert.throws(()=>game.Event.Join({...p}),/expected Player/);
+        assert.throws(()=>game.pick([{...p}]),/expected Player/);
+        assert.throws(()=>game.unwrap({...frame}),/expected Rec:Frame/);
+        assert.throws(()=>game.Event.Move(1),/tuple of length 2/);
+        assert.throws(()=>game.Event.Move(Infinity,2),/expected f32/);
+    }));
+
+test("drained typed snapshots never expose a writable storage alias to JavaScript",()=>fixture(
+    `import std.Arrays export make, append, finish, readAll
+    function make():IntBuffer{return Arrays.ints();}
+    function append(b:IntBuffer,n:int):void{Arrays.appendInt(b,n);}
+    function finish(b:IntBuffer):Array<int>{return Arrays.drainInts(b);}
+    function readAll(b:IntBuffer):Array<int>{return Arrays.toInts(b);}`,
+    (file,dir)=>{
+        const dest=path.join(dir,"arrays.cjs");
+        ok(node(cli,"library",file,dest));
+        const lib=require(dest), b=lib.make();
+        assert.equal(b.constructor.storage,undefined);
+        for(let i=0;i<90;i++) lib.append(b,i);
+        const snapshot=lib.finish(b);
+        assert.ok(Object.isFrozen(snapshot));
+        assert.deepEqual(lib.readAll(b),[]);
+        assert.throws(()=>lib.append(b,2**53),/expected int/);
+        lib.append(b,10);
+        assert.equal(snapshot[0],0);
+        assert.equal(snapshot[89],89);
+        assert.throws(()=>lib.finish({...b}),/expected IntBuffer/);
+    }));

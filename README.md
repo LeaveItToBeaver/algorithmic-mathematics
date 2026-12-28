@@ -4,11 +4,15 @@ Write a readable algorithm, then give it faster implementations for inputs where
 
 [Language charter](docs/DESIGN.md) · [Compiler guide](docs/compiler.md) · [Adaptive algorithms](docs/adaptive.md) · [Build targets](docs/targets.md) · [Changelog](CHANGELOG.md) · [Roadmap](HANDOFF.md)
 
+Current development version **[0.4.0-dev](VERSION)**
+
 **[v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0)** is the first public release. The [0.2 and 0.3 development milestones](HANDOFF.md#active-milestone) are implemented on `main`. Use `main` for the latest compiler and standard library. The released SDK below predates these changes.
 
 ## Try the current compiler
 
 ```sh
+./am --version
+./am run examples/frames.am
 ./am run examples/replay.am
 ./am verify examples/replay.am middleTick examples/replay.domains.json
 ./am run examples/palette.am
@@ -17,7 +21,9 @@ Write a readable algorithm, then give it faster implementations for inputs where
 node examples/leaderboard.cjs ./ranking.cjs 2 < examples/feed.ndjson
 ```
 
-[Replay game input](examples/replay.am) with `Array<(u64, Action)>`. The program prints `tick 9007199254740994 Wait` followed by `[1,1]`. The second command [checks the midpoint](docs/adaptive.md#checking-wide-integers) on 21 valid tick pairs. See [enums and tuples](docs/compiler.md#enums-and-tuples), [generic functions](docs/compiler.md#generic-functions) and [64-bit arithmetic](docs/compiler.md#exact-64-bit-integers).
+The [frames example](examples/frames.am) reads `Array<Frame<Event>>`, matches movement and sample payloads, and prints `{"x":5.5,"y":1.25}`. [Records in collections](docs/compiler.md#records-in-collections) work with ordinary generic functions, `Option` and `Result`. For a retained window of input, see [buffer transfers and slices](std/README.md#buffer-transfers-and-slices).
+
+[Replay game input](examples/replay.am) with `Array<(u64, Action)>`. The program prints `tick 9007199254740994 Wait` followed by `[1,1]`. The `verify` command [checks the midpoint](docs/adaptive.md#checking-wide-integers) on 21 valid tick pairs. See [enums and tuples](docs/compiler.md#enums-and-tuples), [generic functions](docs/compiler.md#generic-functions) and [64-bit arithmetic](docs/compiler.md#exact-64-bit-integers).
 
 [Render a terminal palette](examples/palette.am) with checked byte values, Unicode characters and `Option<char>`. The example prints `░▒▓██▓▒░`. See [numeric types](docs/compiler.md#types-and-safety-boundaries) and [geometry and color](std/README.md#geometry-and-color) for more examples.
 

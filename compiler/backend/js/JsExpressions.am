@@ -34,10 +34,17 @@ function jsValue(e, direct): string {
     if (k == "var") { return "v_" + v; }
     if (k == "wide") { return "(" + v + "n)"; }
     if (k == "wideNeg") { return "$wide(-(" + jsValue(a[0], direct) + "), " + quote("i64") + ")"; }
+    if (k == "wideCall") { return "$wideOp(" + quote(v) + "," + quote(e.ty) + "," + jsArgs(a, direct) + ")"; }
     if (k == "wideOp") {
         return "$wideOp(" + quote(v) + "," + quote(a[0].ty) + "," + jsArgs(a, direct) + ")";
     }
-    if (k == "enum") { return "$enumType(" + quote(e.ty) + ")[" + quote(v) + "]"; }
+    if (k == "enum") {
+        const member = "$enumType(" + quote(e.ty) + ")[" + quote(v) + "]";
+        if (len(a) == 0) { return member; }
+        return member + "(" + jsArgs(a, direct) + ")";
+    }
+    if (k == "isTag") { return "(" + jsValue(a[0], direct) + ".tag===" + quote(v) + ")"; }
+    if (k == "payload") { return "$payloads.get(" + jsValue(a[0], direct) + ")[" + v + "]"; }
     if (k == "tuple") { return "$tuple([" + jsArgs(a, direct) + "]," + quote(e.ty) + ")"; }
     if (k == "same") {
         const compare = "$same(" + jsArgs(a, direct) + ")";

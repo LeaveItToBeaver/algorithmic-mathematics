@@ -45,7 +45,7 @@ function tupleExpression(p, start): Expr {
         const value = values[i];
         let ty = value.ty;
         if (ty == "Number") { ty = "R"; }
-        if (p.checking && !dataValue(ty)) { error(p, "tuple items need concrete immutable types"); }
+        if (p.checking && !dataArgument(p, ty)) { error(p, "tuple items need concrete immutable types"); }
         push(types, ty);
         push(items, checked(p, value, ty, "tuple item"));
         i = i + 1;

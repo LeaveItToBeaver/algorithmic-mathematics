@@ -6,6 +6,12 @@ function xLoopUnit(c, plan, e, slow) {
     } else if (e.kind == "at") {
         xCheckedIndex(c, plan, e.args, slow);
         push(c.lines, "0fb70441"); // movzx eax,word [rcx+rax*2]
+        if (e.value == "codePoint") {
+            // Resume at the read, before the body has any effects. The
+            // checked iterator handles high surrogates, paired or alone.
+            push(c.lines, "8d880028ffff81f9ff030000"); // lea ecx,[rax-0xd800] / cmp ecx,0x3ff
+            xJump(c, "0f86", slow); // unsigned <=
+        }
     } else if (e.kind == "var") { xGet(c, plan, e.value); }
     else if (e.kind == "letIn") {
         xLoopLet(c, plan, e, slow);

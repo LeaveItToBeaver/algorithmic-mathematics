@@ -48,6 +48,7 @@ function loopTyped(ty): string {
     return "a " + shown;
 }
 function loopType(ty): string {
+    if (enumType(ty) || instanceType(ty)) { return typeName(ty); }
     if (ty == "Z") { return "int"; }
     if (ty == "N") { return "uint"; }
     if (ty == "Bool") { return "boolean"; }
@@ -83,7 +84,10 @@ function loopStatementName(kind): string {
 }
 function loopAssign(plan, line): boolean {
     const kind = loopKind(plan, line.ty);
-    if (kind == "") { return loopReject(plan, "stores " + loopTyped(line.ty) + " in " + line.value); }
+    if (kind == "") {
+        if (slice(line.value, 0, 5) == "$enum") { return loopReject(plan, "matches " + typeName(line.ty) + " with payloads"); }
+        return loopReject(plan, "stores " + loopTyped(line.ty) + " in " + line.value);
+    }
     if (kind == "unit" && loopBuilds(plan, line)) { return loopBuild(plan, line); }
     const value = line.args[0];
     if (kind == "unit" && !loopIsUnit(plan, value)) { return loopReject(plan, "stores a string in " + line.value); }
@@ -212,7 +216,9 @@ function forLoopShape(item, xs, index): Array {
     const cursor = Expr(here, "var", "Z", index, list());
     const size = Expr(here, "call", "N", "len", list(xs));
     const condition = Expr(here, "binary", "Bool", "<", list(cursor, size));
-    const readItem = Expr(here, "at", item.ty, "", list(xs, cursor));
+    let mode = "";
+    if (xs.ty == "String") { mode = "codePoint"; }
+    const readItem = Expr(here, "at", item.ty, mode, list(xs, cursor));
     const body = list(Expr(here, "const", item.ty, item.value, list(readItem)));
     let i = 0;
     while (i < len(item.args[1])) {
@@ -226,5 +232,5 @@ function forLoopShape(item, xs, index): Array {
 }
 // Whether the native backend tries its own path for a for statement.
 function forLoopEligible(item): boolean {
-    return (typedList(item.args[0].ty) && integer(item.ty)) || (item.args[0].ty == "String" && item.ty == "String");
+    return (typedList(item.args[0].ty) && (integral(item.ty) || nativeEnum(item.ty))) || (item.args[0].ty == "String" && item.ty == "String");
 }

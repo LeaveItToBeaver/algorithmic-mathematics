@@ -8,6 +8,7 @@ const { compiler, source, out, temporary, invoke, compile, intermediate, loops }
 const tools = path.join(__dirname, "tools");
 const testDir = path.join(__dirname, "tests");
 const usage = [
+    "node am.cjs --version",
     "node am.cjs run <source.am> [arguments...]",
     "node am.cjs check <source.am> [--strict]",
     "node am.cjs ir <source.am>",
@@ -76,6 +77,10 @@ function bootstrap(mode) {
 }
 function main([command, file, ...args]) {
     if (!command || command === "--help" || command === "help") return console.log(usage);
+    if (command === "--version" || command === "version") {
+        if (file !== undefined) throw new Error(usage);
+        return console.log("AMLang " + fs.readFileSync(path.join(__dirname, "VERSION"), "utf8").trim());
+    }
     if (["bootstrap", "rebuild", "verify-compiler"].includes(command)) {
         if (file !== undefined) throw new Error(usage);
         return bootstrap(command);

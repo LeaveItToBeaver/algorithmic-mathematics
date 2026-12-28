@@ -53,9 +53,19 @@ function xExpr(c, e) {
     if (k == "empty") { xOp(c, "unit"); }
     else if (k == "var") { xSlot(c, "load", v); }
     else if (k == "wide") { xString(c, "literal", e.ty + ":" + v); }
+    else if (k == "wideCall") { xArgs(c, a); xOp(c, v); }
     else if (k == "wideOp") { xArgs(c, a); xString(c, "binary", v); }
     else if (k == "wideNeg") { xExpr(c, a[0]); xString(c, "unary", v); }
-    else if (k == "enum") { xString(c, "literal", e.ty + "#" + v); }
+    else if (k == "enum") {
+        xString(c, "literal", e.ty + "#" + v);
+        if (len(a) > 0) {
+            xArgs(c, a);
+            xInt(c, "list", len(a));
+            xOp(c, "variant");
+        }
+    }
+    else if (k == "isTag") { xExpr(c, a[0]); xString(c, "is_tag", v); }
+    else if (k == "payload") { xExpr(c, a[0]); xInt(c, "payload", v); }
     else if (k == "same") {
         xArgs(c, a);
         xOp(c, "same");

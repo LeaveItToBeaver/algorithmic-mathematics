@@ -43,8 +43,13 @@ function canonical(ty): string {
     return ty;
 }
 function typeName(ty): string {
+    if (ty == "$R") { return "R"; }
     if (slice(ty, 0, 1) == "?") { return slice(ty, 1, len(ty)); }
     if (enumType(ty)) { return enumName(ty); }
+    if (instanceType(ty)) {
+        const args = typeName(recordArguments(ty));
+        return recordOrigin(ty) + "<" + slice(args, 1, len(args) - 1) + ">";
+    }
     if (tupleType(ty)) {
         const fields = tupleItems(ty);
         const names = list();
@@ -68,8 +73,7 @@ function annotation(p, marker): string {
     if (!eat(p, marker)) { return "Any"; }
     const ty = readType(p);
     if (p.checking && !primitive(ty)) {
-        const def = find(p.defs, ty);
-        if (def == false || def.kind != "struct") { error(p, "unknown type " + ty); }
+        if (find(p.work.ordinary, ty) == false) { error(p, "unknown type " + ty); }
     }
     return ty;
 }
@@ -79,30 +83,30 @@ function readType(p): string {
     if (eat(p, ".")) { ty = ty + "." + name(p); }
     const variable = find(p.vars, ty);
     if (variable != false) { return variable.ty; }
+    const raw = ty;
     ty = canonical(ty);
     if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
-    if (!primitive(ty)) {
-        const def = find(p.defs, ty);
+    if (!primitive(ty) || raw == "R") {
+        const def = find(p.defs, raw);
+        if (def != false && def.kind == "recordTemplate") { return recordAnnotation(p, ty, def); }
+        if (!p.checking && def == false && peek(p) == "<") { return recordAnnotation(p, ty, def); }
         if (def != false && (def.kind == "struct" || def.kind == "enum")) { return def.ty; }
+        if (p.checking && raw != "R") { error(p, "unknown type " + raw); }
     }
     return ty;
 }
 function dataValue(ty): boolean {
-    return slice(ty, 0, 1) == "?" || scalarType(ty) || typedList(ty) || enumType(ty) || tupleType(ty);
+    return slice(ty, 0, 1) == "?" || scalarType(ty) || typedList(ty) || enumType(ty) || tupleType(ty) || instanceType(ty);
 }
 function dataType(p, where): string {
     const ty = readType(p);
-    if (!dataValue(ty)) { error(p, where + " expected a scalar or typed array element, enum or tuple"); }
+    if (!dataArgument(p, ty)) { error(p, where + " expected a scalar or typed array element, enum, tuple or data record"); }
     return ty;
 }
 function arrayItem(p): string {
     const item = dataType(p, "Array");
     expect(p, ">");
     return item;
-}
-function runtimeType(p, ty): string {
-    if (primitive(ty) || contains(ty, "$")) { return ty; }
-    return p.prefix + ty;
 }
 function checked(p, value, target, where): Expr {
     if (target == "Any" || value.ty == target) { return value; }
@@ -128,7 +132,7 @@ function checked(p, value, target, where): Expr {
         && !wideCompatible(value.ty, target) && !(numeric(value.ty) && numeric(target)) && !(textual(value.ty) && textual(target))) {
         diagnostic(p.path, p.source, value.offset, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
     }
-    return Expr(value.offset, "check", target, where, list(value, runtimeType(p, target)));
+    return Expr(value.offset, "check", target, where, list(value, target));
 }
 function bind(p, id, ty, writable) {
     if (find(p.locals, id) != false) { error(p, "duplicate binding " + id); }
@@ -145,9 +149,10 @@ function binary(p, left, op, right): Expr {
     if (op == "=" || op == "==" || op == "!=") {
         let compared = "==";
         if (op == "!=") { compared = "!="; }
-        if (p.checking && (enumType(left.ty) || enumType(right.ty) || tupleType(left.ty) || tupleType(right.ty))) {
+        if (p.checking && (enumType(left.ty) || enumType(right.ty) || tupleType(left.ty) || tupleType(right.ty)
+            || instanceType(left.ty) || instanceType(right.ty))) {
             if (left.ty != right.ty) { error(p, "cannot compare " + typeName(left.ty) + " with " + typeName(right.ty)); }
-            if (tupleType(left.ty)) { return Expr(left.offset, "same", "Bool", compared, list(left, right)); }
+            return Expr(left.offset, "same", "Bool", compared, list(left, right));
         }
         return Expr(left.offset, "binary", "Bool", compared, list(left, right));
     }
@@ -178,7 +183,7 @@ function binary(p, left, op, right): Expr {
 
 function fieldType(p, ty, key, writing): string {
     if (!p.checking || ty == "Any") { return "Any"; }
-    const def = find(p.defs, ty);
+    const def = recordDefinition(p, ty);
     if (def == false || def.kind != "struct") { error(p, ty + " has no fields"); }
     const field = find(def.params, key);
     if (field == false) { error(p, "unknown field " + ty + "." + key); }

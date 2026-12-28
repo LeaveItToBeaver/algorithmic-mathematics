@@ -1,36 +1,64 @@
-// Encode the defining module and all tags in the type. This preserves
-// nominal identity through aliases, typed snapshots and generic instances.
+// Nominal identity includes the defining module and all tags. Field types
+// live in the signature, so forward references do not expand recursively.
 function enumType(ty): boolean { return slice(ty, 0, 5) == "Enum:"; }
 function enumName(ty): string {
     let i = 5;
     while (ty[i] != ":") { i = i + 1; }
     return slice(ty, 5, i);
 }
-function enumDef(p) {
+function enumPayload(p, scan): string {
+    if (!eat(p, "(")) { return "Unit"; }
+    if (scan) {
+        let depth = 1;
+        while (depth > 0) {
+            const token = take(p);
+            if (token == "(") { depth = depth + 1; }
+            if (token == ")") { depth = depth - 1; }
+        }
+        return "pending";
+    }
+    const types = list(dataType(p, "enum payload"));
+    while (eat(p, ",")) { push(types, dataType(p, "enum payload")); }
+    expect(p, ")");
+    return productType(types);
+}
+function enumDef(p, scan) {
     const id = name(p);
     expect(p, "{");
     const tags = list();
+    const members = list();
     while (peek(p) != "}") {
         const tag = name(p);
         if (contains(tags, tag)) { error(p, "duplicate enum member " + tag); }
         push(tags, tag);
-        if (!eat(p, ",")) { expect(p, "}"); return enumSignature(p, id, tags); }
+        push(members, Binding(tag, enumPayload(p, scan), false));
+        if (!eat(p, ",")) { expect(p, "}"); return enumSignature(p, id, tags, members); }
     }
     expect(p, "}");
-    return enumSignature(p, id, tags);
+    return enumSignature(p, id, tags, members);
 }
-function enumSignature(p, id, tags) {
+function enumSignature(p, id, tags, members) {
     if (len(tags) == 0) { error(p, "an enum needs at least one member"); }
     eat(p, ";");
-    return Signature(id, list(), "Enum:" + p.prefix + id + ":" + join(tags, ".") + ".", "enum");
+    let suffix = ".";
+    let i = 0;
+    while (i < len(members)) {
+        if (members[i].ty != "Unit") { suffix = ".!"; }
+        i = i + 1;
+    }
+    return Signature(id, members, "Enum:" + p.prefix + id + ":" + join(tags, ".") + suffix, "enum");
 }
-// All type annotations, including those in earlier parts, need complete
-// enum identities when signatures are collected.
+// Scan tags first, then collect payload types during the declaration pass.
+// All arms and constructors see the complete signatures in the checking pass.
 function collectEnums(p) {
     const start = p.pos;
     let depth = 0;
     while (peek(p) != "") {
-        if (depth == 0 && eat(p, "enum")) { declare(p, enumDef(p)); }
+        if (depth == 0 && eat(p, "enum")) { declare(p, enumDef(p, true)); }
+        else if (depth == 0 && eat(p, "record")) {
+            const id = name(p);
+            if (peek(p) == "(") { collectRecord(p, id); }
+        }
         else {
             const token = take(p);
             if (token == "{") { depth = depth + 1; }
@@ -49,7 +77,7 @@ function enumTags(ty): Array {
     }
     return names;
 }
-function enumValue(p, start, id): Expr {
+function enumMember(p, id) {
     let key = id;
     if (p.pos + 1 < len(p.tokens) && peek(p) == ".") {
         const qualified = key + "." + p.tokens[p.pos + 1].raw;
@@ -64,8 +92,35 @@ function enumValue(p, start, id): Expr {
     if (def == false || def.kind != "enum") { error(p, "expected an enum name"); }
     expect(p, ".");
     const tag = name(p);
-    if (!contains(enumTags(def.ty), tag)) { error(p, "unknown enum member " + key + "." + tag); }
-    return Expr(start, "enum", def.ty, tag, list());
+    const field = find(def.params, tag);
+    if (field == false) { error(p, "unknown enum member " + key + "." + tag); }
+    let types = list();
+    if (field.ty != "Unit") { types = tupleItems(field.ty); }
+    return Signature(tag, types, def.ty, "member");
+}
+function enumArity(p, member, count, parens) {
+    if (p.checking && (count != len(member.params) || (parens && count == 0))) {
+        error(p, member.name + " expects " + text(len(member.params)) + " payload values");
+    }
+}
+function enumValue(p, start, id): Expr {
+    const member = enumMember(p, id);
+    const args = list();
+    const parens = eat(p, "(");
+    if (parens && !eat(p, ")")) {
+        let more = true;
+        while (more) {
+            let value = expression(p, 1);
+            if (p.checking && len(args) < len(member.params)) {
+                value = checked(p, value, member.params[len(args)], member.name + " payload");
+            }
+            push(args, value);
+            more = eat(p, ",");
+        }
+        expect(p, ")");
+    }
+    enumArity(p, member, len(args), parens);
+    return Expr(start, "enum", member.ty, member.name, args);
 }
 function enumStart(p, id): boolean {
     const def = find(p.defs, id);
@@ -73,21 +128,43 @@ function enumStart(p, id): boolean {
     const member = find(p.defs, id + "." + p.tokens[p.pos + 1].raw);
     return member != false && member.kind == "enum";
 }
+function enumArm(p, saved, member): Block {
+    const start = position(p);
+    const lines = list();
+    const parens = eat(p, "(");
+    if (parens && !eat(p, ")")) {
+        let more = true;
+        while (more) {
+            const id = name(p);
+            let ty = "Any";
+            if (len(lines) < len(member.params)) { ty = member.params[len(lines)]; }
+            bind(p, id, ty, false);
+            const item = Expr(start, "payload", ty, text(len(lines)), list(saved));
+            push(lines, Expr(start, "const", ty, id, list(item)));
+            more = eat(p, ",");
+        }
+        expect(p, ")");
+    }
+    enumArity(p, member, len(lines), parens);
+    const body = block(p);
+    let i = 0;
+    while (i < len(lines)) { pop(p.locals); i = i + 1; }
+    i = 0;
+    while (i < len(body.nodes)) { push(lines, body.nodes[i]); i = i + 1; }
+    return Block(lines, body.returns);
+}
 function enumMatch(p, start, value): Block {
     const key = "$enum" + text(start);
     const saved = Expr(start, "var", value.ty, key, list());
     const tags = list();
-    const values = list();
     const arms = list();
     let done = true;
     while (!eat(p, "}")) {
-        const here = position(p);
-        const item = enumValue(p, here, name(p));
-        if (p.checking && value.ty != item.ty) { error(p, "expected a member of " + typeName(value.ty)); }
-        if (contains(tags, item.value)) { error(p, "duplicate match arm " + item.value); }
-        push(tags, item.value);
-        push(values, item);
-        const arm = block(p);
+        const member = enumMember(p, name(p));
+        if (p.checking && value.ty != member.ty) { error(p, "expected a member of " + typeName(value.ty)); }
+        if (contains(tags, member.name)) { error(p, "duplicate match arm " + member.name); }
+        push(tags, member.name);
+        const arm = enumArm(p, saved, member);
         push(arms, arm.nodes);
         done = done && arm.returns;
     }
@@ -105,7 +182,7 @@ function enumMatch(p, start, value): Block {
     let nodes = arms[i];
     while (i > 0) {
         i = i - 1;
-        const testNode = binary(p, saved, "==", values[i]);
+        const testNode = Expr(start, "isTag", "Bool", tags[i], list(saved));
         nodes = list(Expr(start, "if", "Unit", "", list(testNode, arms[i], nodes)));
     }
     const save = Expr(start, "const", value.ty, key, list(value));

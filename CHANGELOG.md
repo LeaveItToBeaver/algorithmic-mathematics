@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+Current development version **[0.4.0-dev](VERSION)**
+
 The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `main`. The current published preview is still v0.1.0.
+
+### Unicode iteration, native types and record collections
+
+- Fixed Linux string loops that split supplementary Unicode characters in half. Indexing, slicing and `len` still count UTF-16 units.
+- Eligible x86-64 loops and helper functions keep bounded integers, `f32` and tag-only enums in registers. Narrowing checks and binary32 rounding run at the write. Integer and tag-only enum arrays use packed words. [Compare eight checked workloads](benchmarks/README.md#native-type-costs).
+- [Data records](docs/compiler.md#records-in-collections) work in arrays, tuples, `Option`, `Result` and generic calls. Generic records support inferred and explicit type arguments. Enums support typed payloads and exhaustive bindings. `R` can name a type parameter or a record. The loop report describes payload matches using source names.
+- `abs`, `min` and `max` accept exact signed and unsigned 64-bit values. The absolute value of the signed minimum fails its range check.
+- [Arrays and Slices](std/README.md#buffer-transfers-and-slices) support handing off mutable storage and retaining read-only windows. The two private snapshot operations now take a transfer flag. Rebuild the compiler, runtime and standard library together.
+- `./am --version` and `./am version` read the development version on Node. The Linux driver embeds it at build time. Package checks compare the executable, SDK and source version.
 
 ### Replay data and exact arithmetic
 

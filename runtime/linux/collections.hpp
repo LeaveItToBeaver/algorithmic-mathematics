@@ -59,8 +59,11 @@ void rt_sys_appendString() {
     rt_unit();
 }
 void rt_sys_strings() {
+    const bool drain=boolean(take());
     auto xs=strings();
-    xs->items=collection("StringBuffer")->items;
+    auto b=collection("StringBuffer");
+    if (drain) xs->items.swap(b->items);
+    else xs->items=b->items;
     give(xs);
 }
 void rt_sys_newInts() { give(make_shared<Collection>("IntBuffer")); }
@@ -84,9 +87,12 @@ void rt_sys_setInt() {
     rt_unit();
 }
 void rt_sys_ints() {
+    const bool drain=boolean(take());
     auto xs=make_shared<Array>();
     xs->type="List:Z";
-    xs->words=collection("IntBuffer")->words;
+    auto b=collection("IntBuffer");
+    if (drain) xs->words.swap(b->words);
+    else xs->words=b->words;
     give(xs);
 }
 // std.Arrays checks the width. Rows copy packed words, keeping negative zero.

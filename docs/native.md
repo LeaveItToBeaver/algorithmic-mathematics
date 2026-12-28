@@ -65,7 +65,11 @@ From a repository checkout, `AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs`
 
 ## What is self-hosted
 
-The SDK supports [bounded integers, `f32`, `char`, enums, tuples, generic functions and `Option<T>`](compiler.md#types-and-safety-boundaries). The compiler keeps range checks and binary32 rounding on the ordinary execution path. The width in a type name specifies the allowed values. It does not set the size of an array element or field in memory.
+The SDK supports [bounded integers, `f32`, `char`, enums, tuples, generic functions and `Option<T>`](compiler.md#types-and-safety-boundaries). Eligible loops and helper calls keep bounded integers in machine words. A narrowing conversion extends the low bits back to the original width and compares the result with the input. A mismatch resumes at the checked statement before the write. Binary32 assignments round through a single-precision register and widen back to binary64. A nonfinite result also resumes before the write. The width in a type name specifies the allowed values. It does not set the size of an array element or field in memory.
+
+Tag-only enum values use declaration-order ordinals inside native regions. A boxed caller, a checked continuation or a function return reconstructs the member from its ordinal and original type. Tag-only enum and bounded integer arrays use one 64-bit word per element, including the existing signed-zero representation for integers. Enums with payloads keep their checked representation. See [type costs](../benchmarks/README.md#native-type-costs).
+
+A string `for` loop reads a code point at a time. A native read of a high surrogate resumes at the checked read before the loop body runs. The checked iterator consumes an additional UTF-16 unit only for a valid pair. Direct indexing still reads a single unit. A lone surrogate fails conversion to `char`.
 
 An `i64` or `u64` has a dedicated 64-bit payload. Checks use wider intermediate integers for arithmetic, including the signed minimum divided by −1. Multiplication checks even the case where a product exceeds a signed 128-bit temporary. Typed tuples use an immutable snapshot with a type for each slot. Generic instances are ordinary functions in the generated executable.
 
@@ -75,7 +79,7 @@ The AM64-1 object format contains hex instruction bytes, named labels, 32-bit im
 
 ## Checked integer loops
 
-[IntegerLoops.am](../compiler/analysis/IntegerLoops.am) and [NativeExpressions.am](../compiler/analysis/NativeExpressions.am) decide which `while` loops, and which `for ... of` loops over an integer array, run on unboxed values. A loop and the `while` loops nested inside it form one native region.
+[IntegerLoops.am](../compiler/analysis/IntegerLoops.am) and [NativeExpressions.am](../compiler/analysis/NativeExpressions.am) decide which `while` loops, and which `for ... of` loops over text, integer arrays or tag-only enum arrays, run on unboxed values. A loop and the `while` loops nested inside it form one native region.
 
 | Native | Notes |
 | --- | --- |

@@ -27,21 +27,24 @@ function letter(c: string): boolean {
     return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_";
 }
 
-// In Array<(int, int)>=... the closing '>' belongs to a type, but
-// (a+b)>=c is a comparison. Only inspect the immediately preceding type.
-function closesArray(tokens): boolean {
-    let i = len(tokens) - 1;
-    if (i < 2) { return false; }
-    if (tokens[i].raw == ">") { return true; }
-    if (tokens[i].raw == ")") {
-        let depth = 1;
-        while (i > 0 && depth > 0) {
-            i = i - 1;
-            if (tokens[i].raw == ")") { depth = depth + 1; }
-            if (tokens[i].raw == "(") { depth = depth - 1; }
-        }
-    } else if (tokens[i-1].raw == ".") { i = i - 2; }
-    return i >= 2 && tokens[i-1].raw == "<" && contains(list("Array", "List"), tokens[i-2].raw);
+// Distinguish the end of a type annotation (Box<int>=value) from
+// an ordinary >= comparison. Only a binding can need '=' here.
+function closesAnnotation(tokens): boolean {
+    let i = len(tokens);
+    let depth = 1;
+    while (i > 0) {
+        i = i - 1;
+        const token = tokens[i].raw;
+        if (token == ">") { depth = depth + 1; }
+        else if (token == "<") {
+            depth = depth - 1;
+            if (depth == 0) {
+                if (i >= 4 && tokens[i-2].raw == ".") { i = i - 2; }
+                return i >= 2 && tokens[i-2].raw == ":";
+            }
+        } else if (contains(list(";", "=", "{", "}"), token)) { return false; }
+    }
+    return false;
 }
 
 function lex(path: string, src: string): Array {
@@ -99,7 +102,7 @@ function lex(path: string, src: string): Array {
             push(tokens, Token(pair, start));
             emit = false;
             i = i + 2;
-        } else if (pair == ">=" && closesArray(tokens)) {
+        } else if (pair == ">=" && closesAnnotation(tokens)) {
             // Close a type annotation such as Array<int>= or Array<Array<int>>=.
             push(tokens, Token(">", start));
             emit = false;

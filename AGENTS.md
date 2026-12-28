@@ -34,7 +34,7 @@ When handing off, record what shipped, what was actually run, what remains uncer
 
 ## Current milestone
 
-Read the [current handoff](HANDOFF.md#active-milestone) first. Preserve exhaustive Result handling, alias and snapshot tests, bounded input, stable ties, intermediate failures and checked dispatch. Use `node benchmarks/feeds.cjs SDK [BASELINE_SDK]` and `node benchmarks/collide.cjs SDK` with a fresh SDK. Inspect the outputs before changing selection policy. Keep version tags separate from development milestones.
+Read the [current handoff](HANDOFF.md#active-milestone) first. Preserve exhaustive Result handling, alias and snapshot tests, bounded input, stable ties, intermediate failures and checked dispatch. Use `node benchmarks/feeds.cjs SDK [BASELINE_SDK]` and `node benchmarks/collide.cjs SDK` with a fresh SDK. Inspect the outputs before changing selection policy. Keep version tags separate from development milestones. [VERSION](VERSION) sets the version for both drivers. When advancing it, update the development version in README.md, HANDOFF.md and CHANGELOG.md together. Rebuild and repackage the SDK before checking `./am --version`.
 
 Update [HANDOFF.md](HANDOFF.md) as work progresses. Record user-visible changes under [Unreleased](CHANGELOG.md#unreleased) and keep published entries tied to their tags. Update the [standard library reference](std/README.md) when an API changes.
 
@@ -48,8 +48,9 @@ Keep public policy in std/*.am. When adding a host primitive, update compiler/fr
 - Reproduce validation with the commands above, `node am.cjs test examples/search.am`, `node am.cjs verify examples/search.am hasValue examples/search.domains.json`, and `node benchmarks/run.cjs`. Python and WebAssembly tests can skip locally if the tools are unavailable. Inspect skip counts. Set `AMLANG_REQUIRE_OPTIONAL=1`, as CI does, to turn those skips and the curl test into failures. The first full milestone run exercised both.
 - Regressions worth preserving include a dynamically indexed 9,007,199,254,740,991 plus two, a duplicate-sensitive first-index search, a stale sortedness fact after mutating an alias, and a candidate that misses the final element.
 - IR functions retain their source path, and nodes retain the starting offset. The diagnostics helper uses them to locate errors. A deterministic 128-case arithmetic test compares the two execution targets. Next, add end offsets and runtime call-site information, move constant checking into the shared front end and expand generated cases to aliasing and variant guards. Keep the native subset explicit. Investigate safe elimination of redundant reference work inside proven domains. Measure that separately from intentionally trusting variants.
+- Run `./am test examples/frames.am` and `./am loops benchmarks/types.am` on the development line. Preserve UTF-16 indexing and code-point iteration, including native fallback and re-entry. Scalar narrowing, enum ordinals, record identities and buffer ownership all have differential tests in tests/stdlib.test.cjs.
 - Ordinary generic functions are checked in their declaring module and specialized for concrete calls. Keep the generic templates out of emitted functions. Use `./am test examples/replay.am` and `./am verify examples/replay.am middleTick examples/replay.domains.json` when changing enum matching, tuple snapshots or wide arithmetic.
-- Generic records, type constraints, ownership and lifetime inference, native self-hosting on other architectures, proof-carrying optimizations, parallel hardware dispatch, package distribution and editor tooling remain open. See [DESIGN.md](docs/DESIGN.md) for the intended constraints.
+- Type constraints, ownership and lifetime inference, native self-hosting on other architectures, proof-carrying optimizations, parallel hardware dispatch, package distribution and editor tooling remain open. See [DESIGN.md](docs/DESIGN.md) for the intended constraints.
 
 ## Search performance handoff
 

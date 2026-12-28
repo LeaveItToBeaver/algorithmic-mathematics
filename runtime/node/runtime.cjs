@@ -13,13 +13,13 @@ function $run(main) {
 // console.log shows negative zero as -0, unlike text and the Linux target.
 function am_print(value) {
     if (typeof value === "bigint" || $enumNames.has(value)) return console.log(String(value));
-    if ($Typed.of(value)?.startsWith("(")) return console.log(am_encode(value));
+    if ($Typed.of(value)?.startsWith("(") || $isDataRecord(value)) return console.log(am_encode(value));
     console.log(value === 0 ? 0 : value);
 }
 function am_read(path) { return $fs.readFileSync(path, "utf8"); }
 function am_arg(i) { return process.argv[2 + i] ?? ""; }
 function am_text(value) {
-    if ($Typed.of(value)?.startsWith("(")) return am_encode(value);
+    if ($Typed.of(value)?.startsWith("(") || $isDataRecord(value)) return am_encode(value);
     return String(value);
 }
 function am_quote(value) { return JSON.stringify(value); }
@@ -45,7 +45,10 @@ function am_slice(xs, start, end) {
     // The elements of a typed snapshot were checked when it was made.
     return ty?.startsWith("List:") ? $typed(value, ty) : value;
 }
-function am_contains(xs, x) { return $seq(xs).includes(x); }
+function am_contains(xs, x) {
+    if (Array.isArray(xs) && ($enumNames.has(x) || $isDataRecord(x))) return xs.some(y => $same(x, y));
+    return $seq(xs).includes(x);
+}
 function am_join(xs, sep) { return $check(xs, "List", "join").join(sep); }
 function am_sqrt(x) { return Math.sqrt(x); }
 function am_abs(x) { return Math.abs(x); }
@@ -105,21 +108,40 @@ function $uint(value, where) {
 // A type tag alone does not establish the origin of a record or collection
 // passed into a compiled library by JavaScript.
 const $records = new WeakSet();
+// Immutable generic records expose their actual field names. The hidden
+// brand is checked by this library, including inside arrays and tuples.
+// Retain the exact snapshot even when the public boundary normally uses a
+// frozen copy for large arrays. A record or slice may itself leave the library.
+function $retain(value) { return $Typed.of(value) ? $Typed.freeze(value) : value; }
+function $isDataRecord(x) { return $records.has(x) && x.$type.startsWith("Rec:"); }
+function $dataRecord(ty, fields) {
+    Object.defineProperties(fields, {$type:{value:ty}, $writable:{value:{}}});
+    return $record(fields);
+}
 function $record(value) {
     $records.add(value);
     Object.freeze(value.$writable);
     return Object.keys(value.$writable).length ? Object.seal(value) : Object.freeze(value);
 }
-// A member is interned by the declaring type. Equal-looking strings and
-// objects cannot substitute for a checked enum value at a JS boundary.
-const $enums = new Map(), $enumNames = new WeakMap();
-function $enumType(ty) {
-    if (!$enums.has(ty)) {
+// Only this library can create enum values. Intern nullary members and
+// validate every factory call, including calls made directly by JavaScript.
+const $enums = new Map(), $enumNames = new WeakMap(), $payloads = new WeakMap();
+function $enumType(ty, fields) {
+    if (fields) {
         const members = Object.create(null);
-        for (const tag of ty.split(":")[2].split(".").filter(Boolean)) {
-            const value = Object.freeze({toString: () => tag, toJSON: () => tag});
-            $enumNames.set(value, ty);
-            members[tag] = value;
+        for (const [tag, shape] of fields) {
+            const brand = value => {
+                $enumNames.set(value, ty);
+                return Object.freeze(value);
+            };
+            members[tag] = shape === "Unit"
+                ? brand({tag, toString: () => tag, toJSON: () => tag})
+                : (...args) => {
+                    const values = $Typed.freeze($tuple(args, shape, tag));
+                    const value = {tag, values:$present(values), toString: () => am_encode(value)};
+                    $payloads.set(value, values);
+                    return brand(value);
+                };
         }
         $enums.set(ty, Object.freeze(members));
     }
@@ -160,6 +182,9 @@ function $wideOp(op, ty, x, y) {
         case "<=": return x <= y;
         case ">": return x > y;
         case ">=": return x >= y;
+        case "abs": return x < 0n ? $wide(-x, ty) : x;
+        case "min": return x < y ? x : y;
+        case "max": return x > y ? x : y;
         case "+": return $wide(x + y, ty);
         case "-": return $wide(x - y, ty);
         case "*": return $wide(x * y, ty);
@@ -169,6 +194,7 @@ function $wideOp(op, ty, x, y) {
     }
 }
 function $check(x, ty, where) {
+    if (x !== null && typeof x === "object") x = $publicRecords.get(x) ?? x;
     if (ty === "i64" || ty === "u64") return $wide(x, ty, where);
     if (typeof x === "bigint" && ["Z","N","i8","u8","i16","u16","i32","u32"].includes(ty)) {
         x = Number(x);
@@ -217,6 +243,10 @@ function $check(x, ty, where) {
 }
 function $contract(ok, message) { if (ok !== true) am_fail(message); }
 function $get(obj, key) {
+    if ($isDataRecord(obj)) {
+        if (!Object.hasOwn(obj, key)) am_fail("unknown field " + key);
+        return obj[key];
+    }
     if (obj == null || !Object.hasOwn(obj, "am_" + key)) am_fail("unknown field " + key);
     return obj["am_" + key];
 }
@@ -373,7 +403,7 @@ function am_sorted(xs) {
 function am_encode(value) {
     return JSON.stringify(value, (_, item) => {
         if (typeof item === "bigint") return String(item);
-        if (!item?.$type) return item;
+        if (!item?.$type || $isDataRecord(item)) return item;
         if ($Handle.is(item)) am_fail("use a snapshot to encode a collection");
         return Object.fromEntries(Object.keys(item).filter(k => k.startsWith("am_"))
             .map(k => [k.slice(3), item[k]]));
@@ -406,19 +436,42 @@ function $probe(types, row) {
 }
 // Expose public records as ordinary frozen JS data. Only this instance of
 // the compiled library can unwrap its own record for a subsequent call.
-const $publicRecords = new WeakMap();
+const $publicRecords = new WeakMap(), $publicViews = new WeakMap();
+function $present(value) {
+    if (value === null || typeof value !== "object") return value;
+    if ($publicViews.has(value)) return $publicViews.get(value);
+    const ty = $Typed.of(value);
+    let view;
+    if (ty) {
+        // Numeric snapshots stay on the existing constant-time return path.
+        if (/^List:(Z|N|R|String|Bool|char|f32|[iu](8|16|32|64))$/.test(ty)) return $leave(value);
+        for (let i=0; i<value.length; i++) {
+            const child = $present(value[i]);
+            if (child !== value[i]) {
+                if (!view) view = value.slice();
+                view[i] = child;
+            }
+        }
+        if (!view) return $leave(value);
+    } else if ($records.has(value) && !$Handle.is(value)) {
+        const data = $isDataRecord(value);
+        view = Object.fromEntries(Object.keys(value)
+            .filter(k => data || k.startsWith("am_")).map(k => [data ? k : k.slice(3), $present(value[k])]));
+    } else return $leave(value);
+    Object.freeze(view);
+    $publicRecords.set(view, value);
+    $publicViews.set(value, view);
+    return view;
+}
 function $external(fn, types, returnsRecord = false) {
     return (...args) => {
         const inputs = args.map(item => $publicRecords.get(item) ?? item);
         const result = fn(...$prepare(types, inputs));
-        if (!returnsRecord) return $leave(result);
-        if (returnsRecord === "option") return result[0] ? $leave(result[1]) : null;
+        if (returnsRecord === "option") return result[0] ? $present(result[1]) : null;
         if (returnsRecord === "result") return Object.freeze(result[0]
-            ? {ok:true, value:$leave(result[1])} : {ok:false, error:$leave(result[1])});
-        const view = Object.freeze(Object.fromEntries(Object.keys(result)
-            .filter(key => key.startsWith("am_")).map(key => [key.slice(3), $leave(result[key])])));
-        $publicRecords.set(view, result);
-        return view;
+            ? {ok:true, value:$present(result[1])} : {ok:false, error:$present(result[1])});
+        if (returnsRecord || $Typed.of(result) || $isDataRecord(result)) return $present(result);
+        return $leave(result);
     };
 }
 
@@ -468,6 +521,12 @@ function $firstIndex(xs, key) {
 // elements at every depth. Identity alone would reject an equal fresh array.
 function $same(a, b) {
     if (a === b) return true;
+    if ($enumNames.has(a)) {
+        return $enumNames.get(a) === $enumNames.get(b) && a.tag === b.tag && $same($payloads.get(a), $payloads.get(b));
+    }
+    if ($isDataRecord(a)) {
+        return $isDataRecord(b) && a.$type === b.$type && Object.keys(a).every(k => $same(a[k], b[k]));
+    }
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
         const x = a[i], y = b[i];

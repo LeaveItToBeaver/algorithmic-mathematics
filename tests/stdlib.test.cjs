@@ -37,6 +37,20 @@ function fixture(files, action) {
     });
 }
 
+test("drivers and milestone notes agree with VERSION", () => temporary(dir => {
+    const read = name => fs.readFileSync(path.join(root, name), "utf8");
+    const version = read("VERSION").trim();
+    assert.match(version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+    for (const flag of ["--version","version"]) {
+        assert.equal(ok(run(dir,[flag])), "AMLang " + version + "\n");
+    }
+    reject(run(dir,["--version","extra"]), /am\.cjs --version|invalid arguments/i);
+    if (sdk) assert.equal(fs.readFileSync(path.join(sdk,"VERSION"),"utf8"),read("VERSION"));
+    for (const file of ["README.md","HANDOFF.md","CHANGELOG.md"]) {
+        assert.ok(read(file).includes("Current development version **[" + version + "](VERSION)**"),file);
+    }
+}));
+
 test("public modules, typed snapshots and examples pass strict checking", () => temporary(dir => {
     for (const file of [path.join(__dirname, "standard.am"), examples("review.am"), examples("rollup.am"),
             examples("rank.am"), examples("palette.am"), examples("arena/simulate.am"), examples("arena/collide.am"),
@@ -1105,4 +1119,337 @@ function main() { const xs = Arrays.range(0, 4); let i = 1; while (i > -3) { pri
     reject(run(dir,["run","pop.am"]),/typed array/);
     reject(run(dir,["run","bounds.am"]),/index out of bounds: 4/);
     reject(run(dir,["run","below.am"]),/index out of bounds: -1/);
+}));
+
+test("for visits code points on checked and native paths while indexing uses code units", () => fixture({
+    app: `function count(s:string):int{
+        let n=0;
+        for(const c of s){n+=1;}
+        return n;
+    }
+    function dynamic(xs):int{let n=0;for(const c of xs){n+=1;}return n;}
+    function main(){
+        const s="x🦫𝄞😀a🦫";
+        assert(len(s)==10 && len(s[1])==1 && len(s[2])==1);
+        assert(count(s)==6 && count("")==0 && count("x🦫")==2);
+        assert(dynamic(s)==6 && dynamic(["🦫", "ab"])==2);
+        let seen=0;
+        let copy="";
+        for(const c of s){
+            const d:char=c;
+            if(d=="🦫"){seen+=1;}
+            copy=copy+d;
+        }
+        assert(seen==2 && copy==s);
+        let n=0;
+        for(const c of s){n+=1;if(c=="a"){n+=10;}}
+        assert(n==16);
+        assert(count(slice(s,1,2)+"b"+slice(s,2,3))==3);
+        assert(count("é")==2);
+        print(copy);
+    }`
+},dir=>{
+    const report=ok(run(dir,["loops","app.am"]));
+    assert.ok((report.match(/native integer loop/g)||[]).length>=2);
+    assert.equal(ok(run(dir,["run","app.am"])),"x🦫𝄞😀a🦫\n");
+}));
+
+test("tag ordinals survive argument passing, return, cold exits, re-entry and reassignment", () => fixture({
+    app: `enum Action { Left, Right, Jump, Wait }
+    function next(a:Action):Action{
+        match(a) {
+            Action.Wait{return Action.Left;}
+            Action.Right{return Action.Jump;}
+            Action.Left{return Action.Right;}
+            Action.Jump{return Action.Wait;}
+        }
+    }
+    function main(){
+        let a=Action.Left;
+        let score=0;
+        let i=0;
+        while(i<101){
+            a=next(a);
+            match(a){
+                Action.Jump{score+=10;}
+                Action.Right{score+=1;}
+                Action.Left{score-=1;}
+                Action.Wait{if(i==6){print(a);}}
+            }
+            if(i==13){print(a);}
+            if(a!=Action.Wait && a==Action.Right){score+=2;}
+            i+=1;
+        }
+        assert(score==303);
+        print(a);
+        print(next(a));
+    }`
+},dir=>{
+    assert.match(ok(run(dir,["loops","app.am"])),/native integer loop, except a branch/);
+    assert.equal(ok(run(dir,["run","app.am"])),"Wait\nJump\nRight\nJump\n");
+}));
+
+test("type benchmark keeps all eight loops native and checks every answer", () => temporary(dir=>{
+    const file=path.join(root,"benchmarks","types.am");
+    ok(run(dir,["check",file,"--strict"]));
+    const report=ok(run(dir,["loops",file]));
+    assert.equal((report.match(/native integer loop/g)||[]).length,8,report);
+    assert.equal(ok(run(dir,["run",file])).trim().split("\n").length,8);
+}));
+
+test("bounded words and binary32 round on each write through variables, aliased cells and calls", () => fixture({
+    app: `record P(let x:f32, let n:i16);
+    function step(x:f32):f32{return x+1;}
+    function small(n:i32):i32{return n-1;}
+    function main(){
+        const p=P(16777216,7);
+        const alias=p;
+        let x:f32=16777216;
+        let i:u16=0;
+        let n:i32=80;
+        while(i<80){
+            p.x+=1;
+            x=step(x);
+            alias.n+=1;
+            n=small(n);
+            assert(x==p.x && p.n==8+i);
+            i+=1;
+        }
+        assert(n==0 && x==16777216 && p.x==16777216 && p.n==87);
+        const xs:Array<u32>=[0,4294967295,3];
+        let sum=0;
+        for(const item of xs){sum+=item;}
+        assert(sum==4294967298);
+        let j=0;
+        let z:f32=-1;
+        while(j<160){z=z/2;j+=1;}
+        assert(1/z<0);
+        print("ok");
+    }`
+},dir=>{
+    const report=ok(run(dir,["loops","app.am"]));
+    assert.equal((report.match(/native integer loop/g)||[]).length,3,report);
+    assert.equal(ok(run(dir,["run","app.am"])),"ok\n");
+}));
+
+for (const [ty,lo,hi] of [["i8",-128,127],["u8",0,255],["i16",-32768,32767],["u16",0,65535],
+    ["i32",-2147483648,2147483647],["u32",0,4294967295]]) {
+    for (const side of ["low","high"]) test(ty+" "+side+" guard preserves the first failed write",()=>fixture({
+        app:`record Cell(let value:${ty});
+        function main(){
+            const c=Cell(${lo+4});
+            let x:${ty}=${hi-4};
+            let i=0;
+            while(i<10){
+                ${side==="low"?"c.value-=1;":"x+=1;"}
+                i+=1;
+            }
+        }`
+    }, dir=>{
+        assert.match(ok(run(dir,["loops","app.am"])),/native integer loop/);
+        reject(run(dir,["run","app.am"]),new RegExp("expected "+ty));
+    }));
+}
+test("native f32 catches overflow before an aliased write and rejects NaN",()=>fixture({
+    overflow:'record P(let x:f32); function main(){const p=P(1);let i=0;while(i<130){p.x*=2;i+=1;}}',
+    nan:"function main(){let x:f32=1;let i=0;while(i<2){x=0/(1-i);i+=1;}}"
+},dir=>{
+    for(const name of ["overflow.am","nan.am"]){
+        assert.match(ok(run(dir,["loops",name])),/native integer loop/);
+        reject(run(dir,["run",name]),/expected f32/);
+    }
+}));
+
+test("frame playback retains moved data across functions, matches and slices",()=>temporary(dir=>{
+    const file=examples("frames.am");
+    ok(run(dir,["check",file,"--strict"]));
+    assert.match(ok(run(dir,["test",file])),/PASS retainedFrame/);
+    assert.equal(ok(run(dir,["run",file])),'{"x":5.5,"y":1.25}\n');
+    const report=ok(run(dir,["loops",file]));
+    assert.doesNotMatch(report,/Enum:|\$enum\d+|Rec:/);
+}));
+
+test("records, payloads and a type parameter named R work across parts and aliases", () => fixture({
+    Domain:`module Domain
+        export Pair, Entry, R, pack, choose
+        part API;
+        part Data;`,
+    API:`function pack<T>(a:T,b:R):Pair<T,R>{return Pair(a,b);}
+        function choose<R>(p:Pair<R,int>):R{return p.key;}`,
+    Data:`enum Entry{Reset, Tag(R), Move(f32,f32), Batch(Array<(u64,char)>)}
+        record R(n:int);
+        record Pair<K,V>(key:K,value:V);`,
+    app:`import Domain as D import Domain as Other
+        import std.Arrays
+        use D.Pair, Other.R, D.Entry
+        record Body(let x:f32, player:R);
+        function readEvent():Entry{print("read");return Entry.Move(1.25,-2);}
+        function pick(xs:Array<Body>):Option<Body>{return Arrays.first(xs);}
+        function identity<R>(x:R):R{return x;}
+        function main(){
+            const r:R=R(13);
+            const p:D.Pair<R,int>=Pair(r,1);
+            assert(D.choose(p).n==13);
+            assert(p==Other.Pair(r,1));
+            const q=Other.pack(Entry.Tag(r),r);
+            assert(q.value.n==13 && D.pack(Entry.Reset,r).key==Entry.Reset);
+            match(readEvent()){
+                D.Entry.Reset{fail("reset");}
+                Other.Entry.Move(dx,dy){assert(dx+dy==-0.75);}
+                Entry.Batch(xs){fail("batch");}
+                Entry.Tag(t){fail("tag");}
+            }
+            match(q.key){
+                Entry.Reset{}
+                Entry.Move(dx,dy){}
+                Entry.Tag(t){print(t.n);}
+                Entry.Batch(xs){}
+            }
+            const xs:Array<Array<Body>>=[[Body(2,r)]];
+            match(pick(xs[0])){
+                Some(b){const saved=identity(b);saved.x+=3;}
+                None{fail("empty");}
+            }
+            assert(xs[0][0].x==5 && xs[0][0].player==r);
+            const big=9007199254740993u64;
+            const item=Entry.Batch([(big,"🦫")]);
+            assert(item==Entry.Batch([(big,"🦫")]) && item!=Entry.Batch([]));
+            const items:Array<Entry>=[item];
+            assert(contains(items,Entry.Batch([(big,"🦫")])));
+            print(encode(item));
+        }`
+},dir=>{
+    ok(run(dir,["check","app.am","--strict"]));
+    assert.equal(ok(run(dir,["run","app.am"])),`read\n13\n{"tag":"Batch","values":[[["9007199254740993","🦫"]]]}\n`);
+    const ir=JSON.parse(ok(run(dir,["ir","app.am"])));
+    assert.equal(ir.functions.filter(f=>f.kind==="record" && f.name.endsWith("$Domain$Pair")).length,2);
+}));
+
+test("drain resets every alias, preserves signed zero and re-enters loops after storage moves",()=>fixture({
+    app:`import std.Arrays import std.Slices
+    algorithm copy(n:uint):Array<int>{
+        const b=Arrays.filled(n,2);
+        return Arrays.drainInts(b);
+    }
+    function make():Slices.Slice<int>{
+        const b=Arrays.filled(5,-0);
+        const alias=b;
+        b[3]=7;
+        const original=Arrays.toInts(alias);
+        const saved=Arrays.drainInts(alias);
+        assert(len(b)==0 && len(Arrays.drainInts(b))==0);
+        Arrays.appendInt(b,100);
+        assert(alias[0]==100 && 1/saved[0]<0 && original[3]==7);
+        return Slices.all(saved);
+    }
+    function main(){
+        const s=make();
+        match(Slices.window(s,2,5)){
+            Some(w){
+                match(Slices.window(w,1,2)){
+                    Some(z){match(Slices.copy(z)){Some(xs){print(encode(xs));}None{fail("copy");}}}
+                    None{fail("window");}
+                }
+                match(Slices.at(w,9007199254740991)){Some(n){fail("oversize");}None{}}
+                match(Slices.window(w,3,3)){Some(empty){assert(empty.start==empty.end);}None{fail("end");}}
+            }
+            None{fail("window");}
+        }
+        const invalid=Slices.Slice(s.items,5,2);
+        match(Slices.copy(invalid)){Some(xs){fail("bad bounds");}None{}}
+        const names=Arrays.strings();
+        Arrays.appendString(names,"kept");
+        const key=Arrays.drainStrings(names);
+        Arrays.appendString(names,"new");
+        assert(key[0]=="kept" && Arrays.toStrings(names)[0]=="new");
+        const b=Arrays.filled(2,1);
+        const alias=b;
+        let i=0;
+        while(i<50){
+            b[0]+=1;
+            if(i==19){
+                const old=Arrays.drainInts(alias);
+                assert(old[0]==21);
+                Arrays.appendInt(alias,0);
+            }
+            i+=1;
+        }
+        assert(b[0]==30 && copy(3)[2]==2);
+    }`
+},dir=>{
+    ok(run(dir,["check","app.am","--strict"]));
+    assert.equal(ok(run(dir,["run","app.am"])),"[7]\n");
+}));
+
+test("64-bit extrema and abs preserve exact type, order and one evaluation",()=>fixture({
+    app:`function signed(n:i64):i64{print(n);return n;}
+    function main(){
+        assert(abs(-9223372036854775807i64)==9223372036854775807i64);
+        assert(abs(18446744073709551615u64)==18446744073709551615u64);
+        assert(max(0,9007199254740993u64)==9007199254740993u64);
+        assert(min(-9223372036854775808i64,0)==-9223372036854775808i64);
+        assert(max(signed(1),signed(2))==2);
+        assert(min(1,2)==1 && max(2.5,3)==3);
+    }`
+},dir=>assert.equal(ok(run(dir,["run","app.am"])),"1\n2\n")));
+
+for (const [label,body,pattern] of [
+    ["missing arguments","record Box<T>(v:T); function f(x:Box){}",/missing type arguments/],
+    ["wrong arity","record Box<T>(v:T); function f(x:Box<int,int>){}",/wrong number/],
+    ["mutable template","record Box<T>(let v:T);",/immutable data/],
+    ["bound type","record Box<T>(v:T); function f(){const x:Box<int>=Box(true);}",/expected Box<int>/],
+    ["element mismatch","record A(x:int);record B(x:int);function f(){const xs:Array<A>=[B(1)];}",/expected A/],
+    ["dynamic field","record Bad(v);function f():Option<Bad>{return None;}",/data record/],
+    ["mutable back edge","record Bad(let xs:Array<Bad>);",/data record/],
+    ["private record","export f record A(x:int);function f():Option<A>{return None;}",/cannot export/],
+    ["private generic","export f record A<T>(x:T);function f():Array<A<int>>{return [];}",/cannot export/],
+    ["wrong payload","enum E{X(int)} function f(){const v=E.X(true);}",/expected int/],
+    ["missing payload","enum E{X(int)} function f(){const v=E.X;}",/expects 1 payload/],
+    ["extra payload","enum E{X} function f(){const v=E.X(1);}",/expects 0 payload/],
+    ["binding count","enum E{X(int,int)} function f(e:E){match(e){E.X(x){}}}",/expects 2 payload/],
+    ["binding scope","enum E{X(int)} function f(e:E){match(e){E.X(x){}} print(x);}",/unknown binding/],
+    ["binding twice","enum E{X(int,int)} function f(e:E){match(e){E.X(x,x){}}}",/duplicate binding/],
+    ["binding write","enum E{X(int)} function f(e:E){match(e){E.X(x){x=0;}}}",/immutable binding/],
+    ["buffer parameter","import std.Arrays algorithm f(x:IntBuffer):Array<int>{return Arrays.drainInts(x);}",/only drain a scratch/],
+    ["mixed wide signs","function f(){print(max(1i64,1u64));}",/common type/]
+]) test("data boundary rejects "+label,()=>fixture({app:body+" function main(){}"},dir=>reject(run(dir,["check","app.am"]),pattern)));
+
+for(const [label,body,pattern] of [
+    ["abs minimum","print(abs(-9223372036854775808i64));",/i64 overflow/],
+    ["empty moved buffer","const b=Arrays.filled(1,9);const c=b;Arrays.drainInts(c);print(b[0]);",/index out of bounds/],
+    ["narrow payload","print(Event.Byte(256));",/expected u8/],
+    ["erased record","const xs=list(Box(true));const y:Array<Box<int>>=xs;",/expected Rec:Box/]
+]) test("data runtime rejects "+label,()=>fixture({app:"import std.Arrays enum Event{Byte(u8)} record Box<T>(value:T); function main(){"+body+"}"},dir=>reject(run(dir,["run","app.am"]),pattern)));
+
+test("enum arrays preserve tag order and identity through indexing, for, slicing and a cold branch",()=>fixture({
+    app:`enum A{West,North,East,South}
+    enum B{West,North,East,South}
+    function reverse(a:A):A{
+        match(a){A.South{return A.North;} A.North{return A.South;} A.West{return A.East;} A.East{return A.West;}}
+    }
+    function main(){
+        const all:Array<A>=[A.North,A.South,A.West,A.East];
+        const pair=slice(all,1,3);
+        let count=0;
+        for(const a of all){
+            match(a){
+                A.West{count+=100;}
+                A.South{count+=10;print(a);}
+                A.East{count+=1000;}
+                A.North{count+=1;}
+            }
+        }
+        let i=0;
+        while(i<len(pair)){
+            const a=reverse(pair[i]);
+            if(a==A.East){count+=1;}
+            i+=1;
+        }
+        assert(count==1112 && contains(pair,A.South) && !contains(pair,B.South) && !contains(pair,3));
+        print(encode(pair));
+    }`
+},dir=>{
+    const report=ok(run(dir,["loops","app.am"]));
+    assert.equal((report.match(/native integer loop/g)||[]).length,2,report);
+    assert.equal(ok(run(dir,["run","app.am"])),'South\n["South","West"]\n');
 }));

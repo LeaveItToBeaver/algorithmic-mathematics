@@ -4,7 +4,21 @@
 
 ## Active milestone
 
+Current development version **[0.4.0-dev](VERSION)**
+
 **0.2 and 0.3 are complete as development milestones on `main`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
+
+### 0.4 development · typed frames and native loops · 2026-12-28
+
+Run `./am --version` for the active version. [VERSION](VERSION) drives both CLIs. The SDK packages that file, the source revision and a versioned driver. Update this heading's version line, the README and changelog with VERSION. The integration suite checks all three and the packaged CLI. Published versions still require a release decision.
+
+**Problem.** Linux split `"x🦫"` into three loop iterations. A valid `char` conversion failed. Game input needed associated data, a typed collection of bodies and a way to retain input after reusing a builder. State machines and binary32 fields spent most of their time on the boxed path.
+
+**Changes.** String iteration consumes complete code points and preserves UTF-16 indexing. Native tag-only enums, bounded integer and `f32` loops retain checks across cold branches. [Type costs](benchmarks/README.md#native-type-costs) records the benchmark, controls and medians. The [frame example](examples/frames.am) combines a generic record, payload patterns, `Array<Player>`, `Option<Player>` and [storage transfers](std/README.md#buffer-transfers-and-slices). The public APIs also accept `R` as a record or type parameter and exact 64-bit extrema. Use `./am test examples/frames.am`, `./am loops benchmarks/types.am` and `./am run benchmarks/types.am` with each toolchain.
+
+**Local evidence.** On Node 24.24 and standalone Linux x86-64, self-compilation converged within each toolchain. All 242 Node integration tests, 235 SDK integration tests, the native regression script and the feeds and collision checks passed. The 500 generated programs agreed on results or failure, with 91 diagnostic wording differences among the 294 failures. The finite checks matched 21 midpoint, 25 ranking and 65,000 spatial calls. Local Rust was unavailable, so 21 compiler checks require [the CI toolchain](.github/workflows/checks.yml). The other 152 compiler and distribution tests passed locally.
+
+**Boundaries and next experiment.** Typed arrays retain ordinary records by reference. Only scalar fields can be mutable in data records. Cross-module records require read-only fields. Generic record fields are read-only. Buffer draining transfers storage without invalidating aliases. A retained slice can keep a large source alive. General borrowing and lifetime inference remain open. Payloads use the checked path. Compare direct `Array<Body>` traversal with parallel buffers in the headless game, checking every tick and measuring allocations before choosing a new layout.
 
 ### Game replay and generic functions
 
@@ -12,7 +26,7 @@
 
 Node 24 and standalone Linux x86-64 both converged during self-compilation. Locally, 197 Node integration tests and 190 SDK integration tests passed, including 144 arithmetic comparisons against BigInt. The native regression script, feeds and collision benchmarks and all 500 differential programs completed. Of 294 rejected generated programs, 91 differed in diagnostic wording. The local environment lacked Rust, so the independent bootstrap and Rust-dependent tests run in [CI](.github/workflows/checks.yml).
 
-Keep wide values separate from the existing safe-integer optimizations. JavaScript uses `bigint` and the Linux runtime uses a 64-bit payload with checked wider arithmetic. The compiler specializes ordinary functions with immutable data arguments. Generic records and type constraints remain open. The next experiment is to measure the allocation cost of tuple snapshots during a long replay and compare it with parallel arrays while checking the final state and every tick.
+Keep wide values separate from the existing safe-integer optimizations. JavaScript uses `bigint` and the Linux runtime uses a 64-bit payload with checked wider arithmetic. The compiler specializes ordinary functions with data arguments. Generic records followed in 0.4. Type constraints remain open. The next experiment is to measure the allocation cost of tuple snapshots during a long replay and compare it with parallel arrays while checking the final state and every tick.
 
 ### Checked data types and game data
 
@@ -20,7 +34,7 @@ The terminal renderer in [palette.am](examples/palette.am) needs to distinguish 
 
 Node 24 and the Linux x86-64 SDK both rebuilt to identical second and third stages within each toolchain. The native regression script, 145 Node integration tests, 138 SDK integration tests and five targeted compiler tests passed locally. These include a finite comparison of all 256 byte values for `shade`, checked writes in loops and option forwarding across modules. Use [the CI workflow](.github/workflows/checks.yml) to reproduce the independent Rust bootstrap and optional targets. The local environment lacked `rustc`.
 
-The bounds specify valid values. The Linux runtime still stores the new array types in its general representation, and optimized regions must preserve every write check. The Rust emitter, Python and Wasm bridges retain their smaller subset. A useful next experiment is to measure an `Array<u8>` palette against packed storage while preserving snapshot isolation and overflow failures.
+The bounds specify valid values. This earlier milestone used general storage for the new array types. The 0.4 work packs bounded integers into words and preserves the narrowing checks. The Rust emitter, Python and Wasm bridges retain their smaller subset. A useful next experiment is to measure an `Array<u8>` palette against one-byte storage while preserving snapshot isolation and overflow failures.
 
 ### 0.2 evidence
 
@@ -294,7 +308,7 @@ cmp amc next-amc
 
 1. **Grow strings held in record fields on Linux.** `p.s += c` and `s = c + s` still copy the text, so a record used as a string builder is quadratic. A field needs a rule for pieces that call a function, since the call could write the same field. Measure a tokenizer or JSON writer that keeps its output in a record first. Node selection at K=50 is [settled for now](#one-check-per-buffer-index-on-node--2026-12-24). If you return to it, keep the 256-input oracle, strategy transitions, invalid counts and safe-integer endpoints.
 2. **Study frame tails on a dedicated machine.** Alternate matched SDK builds with `benchmarks/collide.cjs`. Record p95, p99, maxima and every missed frame. Keep per-tick replay and the full reference. Explore optimizing the grid only after separating grid, result allocation and comparison costs.
-3. **Broaden recovery.** Today Result payloads exclude records and handles. A record payload needs module identity, field checks and a host representation. Start with an opaque checked file cursor. Existing chunk reads reopen a stable file, so concurrent edits can mix versions. Whole-stdin examples still materialize input.
+3. **Broaden recovery.** The 0.4 work admits data records in Result payloads. Handles remain excluded. A record payload needs module identity, field checks and a host representation. Start with an opaque checked file cursor. Existing chunk reads reopen a stable file, so concurrent edits can mix versions. Whole-stdin examples still materialize input.
 4. **Check long-lived hosts.** Profile deeply nested dynamic graphs and repeated stream batches. Typed snapshots avoid cycles by construction. Cycle checks for dynamic writes can traverse a large graph. There is no general ownership checker or resource sandbox.
 5. **Portability and release work.** The standalone runtime and linker still use C++ and target Linux x86-64. New host APIs are absent from the Rust emitter and its Python and Wasm bridges. Regex is a bounded subset. HTTP currently needs external curl and supports GET only. Try the tested archive on a second Linux distribution, verify its dependencies and document compatibility before tagging a stable release.
 

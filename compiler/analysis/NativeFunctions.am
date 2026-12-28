@@ -16,12 +16,13 @@
 record NativeFunction(name: string, fn: Fn, writes: boolean, let inlineOnly: boolean, let reason: string);
 
 function nativeKind(ty): string {
-    if (integer(ty)) { return "int"; }
+    if (nativeEnum(ty)) { return ty; }
+    if (integral(ty)) { return "int"; }
     if (ty == "Bool") { return "flag"; }
     if (ty == "Unit") { return "none"; }
     return "real";
 }
-function nativeScalar(ty): boolean { return contains(list("Z", "N", "R", "Bool"), ty); }
+function nativeScalar(ty): boolean { return nativeEnum(ty) || integral(ty) || contains(list("R", "f32", "Bool"), ty); }
 function nativeReason(f, writes): string {
     if (len(f.alternatives) > 0) { return "has variants to compare"; }
     if (writes && len(f.post) > 0) { return "writes to a buffer and has an ensures clause"; }

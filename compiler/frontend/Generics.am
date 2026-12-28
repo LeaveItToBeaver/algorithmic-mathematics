@@ -1,7 +1,7 @@
 // Check each polymorphic definition with abstract parameters, then compile
 // each requested concrete signature in its original module. The work list
 // contains no Parser references, keeping the compiler's object graph acyclic.
-record GenericBuild(scopes: Array, jobs: Array);
+record GenericBuild(scopes: Array, jobs: Array, records: Array, ordinary: Array);
 record GenericScope(name: string, defs: Array, uses: Array);
 record GenericDef(name: string, params: Array, ty: string, kind: string,
     variables: Array, origin: string, prefix: string, path: string,
@@ -14,7 +14,7 @@ function typeParameters(p): Array {
         let more = true;
         while (more) {
             const id = name(p);
-            if (primitive(canonical(id)) || contains(ids, id)) { error(p, "duplicate or reserved type parameter " + id); }
+            if ((id != "R" && primitive(canonical(id))) || contains(ids, id)) { error(p, "duplicate or reserved type parameter " + id); }
             push(ids, id);
             if (p.instance == false) { push(p.vars, Binding(id, "?" + id, false)); }
             more = eat(p, ",");
@@ -36,7 +36,7 @@ function typeArguments(p): Array {
     return types;
 }
 function genericAlias(key, def): GenericDef {
-    return GenericDef(key, def.params, def.ty, "generic", def.variables, def.origin,
+    return GenericDef(key, def.params, def.ty, def.kind, def.variables, def.origin,
         def.prefix, def.path, def.source, def.tokens, def.pos);
 }
 function substitute(ty, bindings): string {
@@ -47,6 +47,7 @@ function substitute(ty, bindings): string {
     if (fallible(ty)) {
         return "Result|" + substitute(payloadType(ty, true), bindings) + "|" + substitute(payloadType(ty, false), bindings);
     }
+    if (instanceType(ty)) { return "Rec:" + recordOrigin(ty) + substitute(recordArguments(ty), bindings); }
     const fields = tupleItems(ty);
     const items = list();
     let i = 0;
@@ -61,13 +62,15 @@ function inferBinding(p, shape, ty, bindings) {
     if (slice(shape, 0, 1) == "?") {
         let actual = ty;
         if (actual == "Number") { actual = "R"; }
-        if (!dataValue(actual)) { return; }
+        if (!dataArgument(p, actual)) { return; }
         const id = slice(shape, 1, len(shape));
         const old = find(bindings, id);
         if (old == false) { push(bindings, Binding(id, actual, false)); }
         else if (old.ty != actual) { error(p, "conflicting types for " + id + ": " + typeName(old.ty) + " and " + typeName(actual)); }
     } else if (typedList(shape) && typedList(ty)) {
         inferBinding(p, element(shape), element(ty), bindings);
+    } else if (instanceType(shape) && instanceType(ty) && recordOrigin(shape) == recordOrigin(ty)) {
+        inferBinding(p, recordArguments(shape), recordArguments(ty), bindings);
     } else if (tupleType(shape) && tupleType(ty)) {
         const fields = tupleItems(shape);
         const values = tupleItems(ty);
@@ -117,7 +120,8 @@ function genericCall(p, def, start, types, args, handled): Expr {
         push(values, checked(p, args[i], substitute(param.ty, bindings), def.name + "." + param.name));
         i = i + 1;
     }
-    const output = substitute(def.ty, bindings);
+    let output = substitute(def.ty, bindings);
+    if (def.kind == "recordTemplate") { output = recordType(def.origin, types); }
     if (!handled && fallible(output)) { error(p, "handle " + def.name + " with match or return its " + resultKind(output)); }
     let target = def.origin;
     if (len(p.vars) == 0 || p.instance != false) {
@@ -138,10 +142,13 @@ function specialize(work, program) {
     while (i < len(work.jobs)) {
         const job = work.jobs[i];
         const def = job.def;
-        const scope = find(work.scopes, def.prefix);
-        const p = Parser(def.path, def.source, def.tokens, def.pos, scope.defs, list(),
-            true, false, "Any", def.prefix, scope.uses, false, list(), work, job.bindings, job);
-        push(program.functions, functionDef(p));
+        if (def.kind == "recordTemplate") { push(program.functions, recordInstance(job)); }
+        else {
+            const scope = find(work.scopes, def.prefix);
+            const p = Parser(def.path, def.source, def.tokens, def.pos, scope.defs, list(),
+                true, false, "Any", def.prefix, scope.uses, false, list(), work, job.bindings, job);
+            push(program.functions, functionDef(p));
+        }
         i = i + 1;
     }
 }

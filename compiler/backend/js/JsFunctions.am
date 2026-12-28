@@ -1,10 +1,19 @@
 // Emit functions, algorithm dispatch and library exports.
+function jsEnum(f): string {
+    const members = list();
+    let i = 0;
+    while (i < len(f.params)) {
+        const field = f.params[i];
+        push(members, "[" + quote(field.name) + "," + quote(field.ty) + "]");
+        i = i + 1;
+    }
+    return "$enumType(" + quote(f.ty) + ",[" + join(members, ",") + "]);";
+}
 function jsFunction(f, mode): string {
     const params = list();
     const fields = list();
     const types = list();
     const inputs = list();
-    const split = len(f.name) - len(f.ty);
     let i = 0;
     while (i < len(f.params)) {
         const param = f.params[i];
@@ -12,18 +21,21 @@ function jsFunction(f, mode): string {
         const argName = "v_" + param.name;
         push(params, argName);
         push(inputs, quote(param.ty));
-        push(fields, key + ":" + argName);
+        if (f.kind == "record" && instanceType(f.ty)) {
+            push(fields, "[" + quote(param.name) + "]:$retain(" + argName + ")");
+        } else { push(fields, key + ":" + argName); }
         if (param.writable) {
-            let t = param.ty;
-            if (!primitive(t) && !contains(t, "$")) { t = slice(f.name, 0, split) + t; }
-            push(types, key + ":" + quote(t));
+            push(types, key + ":" + quote(param.ty));
         }
         i = i + 1;
     }
     const args = "(" + join(params, ",") + ")";
     const head = "function am_" + f.name + args;
     if (f.kind == "record") {
-        return head + " {\nreturn $record({$type:" + quote(f.name)
+        if (instanceType(f.ty)) {
+            return head + "{return $dataRecord(" + quote(f.ty) + ",{" + join(fields, ",") + "});}\n";
+        }
+        return head + " {\nreturn $record({$type:" + quote(f.ty)
             + ",$writable:{" + join(types, ",") + "}," + join(fields, ",") + "});\n}\n";
     }
     let scan = f.scan;

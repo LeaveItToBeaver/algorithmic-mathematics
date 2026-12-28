@@ -10,7 +10,8 @@
 function xLoopCall(c, plan, e, kind, slow, exact) {
     const inlined = loopInlined(plan, e);
     if (inlined != e) {
-        if (kind == "int") { xLoopInteger(c, plan, inlined, slow, exact); }
+        if (nativeEnum(kind)) { xChoice(c, plan, inlined, slow); }
+        else if (kind == "int") { xLoopInteger(c, plan, inlined, slow, exact); }
         else if (kind == "unit") { xLoopUnit(c, plan, inlined, slow); }
         else { xLoopReal(c, plan, inlined, slow); }
         return 0;
@@ -136,6 +137,7 @@ function xContinueFunction(c, plan, id) {
     xMark(c, back);
     const kind = nativeKind(plan.output);
     if (kind == "none") { xOp(c, "drop"); }
+    else if (nativeEnum(kind)) { xOp(c, "unbox_choice"); }
     else if (kind == "int") { xOp(c, "unbox_i64"); }
     else if (kind == "real") {
         xOp(c, "unbox_f64");
@@ -158,6 +160,7 @@ function xNativeEntry(c, item) {
     while (i < len(f.params)) {
         const ty = f.params[i].ty;
         if (ty == "IntBuffer") { kinds = kinds + "b"; }
+        else if (nativeEnum(ty)) { kinds = kinds + "e"; }
         else if (ty == "String") { kinds = kinds + "s"; }
         else if (loopViewed(ty)) { kinds = kinds + "l"; }
         else { kinds = kinds + nativeKind(ty)[0]; }
@@ -180,7 +183,11 @@ function xNativeEntry(c, item) {
     push(c.lines, "#" + text(len(f.params)));
     push(c.lines, "ba"); // mov edx,kind
     push(c.lines, "#" + xKindCode(nativeKind(f.ty)));
-    xOp(c, "return_native");
+    if (nativeEnum(f.ty)) {
+        push(c.lines, "488d0d"); // lea rcx,[rip+type]
+        push(c.lines, "&" + f.ty);
+        xOp(c, "return_choice");
+    } else { xOp(c, "return_native"); }
     xWord(c, "4881c4", words);
     push(c.lines, "415c5dc3"); // pop r12 / pop rbp / ret
     xMark(c, slow);

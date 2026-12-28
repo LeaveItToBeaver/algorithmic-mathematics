@@ -1,0 +1,87 @@
+// Per-run microseconds for the same loop count. Check the answers outside
+// the measured interval. Compare medians across processes, never a deadline.
+import std.Time
+enum Action { Left, Right, Jump, Wait }
+record RealField(let x: number);
+record FloatField(let x: f32);
+
+function integers(n: int): int {
+    let x = 0;
+    let i = 0;
+    while (i < n) { x += 3; i += 1; }
+    return x;
+}
+function bounded(n: int): i32 {
+    let x: i32 = 0;
+    let i: i32 = 0;
+    while (i < n) { x += 3; i += 1; }
+    return x;
+}
+function reals(n: int): number {
+    let x: number = 0;
+    let i = 0;
+    while (i < n) { x += 0.125; i += 1; }
+    return x;
+}
+function floats(n: int): f32 {
+    let x: f32 = 0;
+    let i = 0;
+    while (i < n) { x += 0.125; i += 1; }
+    return x;
+}
+function realField(n: int): number {
+    const p = RealField(0);
+    let i = 0;
+    while (i < n) { p.x += 0.125; i += 1; }
+    return p.x;
+}
+function floatField(n: int): f32 {
+    const p = FloatField(0);
+    let i = 0;
+    while (i < n) { p.x += 0.125; i += 1; }
+    return p.x;
+}
+function codes(n: int): int {
+    let state = 0;
+    let score = 0;
+    let i = 0;
+    while (i < n) {
+        if (state == 0) { state = 1; score -= 1; }
+        else if (state == 1) { state = 2; score += 1; }
+        else if (state == 2) { state = 3; score += 2; }
+        else { state = 0; }
+        i += 1;
+    }
+    return score;
+}
+function actions(n: int): int {
+    let state = Action.Left;
+    let score = 0;
+    let i = 0;
+    while (i < n) {
+        match (state) {
+            Action.Left { state = Action.Right; score -= 1; }
+            Action.Right { state = Action.Jump; score += 1; }
+            Action.Jump { state = Action.Wait; score += 2; }
+            Action.Wait { state = Action.Left; }
+        }
+        i += 1;
+    }
+    return score;
+}
+function sample(label: string, start: uint, result: number, expected: number): void {
+    const elapsed = Time.monotonicMicros() - start;
+    assert(result == expected);
+    print(label + " " + text(elapsed));
+}
+function main() {
+    const n = 300000;
+    sample("int", Time.monotonicMicros(), integers(n), 900000);
+    sample("i32", Time.monotonicMicros(), bounded(n), 900000);
+    sample("number", Time.monotonicMicros(), reals(n), 37500);
+    sample("f32", Time.monotonicMicros(), floats(n), 37500);
+    sample("number-field", Time.monotonicMicros(), realField(n), 37500);
+    sample("f32-field", Time.monotonicMicros(), floatField(n), 37500);
+    sample("codes", Time.monotonicMicros(), codes(n), 150000);
+    sample("enum", Time.monotonicMicros(), actions(n), 150000);
+}

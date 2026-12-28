@@ -2,6 +2,8 @@
 
 The extracted SDK includes the compiler, runtime, standard library, examples and tests. You can compile, run and rebuild AMLang without installing Node, Rust or a C++ compiler. Keep `am`, `amc`, `runtime.elf`, `runtime.map` and `std/` together. Use a Linux x86-64 machine with /proc mounted and an executable temporary directory. Run only trusted programs.
 
+Run `./am --version` to see the version embedded in this driver. `VERSION` contains the same string and `REVISION` identifies the source commit. Keep the packaged standard library and runtime together. Use `./am test examples/frames.am` to check buffer transfers, slices and event payloads.
+
 ## Play Lantern Run
 
 From the extracted folder, run the following command.

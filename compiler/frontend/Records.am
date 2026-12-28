@@ -1,0 +1,103 @@
+// Immutable record instances use the defining module's name and a product
+// of type arguments. Aliases share one constructor and one nominal identity.
+function instanceType(ty): boolean { return slice(ty, 0, 4) == "Rec:"; }
+function recordOrigin(ty): string {
+    let i = 4;
+    while (ty[i] != "(") { i = i + 1; }
+    return slice(ty, 4, i);
+}
+function recordArguments(ty): string { return slice(ty, len(recordOrigin(ty)) + 4, len(ty)); }
+function recordType(origin, types): string { return "Rec:" + origin + productType(types); }
+// Register the canonical name before signatures in other parts refer to
+// it. R in an annotation may still mean number when no record shadows it.
+function collectRecord(p, id) {
+    let ty = p.prefix + id;
+    if (ty == "R") { ty = "$R"; }
+    const fields = list();
+    declare(p, Signature(id, fields, ty, "struct"));
+    push(p.work.ordinary, Signature(ty, fields, ty, "struct"));
+}
+// Arrays own their slots. A record in a slot keeps its identity. Scalar
+// fields can change, but a write cannot introduce a back edge into the array.
+function recordData(p, ty, path): boolean {
+    if (dataValue(ty)) { return true; }
+    const def = find(p.work.ordinary, ty);
+    if (def == false) { return false; }
+    if (!p.checking || contains(path, ty)) { return true; }
+    push(path, ty);
+    let i = 0;
+    while (i < len(def.params)) {
+        const field = def.params[i];
+        if (field.writable && !scalarType(field.ty)) { return false; }
+        if (!recordData(p, field.ty, path)) { return false; }
+        i = i + 1;
+    }
+    pop(path);
+    return true;
+}
+function dataArgument(p, ty): boolean {
+    return dataValue(ty) || recordData(p, ty, list());
+}
+function recordAnnotation(p, id, def): string {
+    if (peek(p) != "<") { error(p, "missing type arguments for " + id); }
+    const types = typeArguments(p);
+    if (def == false) {
+        // An earlier part can refer to a later declaration in pass one.
+        return recordType(p.prefix + id, types);
+    }
+    if (len(types) != len(def.variables)) { error(p, "wrong number of type arguments for " + id); }
+    return recordType(def.origin, types);
+}
+function recordFields(def, bindings): Array {
+    const fields = list();
+    let i = 0;
+    while (i < len(def.params)) {
+        const field = def.params[i];
+        push(fields, Binding(field.name, substitute(field.ty, bindings), false));
+        i = i + 1;
+    }
+    return fields;
+}
+// A return value can be the only mention of this type in the caller.
+// Resolve its fields from the defining template, even for abstract T.
+function recordDefinition(p, ty) {
+    if (!instanceType(ty)) { return find(p.work.ordinary, ty); }
+    const def = find(p.work.records, recordOrigin(ty));
+    if (def == false) { error(p, "unknown record type " + typeName(ty)); }
+    const types = tupleItems(recordArguments(ty));
+    const bindings = list();
+    let i = 0;
+    while (i < len(types)) {
+        push(bindings, Binding(def.variables[i], types[i], false));
+        i = i + 1;
+    }
+    return Signature(ty, recordFields(def, bindings), ty, "struct");
+}
+function recordTemplate(p, start, id, variables, fields): Fn {
+    if (id == "Result" || id == "Option") { error(p, "reserved generic record name " + id); }
+    let i = 0;
+    while (i < len(fields)) {
+        if (fields[i].writable || !dataArgument(p, fields[i].ty)) {
+            error(p, "generic records need immutable data fields: " + id + "." + fields[i].name);
+        }
+        i = i + 1;
+    }
+    const origin = p.prefix + id;
+    const def = GenericDef(id, fields, origin, "recordTemplate", variables, origin, p.prefix,
+        p.path, p.source, p.tokens, start);
+    declare(p, def);
+    if (!p.checking) { push(p.work.records, genericAlias(origin, def)); }
+    p.vars = list();
+    return Fn(p.path, start, origin, "generic", fields, origin, list(), list(), list(), list(), "");
+}
+function recordInstance(job): Fn {
+    const def = job.def;
+    const types = list();
+    let i = 0;
+    while (i < len(def.variables)) {
+        push(types, find(job.bindings, def.variables[i]).ty);
+        i = i + 1;
+    }
+    return Fn(def.path, def.pos, job.symbol, "record", recordFields(def, job.bindings),
+        recordType(def.origin, types), list(), list(), list(), list(), "");
+}

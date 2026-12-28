@@ -8,6 +8,7 @@ part frontend.Types;
 part frontend.Wide;
 part frontend.Enums;
 part frontend.Generics;
+part frontend.Records;
 part frontend.Tuples;
 part frontend.Expressions;
 part frontend.Results;
@@ -39,7 +40,7 @@ part backend.x64.X64Functions;
 
 function compile(path: string, source: string, mode: string): string {
     const program = Program(list(), list(), "");
-    const work = GenericBuild(list(), list());
+    const work = GenericBuild(list(), list(), list(), list());
     unit(path, source, "", list(), program, work);
     specialize(work, program);
     if (mode == "ir-strict" || mode == "x64-strict") { checkStrict(program); }
@@ -55,7 +56,8 @@ function compile(path: string, source: string, mode: string): string {
             if (mode == "test" && !contains(f.name, "$")) {
                 push(tests, "[" + quote(f.name) + ",()=>" + jsBlock(f.body) + "]");
             }
-        } else if (f.kind != "enum" && f.kind != "generic") { push(pieces, jsFunction(f, mode)); }
+        } else if (f.kind == "enum") { push(pieces, jsEnum(f)); }
+        else if (f.kind != "generic") { push(pieces, jsFunction(f, mode)); }
         i = i + 1;
     }
     if (mode == "test") {

@@ -3,8 +3,14 @@ function pass(p, program) {
     while (peek(p) != "") {
         if (eat(p, "enum")) {
             const start = previous(p);
-            const def = enumDef(p);
-            push(program.functions, Fn(p.path, start, p.prefix + def.name, "enum", list(), def.ty, list(), list(), list(), list(), ""));
+            const def = enumDef(p, false);
+            if (!p.checking) {
+                const members = find(p.defs, def.name).params;
+                while (len(members) > 0) { pop(members); }
+                let i = 0;
+                while (i < len(def.params)) { push(members, def.params[i]); i = i + 1; }
+            }
+            push(program.functions, Fn(p.path, start, p.prefix + def.name, "enum", def.params, def.ty, list(), list(), list(), list(), ""));
         } else if (eat(p, "record")) { push(program.functions, recordDef(p)); }
         else { push(program.functions, functionDef(p)); }
     }

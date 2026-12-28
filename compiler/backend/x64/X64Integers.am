@@ -20,10 +20,21 @@ function xCheckZeroSign(c, slow) {
     xMark(c, done);
 }
 function xCheckKind(c, ty, slow) {
-    if (ty != "N") { return 0; }
-    push(c.lines, "4885c0"); // test rax,rax
-    xJump(c, "0f88", slow);
-    return 0;
+    if (ty == "N") {
+        push(c.lines, "4885c0"); // test rax,rax
+        xJump(c, "0f88", slow);
+    } else if (boundedInteger(ty)) {
+        // Narrow into rdx and extend back. Commit the original word only
+        // if it round-trips. The slow path reports the exact failed check.
+        if (ty == "i8") { push(c.lines, "480fbed0"); } // movsx rdx,al
+        if (ty == "u8") { push(c.lines, "480fb6d0"); } // movzx rdx,al
+        if (ty == "i16") { push(c.lines, "480fbfd0"); } // movsx rdx,ax
+        if (ty == "u16") { push(c.lines, "480fb7d0"); } // movzx rdx,ax
+        if (ty == "i32") { push(c.lines, "4863d0"); } // movsxd rdx,eax
+        if (ty == "u32") { push(c.lines, "89c2"); } // mov edx,eax
+        push(c.lines, "4839d0"); // cmp rax,rdx
+        xJump(c, "0f85", slow);
+    }
 }
 // Strip conversions that never change an integer.
 function xPlain(e): Expr {
@@ -31,7 +42,7 @@ function xPlain(e): Expr {
     while ((value.kind == "check" && value.ty == "Number") || loopCalls(value, "floor")) { value = value.args[0]; }
     return value;
 }
-function xNamedWord(plan, e): boolean { return integer(e.ty) && loopNamed(e) && !loopCell(plan, e); }
+function xNamedWord(plan, e): boolean { return integral(e.ty) && loopNamed(e) && !loopCell(plan, e); }
 // Left operand in rax and right operand in rcx.
 function xLoopPair(c, plan, args, slow, exactLeft, exactRight) {
     xLoopInteger(c, plan, args[0], slow, exactLeft);

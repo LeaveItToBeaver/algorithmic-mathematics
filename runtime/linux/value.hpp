@@ -27,9 +27,17 @@ using List = shared_ptr<Array>;
 using Object = shared_ptr<Record>;
 struct Collection;
 using Handle = shared_ptr<Collection>;
+// Keep a Choice one shared pointer wide in the boxed value stack.
+struct Variant {
+    string id;
+    List payload;
+    string tag() const { return id.substr(id.find('#')+1); }
+};
 struct Choice {
-    shared_ptr<const string> id;
-    bool operator==(const Choice& other) const { return *id == *other.id; }
+    shared_ptr<const Variant> value;
+    bool operator==(const Choice& other) const {
+        return value == other.value || (!value->payload && !other.value->payload && value->id == other.value->id);
+    }
 };
 // The wide kinds share a 64-bit payload. Promote before operating so even
 // signed minimum divided by -1 can be checked without undefined behavior.
@@ -56,13 +64,46 @@ struct Collection : enable_shared_from_this<Collection> {
     Words words;
     explicit Collection(string name):type(move(name)) {}
 };
+[[noreturn]] inline void fail(const string& message);
+// Checked code retains the nominal type. Native code only needs the
+// ordinal of a nullary member between entry, exit and continuation points.
+inline int64_t ordinal(const Value& value) {
+    const auto& id=get<Choice>(value).value->id;
+    size_t start=id.find(':',5)+1;
+    const auto tag=id.substr(id.find('#')+1);
+    for (int64_t n=0; ; ++n) {
+        const auto end=id.find('.',start);
+        if (end==string::npos) fail("invalid enum tag");
+        if (id.compare(start,end-start,tag)==0) return n;
+        start=end+1;
+    }
+}
+inline Choice choiceAt(int64_t index, const string& id) {
+    size_t start=id.find(':',5)+1;
+    for (int64_t n=0; ; ++n) {
+        const auto end=id.find('.',start);
+        if (end==string::npos) fail("invalid enum ordinal");
+        if (n==index) {
+            return Choice{make_shared<const Variant>(Variant{id+"#"+id.substr(start,end-start),{}})};
+        }
+        start=end+1;
+    }
+}
 struct Array : enable_shared_from_this<Array> {
     vector<Value> items;
     Words words;
     string type;
-    bool packed() const { return type=="List:Z" || type=="List:N"; }
+    bool choices() const { return type.rfind("List:Enum:",0)==0 && type.back()=='.'; }
+    bool packed() const {
+        return type=="List:Z" || type=="List:N" || type=="List:i8" || type=="List:u8" ||
+            type=="List:i16" || type=="List:u16" || type=="List:i32" || type=="List:u32" || choices();
+    }
     size_t size() const { return words.size()+items.size(); }
-    Value at(size_t i) const { return words.empty() ? items.at(i) : Value(unpack(words.at(i))); }
+    Value at(size_t i) const {
+        if (words.empty()) return items.at(i);
+        if (choices()) return choiceAt(words.at(i), type.substr(5));
+        return unpack(words.at(i));
+    }
 };
 struct Field { string key, writable; Value value; };
 struct Record { string type; vector<Field> fields; };
@@ -173,7 +214,7 @@ inline Value check(Value v, const string& type) {
         if (v.index() != 0) fail("expected void");
     } else if (type.rfind("Enum:", 0) == 0) {
         auto e = get_if<Choice>(&v);
-        if (!e || e->id->compare(0, e->id->find('#'), type) != 0)
+        if (!e || e->value->id.compare(0, e->value->id.find('#'), type) != 0)
             fail("expected " + type.substr(5, type.find(':', 5) - 5));
     } else if (!type.empty() && type[0] == '(') {
         auto xs = arrayOf(v);
@@ -198,12 +239,12 @@ inline Value check(Value v, const string& type) {
             auto copy = make_shared<Array>();
             copy->type = type;
             const auto scalar=type.substr(5);
-            const bool packed=copy->packed();
+            const bool packed=copy->packed(), choices=copy->choices();
             if (packed) copy->words.reserve(xs->size());
             else copy->items.reserve(xs->size());
             for (size_t i=0;i<xs->size();++i) {
                 auto x=check(xs->at(i),scalar);
-                if (packed) copy->words.push_back(pack(num(x)));
+                if (packed) copy->words.push_back(choices ? ordinal(x) : pack(num(x)));
                 else copy->items.push_back(move(x));
             }
             return copy;
@@ -273,7 +314,11 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
         return json ? quoteText(decode(digits)) : digits;
     }
     if (auto p=get_if<Choice>(&v)) {
-        const auto name = p->id->substr(p->id->find('#')+1);
+        const auto name = p->value->tag();
+        if (p->value->payload) {
+            return "{\"tag\":" + quoteText(decode(name)) + ",\"values\":" +
+                formatValue(p->value->payload, true, seen) + "}";
+        }
         return json ? quoteText(decode(name)) : name;
     }
     if (auto p=get_if<String>(&v)) return json ? quoteText(**p) : utf8(**p);

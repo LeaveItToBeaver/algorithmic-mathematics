@@ -75,7 +75,7 @@ Use literals, starting `^`, ending `$`, dot (one scalar except CR/LF), `*`, `+`,
 
 ## Collections and algorithms
 
-Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. Typed arrays can nest, as in `Array<Array<int>>`. There are no generic collection type parameters yet.
+Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. Typed arrays can nest, as in `Array<Array<int>>`. Generic lookups and slices accept [data records](../docs/compiler.md#records-in-collections), including `Array<Body>`. Snapshot slots are immutable. A body with `let` scalar fields retains its identity and shares updates.
 
 | Module | Calls and behavior |
 | --- | --- |
@@ -88,6 +88,27 @@ Integer and string builders, string maps and string sets are mutable handles. Al
 | [Stats](Stats.am) and [Search](Search.am) | `Stats.sum(xs)`, `Stats.maximum(xs)`, `Stats.countEqual(xs, n)` and `Search.indexOf(xs, n)` accept integer snapshots. Maximum needs a nonempty array. Search returns the first index or −1. |
 | [Ranking](Ranking.am) | `position(scores, item)` gives the zero-based rank of a valid index. `top(scores, count)` returns the best original indices, highest score first, with stable input order on ties. Count must be between zero and the array length. `tryTop` returns `{ok, indices, error}` for callers that want to recover from an invalid count. |
 | [Spatial](Spatial.am) | `nearbyPairs(xs, ys, radius)` returns every pair `[i, j]` with `i < j` whose Euclidean distance is at most the radius, ordered by `i`, then `j`. Body `k` is at `(xs[k], ys[k])` in two `IntBuffer`s of equal length. Coordinates may repeat. The radius is at most 1,048,576. A scene whose coordinates differ by more than the safe integer range fails. `nearbyFlat(xs, ys, radius)` returns the same pairs in the same order as one `Array<int>`, `i0, j0, i1, j1, ...`, without a snapshot per pair. See the grid below. |
+
+### Buffer transfers and slices
+
+`Arrays.toInts(b)` and `Arrays.toStrings(b)` take a copy while preserving the builder. `Arrays.drainInts(b)` and `Arrays.drainStrings(b)` hand the current backing storage to a typed snapshot. Every alias sees an empty builder ready for reuse. The transfer in each runtime avoids an element-by-element copy. A snapshot leaving a Node library can still incur a copy at the JavaScript boundary. An algorithm can drain only an integer scratch buffer it allocated itself.
+
+```am
+import std.Arrays
+import std.Slices
+
+function sample(): Option<int> {
+    const input = Arrays.filled(3, 5);
+    const saved = Slices.all(Arrays.drainInts(input));
+    Arrays.appendInt(input, 99);
+    match (Slices.window(saved, 1, 3)) {
+        Some(pair) { return Slices.at(pair, 0); }
+        None { return None; }
+    }
+}
+```
+
+[Sizes and offsets](Slices.am) use `uint`. `Slices.all(xs)` returns a `Slices.Slice<T>` over a typed snapshot. `Slices.window(s, start, end)` returns an optional subrange relative to `s`. The end is exclusive. Empty ranges are valid. `Slices.at(s, index)` returns an optional element. Invalid bounds, including reversed bounds passed to the public record constructor, give `None`. A window keeps its entire source alive. Use `Slices.copy(s)` to obtain an optional independent array containing just those slots. It still shares the records in those slots. [Frame playback](../examples/frames.am) exercises both storage transfer and range lookup.
 
 ### Stable ranking
 

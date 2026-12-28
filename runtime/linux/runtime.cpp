@@ -37,7 +37,7 @@ static Value literal(const string& s) {
         if (parsed.ec != errc() || parsed.ptr != end) fail("invalid 64-bit integer literal");
         return wide(negative ? -__int128(magnitude) : __int128(magnitude), s[0]=='i');
     }
-    if (s.rfind("Enum:",0)==0) return Choice{make_shared<const string>(s)};
+    if (s.rfind("Enum:",0)==0) return Choice{make_shared<const Variant>(Variant{s,{}})};
     if (s=="true") return true;
     if (s=="false") return false;
     if (s=="pi") return acos(-1.);
@@ -171,7 +171,26 @@ static bool numbers(const char* op, bool checked) {
 }
 // Implementations of an algorithm agree when scalars are equal or typed
 // arrays have equal elements at every depth. Unpacked words keep -0 == 0.
+static bool dataRecord(const Value& value) {
+    auto r = get_if<Object>(&value);
+    return r && (*r)->type.rfind("Rec:", 0) == 0;
+}
 static bool same(const Value& a, const Value& b) {
+    if (auto left = get_if<Choice>(&a)) {
+        auto right = get_if<Choice>(&b);
+        if (!right || left->value->id != right->value->id) return false;
+        if (!left->value->payload || !right->value->payload) return *left == *right;
+        return same(left->value->payload, right->value->payload);
+    }
+    if (dataRecord(a)) {
+        if (!dataRecord(b)) return false;
+        auto left = recordOf(a), right = recordOf(b);
+        if (left->type != right->type || left->fields.size() != right->fields.size()) return false;
+        for (size_t i=0; i<left->fields.size(); ++i) {
+            if (!same(left->fields[i].value, right->fields[i].value)) return false;
+        }
+        return true;
+    }
     auto x=get_if<List>(&a), y=get_if<List>(&b);
     if (!x || !y) return equal(a,b);
     if (*x==*y) return true;
@@ -275,6 +294,12 @@ void rt_store(unsigned slot) {
     else target=move(v);
     stack.pop_back();
 }
+int64_t rt_unbox_choice() { return ordinal(take()); }
+void rt_box_choice(int64_t index, const char* type) { give(choiceAt(index,type)); }
+void rt_return_choice(unsigned count, int64_t word, unsigned, const char* type) {
+    stack.resize(stack.size()-count);
+    rt_box_choice(word,type);
+}
 // Private emitter ABI. Negative zero cannot round-trip through an integer.
 int64_t rt_unbox_i64() { return pack(num(take())); }
 // The emitter passes a literal below 2^32 or a safe integer it has checked.
@@ -300,6 +325,7 @@ int64_t rt_args_native(int64_t* words, const char* kinds) {
         case 'i': if ((*words++=pack(num(v)))==INT64_MIN) return 0; break;
         case 'r': { const double d=num(v); memcpy(words++,&d,8); break; }
         case 'f': *words++=boolean(v); break;
+        case 'e': *words++=ordinal(v); break;
         case 's': {
             auto s=get_if<String>(&v);
             if (!s) return 0;
@@ -388,6 +414,17 @@ void rt_literal(const char* raw) {
     auto it=cache.find(raw);
     if (it==cache.end()) it=cache.emplace(raw,literal(raw)).first;
     give(it->second);
+}
+void rt_variant() {
+    auto payload = arrayOf(take());
+    auto member = get<Choice>(take()).value;
+    give(Choice{make_shared<const Variant>(Variant{member->id,move(payload)})});
+}
+void rt_is_tag(const char* tag) { give(get<Choice>(take()).value->tag()==tag); }
+void rt_payload(unsigned i) {
+    auto member = get<Choice>(take()).value;
+    if (!member->payload || i>=member->payload->size()) fail("invalid enum payload");
+    give(member->payload->at(i));
 }
 void rt_binary(const char* op) {
     if (numbers(op,false) || strings(op)) return;
@@ -518,15 +555,27 @@ void rt_pop() {
     give(move(xs->items.back()));
     xs->items.pop_back();
 }
-void rt_at() {
+static void readAt(bool iterate, unsigned cursor) {
     double i=integer(num(take()));
     Value& xs=top();
     if (i<0 || i>=length(xs)) fail("index out of bounds: "+format(i));
     Value item;
     if (auto list=get_if<List>(&xs)) item=(*list)->at(size_t(i));
-    else item=character(stringOf(xs)[size_t(i)]);
+    else {
+        const auto& s=stringOf(xs);
+        const size_t n=size_t(i);
+        if (iterate && s[n]>=0xd800 && s[n]<=0xdbff && n+1<s.size() &&
+            s[n+1]>=0xdc00 && s[n+1]<=0xdfff) {
+            item=str(s.substr(n,2));
+            // Consume one extra unit. The regular loop increment consumes
+            // the other one, including after resuming from a native loop.
+            variable(cursor)=i+1;
+        } else item=character(s[n]);
+    }
     xs=move(item);
 }
+void rt_at() { readAt(false,0); }
+void rt_iterate(unsigned cursor) { readAt(true,cursor); }
 void rt_slice() {
     double end=num(take()), start=num(take());
     auto xs=take();
@@ -550,8 +599,18 @@ void rt_contains() {
     auto x=take(), xs=take();
     if (holds_alternative<List>(xs)) {
         auto list=arrayOf(xs);
-        for (const auto& item:list->items) if (equal(x,item)) { give(true); return; }
-        for (auto word:list->words) if (equal(x,unpack(word))) { give(true); return; }
+        const bool structural=holds_alternative<Choice>(x) || dataRecord(x);
+        for (const auto& item:list->items) if (structural ? same(x,item) : equal(x,item)) { give(true); return; }
+        if (list->choices()) {
+            auto member=get_if<Choice>(&x);
+            if (member && member->value->id.compare(0,member->value->id.find('#'),list->type.substr(5))==0) {
+                const auto index=ordinal(x);
+                give(find(list->words.begin(),list->words.end(),index)!=list->words.end());
+                return;
+            }
+        } else {
+            for (auto word:list->words) if (equal(x,unpack(word))) { give(true); return; }
+        }
         give(false);
     } else give(stringOf(xs).find(stringOf(x))!=Text::npos);
 }
@@ -569,15 +628,25 @@ void rt_join() {
 }
 void rt_half() { give(floor(num(take())/2)); }
 void rt_sqrt() { give(sqrt(num(take()))); }
-void rt_abs() { give(abs(num(take()))); }
+void rt_abs() {
+    auto x=take();
+    if (auto n=get_if<Wide>(&x)) give(wide(n->value()<0 ? -n->value() : n->value(),n->signedKind));
+    else give(abs(num(x)));
+}
 void rt_floor() { give(floor(num(take()))); }
 // As in JavaScript, NaN wins and negative zero is below zero.
 static double least(double x, double y) {
     if (isnan(x) || isnan(y)) return x+y;
     return x<y || (x==y && signbit(x)) ? x : y;
 }
-void rt_min() { double y=num(take()); give(least(num(take()),y)); }
-void rt_max() { double y=num(take()); give(-least(-num(take()),-y)); }
+static void extreme(bool minimum) {
+    auto y=take(), x=take();
+    if (auto n=get_if<Wide>(&x)) {
+        give((n->value()<get<Wide>(y).value())==minimum ? x : y);
+    } else give(minimum ? least(num(x),num(y)) : -least(-num(x),-num(y)));
+}
+void rt_min() { extreme(true); }
+void rt_max() { extreme(false); }
 static bool lessWord(int64_t a,int64_t b) { return unpack(a)<unpack(b); }
 void rt_sorted() {
     auto copy=make_shared<Array>(*arrayOf(take()));

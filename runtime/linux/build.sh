@@ -13,12 +13,12 @@ trap 'rm -rf -- "$tmp"' EXIT
 sdk="$tmp/sdk"
 mkdir "$sdk"
 cp -R "$root/std" "$sdk/std"
-cp "$root/LICENSE" "$sdk/"
+cp "$root/LICENSE" "$root/VERSION" "$sdk/"
 export LC_ALL=C
 cxx=${CXX:-g++}
 # Static non-PIE linking fixes runtime addresses for direct relative calls.
 set -- -std=c++17 -O2 -Wall -Wextra -static -no-pie -Wl,--build-id=none
-"$cxx" "$@" -s "$src/driver.cpp" -o "$sdk/am"
+"$cxx" "$@" -s "-DAMLANG_VERSION=\"$(cat "$root/VERSION")\"" "$src/driver.cpp" -o "$sdk/am"
 "$cxx" "$@" "$src/runtime.cpp" -o "$sdk/runtime.elf"
 nm "$sdk/runtime.elf" > "$tmp/syms"
 strip -s "$sdk/runtime.elf"

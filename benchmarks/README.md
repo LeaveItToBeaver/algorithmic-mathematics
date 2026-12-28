@@ -325,3 +325,28 @@ AMD EPYC 9V74, Linux x86-64, Node 24.24.0, GCC 14.2, SDK defaults and checked di
 | Long tail | 2996 | 128 | 364 | 197 | 36 | 34 | 12342 |
 
 Snapshot medians across these three cases were 184–233 µs for external Node arrays and 2–3 µs for native buffers. Peak RSS in KiB was 72,560 for JS sort, 46,848 for JS insertion, 72,664 and 51,972 for Node fresh and reuse, and 7,936 for both native modes on both SDKs. JS insertion still beat the Node library on all three K=50 inputs. The native improvement comes largely from avoiding boxed iteration and repeated helper calls in the heap. See `./am loops std/Ranking.am` for the selected loops. No variant was promoted on timing alone.
+
+## Native type costs
+
+[types.am](types.am) times eight 300,000-step loops. Each pair uses the same operations and expected result. The enum switches between four states using an exhaustive match. The numeric control uses an if chain. A constant step of 0.125 is exact in both floating-point formats for the whole run. Rounding boundaries, failed writes and aliases have separate [regression tests](../tests/stdlib.test.cjs).
+
+```sh
+./sdk/am loops benchmarks/types.am
+./sdk/am build benchmarks/types.am ./type-costs
+./type-costs
+```
+
+The executable reports microseconds inside each call, excluding compilation, process startup, result checking and printing. Build the same file with each SDK. Discard the first run of each binary, alternate their order for 11 more runs and take the median per label. These measurements used a shared Linux x86-64 AMD EPYC 9V74 runner, GCC 14.2, the default standalone flags and an SDK rebuilt from [083086d](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/083086d4b380645feea064b8f20036ba6529917f) as the baseline on 2026-12-28.
+
+| Workload | Baseline µs | 0.4.0-dev µs |
+| --- | ---: | ---: |
+| `int` | 184 | 185 |
+| `i32` | 64,964 | 244 |
+| `number` | 1,039 | 1,190 |
+| `f32` | 46,887 | 1,681 |
+| `number` field | 1,968 | 2,029 |
+| `f32` field | 86,938 | 2,534 |
+| Integer state | 483 | 355 |
+| Tag-only enum | 79,677 | 425 |
+
+The new loops retain narrowing checks and binary32 rounding. They still have a cost relative to their wider controls. The `number` median also rose in this run. The runner was shared and these short samples are sensitive to scheduling and code placement. The test checks loop selection and answers, with no timing threshold. These measurements cover one loop shape per case. Payload matches and loops allocating records remain separate workloads.

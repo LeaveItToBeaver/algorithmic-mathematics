@@ -1,14 +1,19 @@
 // Which expressions native code can evaluate, by the kind of their result.
 // int is a safe integer other than negative zero, real a binary64 number and
 // flag a boolean. A unit is a one-character string (NativeText.am). An int that turns out to be negative zero fails its check.
+// The JS loop planner must retain its own conversion checks. Only x64
+// lowers bounded integers into words with explicit narrowing guards.
+function loopInteger(plan, ty): boolean { return integer(ty) || (plan.wide && boundedInteger(ty)); }
 function loopKind(plan, ty): string {
-    if (integer(ty)) { return "int"; }
-    if (plan.wide && (ty == "R" || ty == "Number")) { return "real"; }
+    if (loopInteger(plan, ty)) { return "int"; }
+    if (plan.wide && (ty == "R" || ty == "Number" || ty == "f32")) { return "real"; }
+    if (plan.wide && nativeEnum(ty)) { return ty; }
     if (plan.wide && ty == "Bool") { return "flag"; }
     if (plan.wide && ty == "String") { return "unit"; }
     return "";
 }
 function loopScalar(plan, e, kind): boolean {
+    if (nativeEnum(kind)) { return loopChoice(plan, e); }
     if (kind == "int") { return loopOperand(plan, e); }
     if (kind == "real") { return loopReal(plan, e); }
     if (kind == "unit") { return loopUnit(plan, e); }
@@ -62,7 +67,7 @@ function loopCell(plan, e): boolean { return plan.mutates && e.kind == "field"; 
 function loopTarget(e): Expr {
     return Expr(e.offset, "field", e.ty, e.args[0], list(Expr(e.offset, "var", "Any", e.value, list())));
 }
-function loopViewed(ty): boolean { return contains(list("IntBuffer", "List:Z", "List:N", "String"), ty); }
+function loopViewed(ty): boolean { return ty == "IntBuffer" || ty == "String" || (typedList(ty) && (integral(element(ty)) || nativeEnum(element(ty)))); }
 function loopViews(plan, id): boolean {
     let i = 0;
     while (i < len(plan.views)) {
@@ -74,7 +79,7 @@ function loopViews(plan, id): boolean {
 function loopView(plan, owner): boolean {
     if (owner.kind == "call") { return loopRefuse(plan, owner); }
     if (!loopNamed(owner)) { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
-    if (!loopViewed(owner.ty) || (owner.ty == "String" && !plan.wide)) {
+    if (!loopViewed(owner.ty) || (!plan.wide && (owner.ty == "String" || boundedInteger(element(owner.ty)) || nativeEnum(element(owner.ty))))) {
         return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than an IntBuffer or integer array");
     }
     if (contains(plan.names, loopOwner(owner))) { return loopReject(plan, "stores a string in " + loopOwner(owner) + " while reading it"); }
@@ -97,7 +102,7 @@ function loopCalls(e, id): boolean { return matchesNode(e, "call", id); }
 // Whether a value of type number is certainly an integer, so that native code
 // can keep it in a general register.
 function loopWhole(plan, e): boolean {
-    if (integer(e.ty)) { return true; }
+    if (loopInteger(plan, e.ty)) { return true; }
     if (e.kind == "check") { return e.ty == "Number" && loopWhole(plan, e.args[0]); }
     if (loopCalls(e, "abs") || (plan.wide && loopCalls(e, "floor"))) { return loopWhole(plan, e.args[0]); }
     if (plan.wide && (loopCalls(e, "min") || loopCalls(e, "max"))) {
@@ -113,17 +118,17 @@ function loopRefuse(plan, e): boolean {
     }
     if (!numeric(e.ty) || !plan.wide) {
         if (!plan.wide && loopDivides(e)) { return loopReject(plan, "divides with /, which produces a number rather than an integer"); }
-        if (!integer(e.ty)) { return loopReject(plan, "uses " + loopTyped(e.ty) + " value"); }
+        if (!loopInteger(plan, e.ty)) { return loopReject(plan, "uses " + loopTyped(e.ty) + " value"); }
     }
     if (e.kind == "binary" || e.kind == "unary") { return loopReject(plan, "uses the " + e.value + " operator on " + loopPlural(e.ty)); }
     return loopReject(plan, "uses a " + e.kind + " expression");
 }
 function loopPlural(ty): string {
-    if (integer(ty)) { return "integers"; }
+    if (integral(ty)) { return "integers"; }
     return "numbers";
 }
 function loopQuotient(plan, e): boolean {
-    return e.kind == "check" && integer(e.ty) && matchesNode(e.args[0], "binary", "/")
+    return e.kind == "check" && loopInteger(plan, e.ty) && matchesNode(e.args[0], "binary", "/")
         && loopWhole(plan, e.args[0].args[0]) && loopWhole(plan, e.args[0].args[1]);
 }
 function loopOperand(plan, e): boolean {
@@ -133,7 +138,7 @@ function loopOperand(plan, e): boolean {
     if (loopQuotient(plan, e)) {
         return loopOperand(plan, e.args[0].args[0]) && loopOperand(plan, e.args[0].args[1]);
     }
-    if (e.kind == "check" && (integer(e.ty) || e.ty == "Number")) {
+    if (e.kind == "check" && (loopInteger(plan, e.ty) || e.ty == "Number")) {
         // An integer binding of any other number checks that it is integral.
         if (plan.wide && !loopWhole(plan, e.args[0]) && numeric(e.args[0].ty)) { return loopReal(plan, e.args[0]); }
         return loopOperand(plan, e.args[0]);
@@ -146,7 +151,7 @@ function loopOperand(plan, e): boolean {
             return loopOperand(plan, e.args[0]) && loopOperand(plan, e.args[1]);
         }
     }
-    if (!integer(e.ty)) { return loopRefuse(plan, e); }
+    if (!loopInteger(plan, e.ty)) { return loopRefuse(plan, e); }
     if (loopCalls(e, "len")) { return loopView(plan, e.args[0]); }
     if (e.kind == "at" || matchesNode(e, "host", "intAt") || (plan.wide && matchesNode(e, "host", "codeUnit"))) {
         return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
@@ -168,8 +173,8 @@ function loopOperand(plan, e): boolean {
 function loopReal(plan, e): boolean {
     if (loopWhole(plan, e)) { return loopOperand(plan, e); }
     if (!loopCount(plan)) { return false; }
-    // Only binary64 conversions are redundant here. Keep rounding and range checks.
-    if (e.ty != "R" && e.ty != "Number") { return loopRefuse(plan, e); }
+    // A binary32 binding has a binary64 slot and a conversion on each write.
+    if (e.ty != "R" && e.ty != "Number" && e.ty != "f32") { return loopRefuse(plan, e); }
     if (e.kind == "check") { return loopReal(plan, e.args[0]); }
     if (loopNamed(e)) { return loopRead(plan, e, "real"); }
     if (e.kind == "literal" || e.kind == "constant") { return true; }
@@ -185,7 +190,25 @@ function loopReal(plan, e): boolean {
     if (e.kind == "call") { return loopCall(plan, e, "real"); }
     return loopRefuse(plan, e);
 }
+// Tag-only enums have a fixed zero-based ordinal. Keep the full nominal
+// type as the slot kind so a checked continuation can reconstruct the value.
+function nativeEnum(ty): boolean { return enumType(ty) && ty[len(ty) - 1] == "."; }
+function loopChoice(plan, e): boolean {
+    if (!nativeEnum(e.ty)) { return loopReject(plan, "uses an enum with payloads"); }
+    if (!loopCount(plan)) { return false; }
+    if (e.kind == "enum") { return true; }
+    if (e.kind == "at") { return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]); }
+    if (loopCell(plan, e)) { return loopReject(plan, "reads a mutable enum field"); }
+    if (loopNamed(e)) { return loopRead(plan, e, e.ty); }
+    if (e.kind == "letIn") { return loopLet(plan, e, e.ty); }
+    if (e.kind == "call") { return loopCall(plan, e, e.ty); }
+    return loopRefuse(plan, e);
+}
 function loopCondition(plan, condition): boolean {
+    if (plan.wide && condition.kind == "isTag") { return loopChoice(plan, condition.args[0]); }
+    if (plan.wide && condition.kind == "same" && nativeEnum(condition.args[0].ty)) {
+        return loopChoice(plan, condition.args[0]) && loopChoice(plan, condition.args[1]);
+    }
     const op = condition.value;
     if (condition.kind == "binary" && (op == "&&" || op == "||")) {
         return loopCondition(plan, condition.args[0]) && loopCondition(plan, condition.args[1]);
@@ -226,7 +249,7 @@ function loopStore(plan, e): boolean {
     if (e.kind == "set") {
         const kind = loopKind(plan, e.ty);
         if (plan.output != "" || !plan.wide) { return loopReject(plan, "contains a record field write"); }
-        if (kind == "" || kind == "unit") {
+        if (kind == "" || kind == "unit" || nativeEnum(kind)) {
             return loopReject(plan, "stores " + loopTyped(e.ty) + " in " + e.value + "." + e.args[0]);
         }
         if (e.value == "") { return loopReject(plan, "writes a field of an expression"); }

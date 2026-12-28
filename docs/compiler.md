@@ -109,6 +109,8 @@ Contracts use `requires(condition)` and `ensures(condition)` after the signature
 
 ### Exact 64-bit integers
 
+`abs`, `min` and `max` preserve the type of a wide operand. Safe integer arguments are converted to that type and checked. For example, `max(0, 9007199254740993u64)` preserves the final digit. Convert signed and unsigned wide operands to a common type first. `abs(-9223372036854775808i64)` fails because its positive result exceeds the signed maximum.
+
 Use `i64` or `u64` for counters, offsets and timestamps. A literal can carry a suffix or take its width from the declared destination. Give the first operand a width when an intermediate result would exceed the safe-integer range.
 
 ```am
@@ -130,7 +132,7 @@ function main() {
 
 ### Enums and tuples
 
-Use an enum for a closed set of choices. A tuple combines a fixed number of immutable values with independent types. The [replay example](../examples/replay.am) records a tick and an action together.
+Use an enum for a closed set of choices. A tuple has a fixed number of read-only slots with independent types. The [replay example](../examples/replay.am) records a tick and an action together.
 
 ```am
 enum Direction { Left, Right }
@@ -150,12 +152,41 @@ function main() {
 }
 ```
 
-- Enum members have no payloads. Use `Action.Jump` or an imported name such as `Controls.Action.Jump`. Distinct declarations remain distinct even when they use the same tags. A `match` evaluates its subject once and requires each tag exactly once. Export the enum alongside functions that expose it.
+- Use `Action.Jump` or an imported name such as `Controls.Action.Jump` for a tag without a payload. A tag can also carry one or more checked values, as in `Event.Move(1, 2)`. Distinct declarations remain distinct even when they use the same tags. A `match` evaluates its subject once and requires each tag exactly once. Export the enum alongside functions that expose it.
 - A tuple has at least two items. Items may be scalars, enum members, typed snapshots or other tuples. Bind an array to its concrete type before putting it into a tuple. Index a tuple with a zero-based integer literal. The compiler rejects invalid indexes, mismatched shapes and attempts to change a tuple.
 - `const (x, y) = point();` evaluates `point` once. A `let` declaration makes the unpacked bindings writable. Changing them leaves the tuple intact. Tuples of the same type compare by contents, including nested snapshots.
 - `Array<(u64, Action)>`, `Option<(int, char)>` and `Result<Action, string>` are valid. Enum values encode as their member names and tuples as JSON arrays.
 
-### Generic functions
+### Records in collections
+
+```am
+import std.Arrays
+
+record Body(let x: f32, let y: f32);
+record Frame<T>(tick: u64, event: T);
+enum Event { Wait, Move(f32, f32) }
+
+function step(bodies: Array<Body>, frame: Frame<Event>): Option<Body> {
+    match (Arrays.first(bodies)) {
+        None { return None; }
+        Some(body) {
+            match (frame.event) {
+                Event.Wait {}
+                Event.Move(dx, dy) { body.x += dx; body.y += dy; }
+            }
+            return Some(body);
+        }
+    }
+}
+```
+
+`Frame(42u64, Event.Move(2, 3))` infers `Frame<Event>`. To state the argument explicitly, use `Frame<Event>(42, Event.Wait)`. Each generic record has read-only fields. The compiler checks them in the declaring module and emits one constructor per concrete type list, even across multiple import aliases. An ordinary record can have `let` scalar fields. A typed collection fixes its slots but retains references to ordinary records. In the example, `body` and `bodies[0]` see the same writes. Bind an element to a local before assigning a field.
+
+Data arguments include concrete scalars, typed arrays, tuples, enums, generic record instances and ordinary records whose fields are data arguments. A mutable field of a record used this way must be scalar. This prevents adding a reference back into the collection. Untyped fields, dynamic lists and mutable handles are excluded. Ordinary records compare by identity. Two instances of the same generic record compare their fields by value, using ordinary record identity for such fields.
+
+A payload pattern needs exactly one read-only name per value. Names are local to that arm. Match arms may appear in any order. Each tag must appear once. The compiler checks payload types on construction and evaluates the subject once. Two values of the same enum compare by tag and payload. Encoding a tag by itself produces its name. Encoding `Event.Move(2, 3)` produces `{"tag":"Move","values":[2,3]}`. See [frame playback](../examples/frames.am) for retained data and optional lookups.
+
+## Generic functions
 
 An ordinary function can declare one or more type parameters. The compiler checks the body with abstract types, infers or reads concrete arguments at each call, and compiles one instance per distinct signature. A recursive call reuses an existing instance. Resolution uses the declaring module's imports and private functions.
 
@@ -176,7 +207,7 @@ function main() {
 
 Inference follows parameter types through arrays and tuples. Repeated occurrences of a type parameter must agree. Use explicit type arguments for empty arrays, ambiguous calls or checked narrowing. For example, `Arrays.first<byte>([255])` succeeds, and the same call with 256 fails a range check.
 
-Arguments may be scalars, enum types, tuples and typed arrays. A generic body must work without assuming an arithmetic capability for an unknown type. The implementation supports ordinary functions, including `Option` and `Result` returns. User-defined generic records, constraints, generic algorithms and generic entry points remain future work. To bound expanding recursion, a compilation allows up to 512 instances and limits the size of an individual specialization key.
+Arguments may be any of the [data arguments](#records-in-collections) above. `R` can name a type parameter or a record. Use `number` or `f64` to refer unambiguously to binary64. A generic body must work without assuming an arithmetic capability for an unknown type. The implementation supports ordinary functions, including `Option` and `Result` returns. Constraints, generic algorithms and generic entry points remain future work. To bound expanding recursion, a compilation allows up to 512 instances and limits the size of an individual specialization key.
 
 ### Handling a failure
 
@@ -203,7 +234,7 @@ function main(): void {
 }
 ```
 
-- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. Both payloads must be scalars, enum members, tuples or typed arrays. Ordinary numeric conversions and runtime range checks apply.
+- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. Both payloads must be [data arguments](#records-in-collections). Ordinary numeric conversions and runtime range checks apply.
 - `match` evaluates a direct call once. Each arm binds one read-only payload in its own scope. Both arms are required exactly once in either order. You can choose an empty arm to explicitly discard that outcome. Both must return for the statement to guarantee a return.
 - The type is restricted to ordinary non-entry function returns. You cannot assign it to a variable, pass it to another call, erase it through `Any`, or use it in an algorithm or an `ensures` clause. Handle the result first. Plain records named `Result` remain valid. The statement keyword `match` and the return constructors `Ok` and `Err` have special meaning in these positions.
 - A result represents an expected failure. Contract violations, failed checks and `fail` still stop the program. See [host behavior](targets.md#node) and the [standard library](../std/README.md).
@@ -226,11 +257,11 @@ function main() {
 }
 ```
 
-`match` evaluates the call once. Both arms are required, in either order. `None` takes no parentheses or binding. `Some(false)` and `Some(0)` carry values. Like `Result`, `Option` is restricted to ordinary non-entry function returns with scalar, enum, tuple or typed-array payloads. A caller can also forward a call with the same return type. You cannot hide an unhandled call in `Any`. A plain record named `Option` remains legal.
+`match` evaluates the call once. Both arms are required, in either order. `None` takes no parentheses or binding. `Some(false)` and `Some(0)` carry values. Like `Result`, `Option` is restricted to ordinary non-entry function returns with [data argument](#records-in-collections) payloads. A caller can also forward a call with the same return type. You cannot hide an unhandled call in `Any`. A plain record named `Option` remains legal.
 
 ### Sharing and lifetime
 
-An assignment, parameter or return of a buffer, map or set shares the same mutable object. Returning a handle keeps it alive beyond the creating call. Scope exit releases the local reference. Native owners use reference counts and Node uses garbage collection. There is no manual release operation. A typed snapshot keeps its own values even if another alias writes, appends or leaves scope. An invalid index or element fails before the corresponding write. These rules apply to a single execution thread.
+An assignment, parameter or return of a buffer, map or set shares the same mutable object. Returning a handle keeps it alive beyond the creating call. A native frame releases its local references on return. Native owners use reference counts and Node uses garbage collection. There is no manual release operation. `Arrays.toInts` and `Arrays.toStrings` copy values into independent snapshots. `Arrays.drainInts` and `Arrays.drainStrings` transfer the storage into a snapshot and reset all aliases to the same empty, reusable builder. A `Slices.Slice<T>` retains the source snapshot until the last reference goes away. [Storage examples](../std/README.md#buffer-transfers-and-slices) show how to detach a small range. A snapshot of record references still shares the records themselves. An invalid index or element fails before the corresponding write. These rules apply to a single execution thread.
 
 Dynamic lists and mutable records may share children. A push or field assignment that would introduce a cycle in an AMLang graph fails with `cyclic reference`. This can require visiting the reachable graph. Typed arrays and scalar-only handles cannot contain back-references. Untyped host inputs can still contain external aliases or cycles. Prefer concrete public types and trusted host code.
 
@@ -290,7 +321,7 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.sum, Stats.maximum, Stats.countEqual` for unqualified calls. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](../examples/stats.am). The [adaptive guide](adaptive.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](adaptive.md#when-a-loop-becomes-an-index).
 
-A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records may contain only read-only scalar and typed-array fields. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/notation/Main.am).
+A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records require read-only data fields. Export any local records used by the public interface, including those nested inside collections and payloads. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/notation/Main.am).
 
 ### Splitting a module across files
 
@@ -335,6 +366,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Operator precedence, calls and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
 | Enum declarations and exhaustive matching | [Enums.am](../compiler/frontend/Enums.am) |
 | Tuple types, literals and destructuring | [Tuples.am](../compiler/frontend/Tuples.am) |
+| Record identities, fields and concrete generic constructors | [Records.am](../compiler/frontend/Records.am) |
 | Type parameters, inference and specialization | [Generics.am](../compiler/frontend/Generics.am) |
 | Exact 64-bit literals and operators | [Wide.am](../compiler/frontend/Wide.am) |
 | Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |

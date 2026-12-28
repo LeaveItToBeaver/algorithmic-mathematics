@@ -105,13 +105,17 @@ function xBoxNames(c, plan, declared) {
         const id = slot.id;
         // Names that start with $ belong to one statement, which computes
         // them again when it resumes. A native function owns all its names.
-        if (contains(plan.writes, id) || (declared && id[0] != "$" && (plan.output != "" || contains(plan.locals, id)))) {
+        if (contains(plan.writes, id) || (declared && (id[0] != "$" || slice(id, 0, 5) == "$enum") && (plan.output != "" || contains(plan.locals, id)))) {
             if (slot.kind == "real") {
                 xWord(c, "f20f1085", slot.place); // movsd xmm0,[rbp+slot]
                 xOp(c, "box_f64");
             } else {
                 xWord(c, "488bbd", slot.place); // mov rdi,[rbp+slot]
-                if (slot.kind == "int") { xOp(c, "box_i64"); }
+                if (nativeEnum(slot.kind)) {
+                    push(c.lines, "488d35"); // lea rsi,[rip+type]
+                    push(c.lines, "&" + slot.kind);
+                    xOp(c, "box_choice");
+                } else if (slot.kind == "int") { xOp(c, "box_i64"); }
                 else if (slot.kind == "unit") { xOp(c, "box_unit"); }
                 else { xOp(c, "box_flag"); }
             }
@@ -196,7 +200,8 @@ function xUnbox(c, plan, slot) {
         xWord(c, "f20f1185", slot.place); // movsd [rbp+slot],xmm0
         return 0;
     }
-    if (slot.kind == "int") { xOp(c, "unbox_i64"); }
+    if (nativeEnum(slot.kind)) { xOp(c, "unbox_choice"); }
+    else if (slot.kind == "int") { xOp(c, "unbox_i64"); }
     else if (slot.kind == "unit") { xOp(c, "unbox_unit"); }
     else {
         xOp(c, "condition");

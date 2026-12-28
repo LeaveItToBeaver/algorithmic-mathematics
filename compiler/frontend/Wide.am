@@ -44,3 +44,28 @@ function wideBinary(p, left, op, right): Expr {
     const b = checked(p, right, kind, op);
     return Expr(left.offset, "wideOp", ty, operator, list(a, b));
 }
+
+// Resolve after parsing both arguments so min(0, n) and min(n, 0)
+// choose the same integer domain. Each argument is evaluated once.
+function numericBuiltin(p, start, def, args): Expr {
+    const id = def.name;
+    if (len(args) != len(def.params)) { error(p, id + " expects " + text(len(def.params)) + " arguments"); }
+    let ty = "Number";
+    let i = 0;
+    while (i < len(args)) {
+        const actual = args[i].ty;
+        if (wideInteger(actual)) {
+            if (ty != "Number" && ty != actual) { error(p, "convert i64 and u64 to a common type before " + id); }
+            ty = actual;
+        }
+        i = i + 1;
+    }
+    const values = list();
+    i = 0;
+    while (i < len(args)) {
+        push(values, checked(p, args[i], ty, id + "." + def.params[i].name));
+        i = i + 1;
+    }
+    if (wideInteger(ty)) { return Expr(start, "wideCall", ty, id, values); }
+    return Expr(start, "call", ty, id, values);
+}

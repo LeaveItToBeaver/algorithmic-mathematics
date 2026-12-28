@@ -1,0 +1,33 @@
+module Slices
+export Slice, all, window, at, copy
+
+// A half-open range that keeps one immutable snapshot alive. Subranges
+// always refer directly to that snapshot and never build a chain of views.
+record Slice<T>(items: Array<T>, start: uint, end: uint);
+
+function all<T>(items: Array<T>): Slice<T> {
+    return Slice(items, 0, len(items));
+}
+
+// Slice is also a public record constructor. Check its bounds before doing
+// arithmetic, even for an empty window or an index near the integer limit.
+function valid<T>(s: Slice<T>): boolean {
+    return s.start <= s.end && s.end <= len(s.items);
+}
+
+function window<T>(s: Slice<T>, start: uint, end: uint): Option<Slice<T>> {
+    if (!valid(s) || start > end || end > s.end - s.start) { return None; }
+    return Some(Slice(s.items, s.start + start, s.start + end));
+}
+
+function at<T>(s: Slice<T>, index: uint): Option<T> {
+    if (!valid(s) || index >= s.end - s.start) { return None; }
+    return Some(s.items[s.start + index]);
+}
+
+// Materialize only the selected elements when retaining the whole source
+// would keep too much memory alive.
+function copy<T>(s: Slice<T>): Option<Array<T>> {
+    if (!valid(s)) { return None; }
+    return Some(slice(s.items, s.start, s.end));
+}
