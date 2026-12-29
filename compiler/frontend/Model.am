@@ -18,8 +18,13 @@ record Home(let prefix: string, defs: Array, uses: Array, files: Array, let expo
 // high says that the program has something only the lowering pass knows.
 // templates are the generic declarations and instances the functions that
 // calls asked them for. defaults are the values of parameters that a call may
-// leave out.
-record World(homes: Array, types: Array, templates: Array, instances: Array, defaults: Array, root: string, let high: boolean);
+// leave out. inspected names the algorithms that the program inspects, and
+// arrays says where an Array type holds functions.
+record Place(path: string, offset: uint, ty: string);
+record World(
+    homes: Array, types: Array, templates: Array, instances: Array, defaults: Array, inspected: Array, arrays: Array,
+    root: string, let high: boolean
+);
 // What a function value written inside another function can see of it.
 record Frame(locals: Array, captures: Array, up: Any);
 // scratch holds the bindings an algorithm body allocated itself, by identity.

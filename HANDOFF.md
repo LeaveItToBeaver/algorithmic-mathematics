@@ -8,6 +8,41 @@ Current development version **[0.4.0-dev](VERSION)**
 
 **0.4, the language feels complete, is in progress.** The owner decided on 2026-12-24 that everything above the kernel is written in AMLang: no C++, and no graphics, sound or engine library that is not ours. [The roadmap](docs/ROADMAP.md) lists everything that takes, with an order of work. Continue from the first unmarked step there.
 
+### Algorithms as values · 2026-12-29
+
+**Problem.** `compete`, `verify` and `tune` compare the methods of an algorithm, but they are Node tools. A program could not name a method, ask whether its guard accepts an input, or survive one that fails. On `main` even `const f = twice;` was an unknown binding. `feature/language-core` had added [function values](docs/compiler.md#functions-as-values), and an algorithm used as one already kept its contracts and checked dispatch.
+
+**Syntax note.** Three forms were considered for asking about an algorithm.
+
+1. Built-in functions that take names: `accepts(hasValue, "binary", xs, key)` and `runVariant(hasValue, "binary", xs, key)`. Easy to add. A method would still not be a value, so nothing could hold a list of them, and a misspelled name would fail only at run time.
+2. Members on every function value: `f.name`, `f.variants`. Short to write. Each function value would have to carry a description, or the type of every function would have to say whether it is an algorithm. Programs that never ask would pay for it.
+3. **Chosen:** `const family = Algorithms.inspect(hasValue);`. The compiler answers this one call with [ordinary structs](std/Algorithms.am) that hold function values. Lists, generics, modules and type checks apply without new rules, and a program without the call compiles to the same code as before.
+
+An algorithm with several parameters takes them as one tuple there, `family.whole.run((xs, key))`. That gives every method the type `Method<I, O>`, so [std.Trial](std/Trial.am) can be written for any algorithm.
+
+**What shipped.** `Array<(int) => int>`, [inspection](docs/adaptive.md#inspect-an-algorithm), [attempts with a limit on steps](docs/adaptive.md#limit-the-work) and [two judges](docs/adaptive.md#two-judges), on Node and with the Linux SDK. The Rust emitter calls an algorithm through a value and refuses the rest with a message. There is one new host primitive, `attempt`, because [nothing in AMLang can go on after a failure](docs/native.md#going-on-after-a-failure). The limit on work needed none: [Methods.am](compiler/lowering/Methods.am) writes a second copy of the method that counts.
+
+**The example does not win everywhere.** [common.am](examples/common.am) chooses between five methods by recorded times. [The table](docs/adaptive.md#does-choosing-pay) has all numbers. On Node choosing takes 59% less time than the best single method, but the trials only pay off after about 39,000 inputs. On Linux it loses even without the trials: the best method is within 9% of a perfect choice, and choosing takes twice as long as the method itself. The methods, inputs and rule for choosing were not changed after the first run.
+
+**Evidence.** CI-RESULTS
+
+- [algorithms.am](tests/algorithms.am) has 13 tests on both targets, and [language.test.cjs](tests/language.test.cjs) about 45 programs on wrong signatures, misuse of `inspect`, modules, cycles and failures.
+- [fuzz-methods.py](tests/fuzz-methods.py) ran 400 random algorithms through about 7,700 attempts, with no difference between `attempt`, `run`, an independent count of the steps and the two targets. It found all three bugs planted in copies of the compiler, one of them only after its conditions called other algorithms more often. It also found a real one: a recursion without an end failed at a different depth on each target, so attempts now stop at 1,000 nested calls.
+- Programs that do not use this compile to the same bytes. JavaScript, IR, loop reports and Linux code of all 100 other sources in the repository were compared with the compiler before this work. Five benchmarks on Linux and six on Node take the same time within 7%, in both directions. The compiler itself takes 4.14 instead of 4.04 seconds for the same source on Linux, the median of three.
+
+**Found missing on the way.** None of these is fixed here.
+
+- `lowerBound` on Linux reads the whole list on every call to check its order: 0.2 µs for 100 elements, 6 µs for 10,000 and 60 µs for 100,000. Node remembers which snapshots are sorted and takes about 0.1 µs. On Linux one binary search costs about as much as a scan because of this.
+- A `List` passed where an `Array` is expected fails in strict mode, with an error inside [Prelude.am](std/Prelude.am).
+- `print` and `text` of an `Array<int>` differ between the targets, `[ 1, 2 ]` and `1,2` on Node, `[1,2]` on Linux.
+- A failed check names its place only on Node. If a variant and the reference both fail, Node reports the variant and Linux the reference. The message for a disagreement has the inputs only on Node.
+- The elements of `for (const x of [0, 1])` have no type. A list literal cannot be indexed and called in one expression.
+- There is no short name for a long type such as `List<Method<(Array<int>, Array<int>), Array<int>>>`.
+
+**Limits.** Only algorithms can be tried, because an ordinary function may have changed something before it fails. A limit on steps does not limit memory, and `accepts` has no limit. An algorithm that calls another one inside an expression is counted about ten times slower than it runs on Linux. The number of steps used is not reported.
+
+**Next experiment.** Let the Linux runtime remember that a snapshot is sorted, as Node does, and run the example again without changing it. Then give a program the number of steps that a method took. Steps are the same on every run and every target, so a program could choose by them without a clock.
+
 ### One language from two branches · 2026-12-29
 
 **Problem.** `main` and `feature/language-core` had each added enums, `match`, generic functions, `Option` and records in arrays, with different syntax, checks and forms at run time. A program could not use both.

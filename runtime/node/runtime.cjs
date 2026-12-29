@@ -1,7 +1,9 @@
 "use strict";
 // Linked into each Node executable. All source-level names live under am_.
 const $fs = require("node:fs");
-function am_fail(message) { throw new Error(String(message)); }
+// The last failure of the program itself. See $attempt.
+let $failure;
+function am_fail(message) { throw $failure = new Error(String(message)); }
 function $run(main) {
     try { main(); }
     catch (error) {
@@ -290,7 +292,8 @@ function $set(obj, key, value) {
 }
 function am_sibling(path, file) { return require("node:path").resolve(require("node:path").dirname(path), file); }
 // The message stays out of $int, which V8 then inlines at more call sites.
-function $unsafe() { am_fail("integer outside the safe range or invalid integer operation"); }
+const $noInteger = "integer outside the safe range or invalid integer operation";
+function $unsafe() { am_fail($noInteger); }
 function $int(value) {
     if (!Number.isSafeInteger(value)) $unsafe();
     return value;
@@ -709,6 +712,20 @@ function $dispatch(name, args) {
     }
     if ($trace) console.error(name + " -> reference");
     return f.reference(...args);
+}
+// Call a method of an algorithm. A failure gives its message, in the words of
+// the Linux target, which does not name the place of a failed check. Only a
+// failure of the program counts. Anything else is a fault of the compiler.
+function $attempt(call) {
+    try { return [true, call()]; }
+    catch (error) {
+        if (error instanceof RangeError && error.message.includes("call stack")) return [false, "recursion limit exceeded"];
+        if (error !== $failure) throw error;
+        const at = error.message.lastIndexOf(" expected ");
+        if (at < 0) return [false, error.message];
+        const told = error.message.slice(at + 1);
+        return [false, told === "expected int" ? $noInteger : told];
+    }
 }
 function am_assert(condition) { $contract(condition, "assertion failed"); }
 function $tests(tests) {

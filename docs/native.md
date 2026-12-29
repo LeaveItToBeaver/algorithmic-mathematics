@@ -59,7 +59,7 @@ The test harness drives the SDK with an empty environment and a nonexistent PATH
 
 ## Standard library checks
 
-The [API guide](../std/README.md) covers the 19 public modules and their limits. A new SDK includes the entire `std` directory. Keep it matched to the compiler and runtime. The optional HTTP adapter uses curl only when invoked. The native CLI examples, compiler and its tests need no network.
+The [API guide](../std/README.md) covers the public modules and their limits. A new SDK includes the entire `std` directory. Keep it matched to the compiler and runtime. The optional HTTP adapter uses curl only when invoked. The native CLI examples, compiler and its tests need no network.
 
 From a repository checkout, `AMLANG_SDK=./sdk node --test tests/stdlib.test.cjs` runs the same fixture suite against the Linux SDK with no usable PATH in compiled programs. The harness itself uses Node. The standalone `am test tests/standard.am` runs directly on the SDK without Node.
 
@@ -134,6 +134,12 @@ A swap computes both checked addresses, then exchanges the two words without ins
 
 Run [the buffer tests](../tests/buffer-loops.am), [the region tests](../tests/native-regions.am) and [the function tests](../tests/native-functions.am) on both backends and [the selection checks](../tests/native.sh) on a freshly built SDK. Rebuild the compiler and runtime together. The [benchmark notes](../benchmarks/README.md#fixed-step-motion) cover the scalar control and before/after SDKs. [The town benchmark](../benchmarks/README.md#town-week) checks loops written with conditional writes and `&&`.
 
+### Going on after a failure
+
+A failed check ends a program. Only [`attempt`](adaptive.md#inspect-an-algorithm) goes on, with the one host primitive that this needed: nothing in AMLang can catch a failure. Everything else about it, such as counting steps, is AMLang made by [Methods.am](../compiler/lowering/Methods.am).
+
+[attempt.hpp](../runtime/linux/attempt.hpp) saves the machine registers and the heights of the runtime stacks before the call. `fail` then unwinds the C++ frames of the runtime, which releases what they hold, jumps back and cuts the stacks to those heights. This is safe because an algorithm has no effects: it cannot have changed anything that the program still sees. For the same reason ordinary functions have no `attempt`. 100,000 failing calls in a row left the memory use at 12 MB and took about a microsecond each. Running out of memory is not caught.
+
 ### Fuzzing both backends
 
 ```sh
@@ -142,7 +148,9 @@ python3 tests/fuzz-regions.py ./sdk/am 0 100 /tmp/fuzz
 
 [The fuzzer](../tests/fuzz-regions.py) writes 25 random programs per seed, with helpers of each shape above, values around the integer limits, NaN, negative zero, aliased buffers and records, strings that are read, shared and built, field writes, rare branches, and lists of numbers and structs that are changed, resized and shared. Node and the SDK must print the same state and exit with the same status. A mistake in the lowering pass would give both the same wrong answer, so Node also runs each program with its struct written as an immutable record, which is never taken apart. That must print the same too. It keeps the sources of a seed that fails and exits with status 1. Run it after changing the analysis, the emitter or the runtime. Plant a bug first if you change the generator, and check that it is found.
 
-The fuzzer covers code with known types. [operators.am](../tests/operators.am) applies every operator to pairs of awkward values whose types are only known at run time, and tests/native.sh compares the two targets. Fractional powers are left out, because V8 and the C library can differ in the last digit.
+[A second fuzzer](../tests/fuzz-methods.py), with the same arguments, writes random algorithms with variants and asks [std.Algorithms](../std/Algorithms.am) for each method. The program itself checks that `attempt` gives the answer of `run`, that the least number of steps that is enough is really the least, and that a twin written as ordinary functions counts the same. Both targets must print the same, and failures are repeated without `attempt` in a process of their own. Run it after changing [Methods.am](../compiler/lowering/Methods.am) or the lowering of loops and calls.
+
+The first fuzzer covers code with known types. [operators.am](../tests/operators.am) applies every operator to pairs of awkward values whose types are only known at run time, and tests/native.sh compares the two targets. Fractional powers are left out, because V8 and the C library can differ in the last digit.
 
 ## Preview limits
 

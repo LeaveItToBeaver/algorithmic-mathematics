@@ -20,6 +20,7 @@ part frontend.Lists;
 part frontend.Equality;
 part frontend.Results;
 part frontend.Enums;
+part frontend.Inspect;
 part frontend.Statements;
 part frontend.Declarations;
 part analysis.Scans;
@@ -37,6 +38,7 @@ part lowering.Lower;
 part lowering.LowerEnums;
 part lowering.LowerCalls;
 part lowering.LowerLists;
+part lowering.Methods;
 part lowering.LowerProgram;
 part lowering.Records;
 part backend.js.JsExpressions;
@@ -57,7 +59,7 @@ part backend.x64.X64Statements;
 part backend.x64.X64Functions;
 
 function compile(path: string, source: string, mode: string): string {
-    const world = World(list(), list(), list(), list(), list(), path, false);
+    const world = World(list(), list(), list(), list(), list(), list(), list(), path, false);
     const checkedProgram = Program(list(), list(), "");
     unit(world, path, source, "", list(), checkedProgram);
     gather(world, checkedProgram);

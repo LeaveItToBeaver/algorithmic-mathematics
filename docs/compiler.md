@@ -245,6 +245,8 @@ function main() {
 - Record fields, enum data and constants can hold functions. Call them with `button.press(1)` or `double(4)`.
 - `value.name(args)` calls a function in a field, or else `name(value, args)`. The module of the value's type comes first, then the functions this file can call. So `p.length()` works for `length(p: Point)`, and `xs.len()` is `len(xs)`. In a file that imports `std.Lists` or `std.Text`, their functions are methods of lists and strings: `xs.sortBy(x => -x)`, `name.trim()`.
 - The compiler knows every function a value can be. If there is only one, it is called directly. Otherwise a small function picks it by number, which is also native code when the types allow it.
+- The name of an algorithm is a value like that of any function. A call through it checks the contracts, chooses a variant and compares it with the reference, like every other call. [Algorithms.inspect](adaptive.md#judge-methods-inside-a-program) gives a program its variants one by one.
+- `Array<(int) => int>` holds functions as well. Nothing in an array can lead back to it, so each of these functions may only use [data](#data-in-arrays) from around it. A `List<(int) => int>` takes every function.
 
 ### Types and safety boundaries
 
@@ -335,7 +337,7 @@ function step(bodies: Array<Body>, frame: Frame<Event>): Option<Body> {
 }
 ```
 
-- An `Array<T>` holds data: scalars, structs, tuples, enums, other typed arrays, and records whose fields are data. A field of such a record that can change must be a scalar, so that nothing in an array can lead back to it. Lists, buffers, functions and untyped fields are not data.
+- An `Array<T>` holds data: scalars, structs, tuples, enums, other typed arrays, and records whose fields are data. A field of such a record that can change must be a scalar, so that nothing in an array can lead back to it. Functions that only use such data can be elements too. Lists, buffers and untyped fields are not data.
 - The array itself never changes. It keeps references to records, so `body` and `bodies[0]` above see the same writes. Structs, tuples and enums are values and stay as they were.
 - The [frame example](../examples/frames.am) keeps such data after its builder is reused. The [replay example](../examples/replay.am) records `(u64, Action)` events.
 
@@ -500,6 +502,7 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Generic declarations and working out their types | [Generics.am](../compiler/frontend/Generics.am) |
 | Calls, methods and inference for arguments | [Calls.am](../compiler/frontend/Calls.am) |
 | Functions as values | [Closures.am](../compiler/frontend/Closures.am) |
+| `Algorithms.inspect`, and the functions behind a method | [Inspect.am](../compiler/frontend/Inspect.am), [Methods.am](../compiler/lowering/Methods.am) |
 | Which generic copies and function values a program uses | [Gather.am](../compiler/lowering/Gather.am) |
 | Default values, named arguments and patterns | [Arguments.am](../compiler/frontend/Arguments.am) |
 | `==` and hashes by type | [Equality.am](../compiler/frontend/Equality.am) |

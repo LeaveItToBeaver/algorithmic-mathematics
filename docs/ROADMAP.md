@@ -53,6 +53,7 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | Enums, with and without data | ✅ | `enum Shape { Circle(r: number), Empty }`. A plain enum costs no more than an integer |
 | `match` over enums and scalars, checked for missing cases | ✅ | A statement and an expression |
 | Function values and lambdas | ✅ | Pass, store and call functions. `(x) => x * 2` infers its types |
+| Algorithms as values | ✅ | [A program can list its methods, run one alone and survive its failure](adaptive.md#judge-methods-inside-a-program) |
 | Generic functions, records and enums | ✅ | `function first<T>(xs: Array<T>): T`. No cost at run time |
 | Optional values | ✅ | An `Option` that `match` must open. No null |
 | `Result<T, E>` | ✅ | Any concrete payload |

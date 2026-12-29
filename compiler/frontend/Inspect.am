@@ -1,0 +1,75 @@
+// Algorithms.inspect(name) describes an algorithm as the structs that
+// std/Algorithms.am declares. The names of the functions in them follow from
+// that of the algorithm. Methods.am in lowering makes those functions.
+//
+// No name in a program has two '$' in a row, so hasValue$$binary$run cannot
+// be the function run of a module.
+
+// The call, with the cursor at the parenthesis. Its value has to wait until
+// every algorithm has been read, because one can come later in the program.
+function inspection(p, start, template, given): Expr {
+    if (len(given) > 0) { complain(p, start, "inspect takes its types from the algorithm"); }
+    expect(p, "(");
+    const at = position(p);
+    let id = peek(p);
+    if (id != "" && letter(id[0])) { take(p); }
+    while (peek(p) == ".") { take(p); id = id + "." + name(p); }
+    const def = find(p.defs, id);
+    if (def == false || def.kind != "algorithm" || visible(p, id) != false || peek(p) != ")") {
+        complain(p, at, "inspect needs the name of an algorithm");
+    }
+    expect(p, ")");
+    const types = list();
+    let i = 0;
+    while (i < len(def.params)) {
+        push(types, def.params[i].ty);
+        i = i + 1;
+    }
+    if (len(types) == 0) { complain(p, at, id + " has no parameters, so there is no input to try"); }
+    let input = types[0];
+    if (len(types) > 1) { input = tupleOf(p.world, types); }
+    const known = list(Known(template.params[0], input, true), Known(template.params[1], def.ty, true));
+    const ty = filled(p, signatureOf(p, template).ty, known);
+    let target = p.prefix + id;
+    const imported = find(p.uses, id);
+    if (imported != false) { target = imported.target; }
+    return Expr(start, "inspect", ty, target, list());
+}
+function inspecting(template): boolean { return template.name == "std$Algorithms$inspect"; }
+
+// The value of the call, now that the variants are known.
+function familyValue(world, program, e): Expr {
+    const f = find(program.functions, e.value);
+    if (!contains(world.inspected, f.name)) { push(world.inspected, f.name); }
+    const def = find(world.types, e.ty);
+    const own = def.members[1].ty;
+    const items = list();
+    let i = 0;
+    while (i < len(f.alternatives)) {
+        push(items, methodValue(world, e, own, f.alternatives[i].name));
+        i = i + 1;
+    }
+    const variants = Expr(e.offset, "array", listOf(own), "", items);
+    const told = Expr(e.offset, "literal", "String", quote(shownName(f.name)), list());
+    return Expr(e.offset, "call", e.ty, e.ty, list(told, methodValue(world, e, own, ""),
+        methodValue(world, e, own, "reference"), variants));
+}
+// One Method. The empty name stands for the algorithm with all of its methods.
+function methodValue(world, e, own, id): Expr {
+    const fields = find(world.types, own).members;
+    let shown = id;
+    let run = methodName(e.value, id, "run");
+    if (id == "") {
+        shown = shownName(e.value);
+        run = e.value;
+    }
+    const names = list(methodName(e.value, id, "accepts"), run, methodName(e.value, id, "attempt"));
+    const values = list(Expr(e.offset, "literal", "String", quote(shown), list()));
+    let i = 0;
+    while (i < len(names)) {
+        push(values, Expr(e.offset, "closure", fields[i + 1].ty, names[i], list(false, list())));
+        i = i + 1;
+    }
+    return Expr(e.offset, "call", own, own, values);
+}
+function methodName(id, method, role): string { return id + "$$" + method + "$" + role; }

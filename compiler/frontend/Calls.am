@@ -287,6 +287,7 @@ function genericCall(p, start, template, types, first, want, handled): Expr {
     const id = typeName(template.name);
     if (template.kind == "enum") { complain(p, start, id + " needs one of its variants"); }
     if (p.pure) { complain(p, start, "algorithm or contract cannot call " + id); }
+    if (inspecting(template)) { return inspection(p, start, template, types); }
     const sig = signatureOf(p, template);
     const known = givenTypes(p, template, types);
     const args = inferred(p, start, template, sig, first, known, want);

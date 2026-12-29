@@ -18,7 +18,7 @@ function checked(p, value, target, where): Expr {
     if (wideInteger(target) && value.ty == "Z" && matchesNumber(value)) { return wideLiteral(p, value, target); }
     if (tupleType(target) && tupleType(value.ty)) { return checkedTuple(p, value, target, where); }
     if (target == "List" && typedList(value.ty)) { return untyped(p, value, where); }
-    if (p.checking && typedList(target) && listed(value.ty) && element(target) == element(value.ty) && holdsData(p.world, element(target), list())) {
+    if (p.checking && typedList(target) && listed(value.ty) && element(target) == element(value.ty) && holdsData(p.world, element(target), list("=>"))) {
         return preludeCall(p, value.offset, "listSnapshot", list(value));
     }
     if ((typedList(target) || listed(target)) && value.kind == "array" && value.ty == "List") {

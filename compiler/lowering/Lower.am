@@ -323,6 +323,7 @@ function lowerParts(l, e): Array {
     if (k == "field") { return fieldParts(l, e); }
     if (k == "cases") { return lowerCases(l, e); }
     if (k == "match") { return lowerMatchValue(l, e); }
+    if (k == "inspect") { return lowerParts(l, e.args[0]); }
     if (k == "letIn") { return lowerLet(l, e); }
     if (k == "at" && listed(e.args[0].ty)) { return elementParts(l, e, ""); }
     if (k == "array" && listed(e.ty)) { return listMade(l, e); }

@@ -113,7 +113,7 @@ function shownName(id): string {
     let from = 0;
     if (slice(id, 0, 4) == "std$") { from = 4; }
     let i = from;
-    while (i < len(id) && !(id[i] == "$" && i + 1 < len(id) && (contains("0123456789", id[i + 1]) || slice(id, i, len(id)) == "$open"))) {
+    while (i < len(id) && !(id[i] == "$" && i + 1 < len(id) && (id[i + 1] == "$" || contains("0123456789", id[i + 1]) || slice(id, i, len(id)) == "$open"))) {
         i = i + 1;
     }
     return spelled(slice(id, from, i), ".");
@@ -227,7 +227,9 @@ function listType(p): string {
 // The element type of an Array<T>, with the '>' that closes it. An array never
 // changes, so an element has to be data: a scalar, another typed array, a
 // tuple, a struct, an enum, or a record that leads to nothing but data and
-// whose let fields are scalars. A write can then never close a cycle.
+// whose let fields are scalars. A write can then never close a cycle. For the
+// same reason a function in it can only use constants that are data, which
+// arrayFunctions checks when all functions are known.
 function arrayItem(p): string {
     const at = position(p);
     const item = typeExpression(p);
@@ -237,13 +239,15 @@ function arrayItem(p): string {
 }
 function dataOnly(p, at, ty, where) {
     if (!p.checking || holdsData(p.world, ty, list())) { return; }
+    if (holdsData(p.world, ty, list("=>"))) { push(p.world.arrays, Place(p.path, at, ty)); return; }
     complain(p, at, where + " expected a scalar or typed array element, enum, tuple or data record, got " + typeName(ty));
 }
+// With "=>" in seen, a function counts as data.
 function holdsData(world, ty, seen): boolean {
     if (scalarType(ty) || openType(ty) || contains(seen, ty)) { return true; }
     if (typedList(ty)) { return holdsData(world, element(ty), seen); }
     const def = find(world.types, ty);
-    if (def == false || def.kind == "fn") { return false; }
+    if (def == false || def.kind == "fn") { return def != false && contains(seen, "=>"); }
     push(seen, ty);
     let i = 0;
     while (i < len(def.members)) {

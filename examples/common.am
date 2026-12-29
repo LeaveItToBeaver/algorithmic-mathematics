@@ -1,0 +1,309 @@
+// Find what two sorted lists have in common, such as the documents that hold
+// two words. Which of the five methods is the fastest depends on the lists.
+//
+// The program tries all methods on some inputs and records the times. For an
+// input that it has not seen it takes the method that did best on the three
+// most similar recorded ones. Nothing in here says which method suits which
+// input. In the end it compares that with always using one method, a random
+// choice and the choice that hindsight would make. The time spent on trying
+// and on deciding counts. Choosing does not always pay: see docs/adaptive.md.
+import std.Algorithms
+import std.Arrays
+import std.Math
+import std.Random
+import std.Time
+import std.Trial
+use Algorithms.Method, Trial.Agreement, Trial.Verdict
+
+const LIMIT = 50000000;
+const TRAINING = 80;
+const UNSEEN = 200;
+const NEVER = 1000000000.0;
+
+// The elements of a that are also in b, in order, with the repeats of a.
+algorithm common(a: Array<int>, b: Array<int>): Array<int>
+    requires (isSorted(a))
+    requires (isSorted(b))
+{
+    const out = Arrays.ints();
+    let j = 0;
+    for (const x of a) {
+        while (j < len(b) && b[j] < x) { j += 1; }
+        if (j < len(b) && b[j] == x) { Arrays.appendInt(out, x); }
+    }
+    return Arrays.drainInts(out);
+}
+// Look for each element of a.
+variant probe when (true) {
+    const out = Arrays.ints();
+    for (const x of a) {
+        const at = lowerBound(b, x);
+        if (at < len(b) && b[at] == x) { Arrays.appendInt(out, x); }
+    }
+    return Arrays.drainInts(out);
+}
+// Look for each element of b and take all of its repeats.
+variant sweep when (true) {
+    const out = Arrays.ints();
+    for (let j = 0; j < len(b); j += 1) {
+        const y = b[j];
+        if (j > 0 && b[j - 1] == y) { continue; }
+        let at: int = lowerBound(a, y);
+        while (at < len(a) && a[at] == y) {
+            Arrays.appendInt(out, y);
+            at += 1;
+        }
+    }
+    return Arrays.drainInts(out);
+}
+// Go on from the last position with steps that double, then search between.
+variant gallop when (true) {
+    const out = Arrays.ints();
+    let low = 0;
+    for (const x of a) {
+        let high = low;
+        let step = 1;
+        while (high < len(b) && b[high] < x) {
+            low = high + 1;
+            high += step;
+            step *= 2;
+        }
+        high = min(high, len(b));
+        while (low < high) {
+            const middle = half(low + high);
+            if (b[middle] < x) { low = middle + 1; } else { high = middle; }
+        }
+        if (low < len(b) && b[low] == x) { Arrays.appendInt(out, x); }
+    }
+    return Arrays.drainInts(out);
+}
+// Mark the elements of b in a table, which takes 8 bytes for each number
+// between the first and the last. The guard keeps that to 16 MB.
+variant table when (len(b) > 0 && b[len(b) - 1] - b[0] < 2097152) {
+    const out = Arrays.ints();
+    const first = b[0];
+    const size = b[len(b) - 1] - first + 1;
+    const marked = Arrays.filled(size, 0);
+    for (const y of b) { marked[y - first] = 1; }
+    for (const x of a) {
+        if (x >= first && x < first + size) {
+            if (marked[x - first] == 1) { Arrays.appendInt(out, x); }
+        }
+    }
+    return Arrays.drainInts(out);
+}
+
+// Two lists over the same range of numbers. Their lengths are 1 to 16384 and
+// the range is 1 to 64 times the longer one, each evenly on a scale of powers.
+struct Drawn(seed: uint, items: Array<int>);
+function part(seed: uint): number { return (seed - 1) / 2147483646; }
+function drawn(from: uint, count: int, range: int): Drawn {
+    const items = Arrays.ints();
+    const widest = max(1, floor(2 * range / count));
+    let seed = from;
+    let at = 0;
+    for (let i = 0; i < count; i += 1) {
+        seed = Random.next(seed);
+        at += seed % (widest + 1);
+        Arrays.appendInt(items, at);
+    }
+    return Drawn(seed, Arrays.toInts(items));
+}
+function inputs(from: uint, count: int): List<(Array<int>, Array<int>)> {
+    const all = List<(Array<int>, Array<int>)>();
+    let seed = Random.next(from);
+    for (let i = 0; i < count; i += 1) {
+        const n = floor(Math.pow(2, 14 * part(seed)));
+        seed = Random.next(seed);
+        const m = floor(Math.pow(2, 14 * part(seed)));
+        seed = Random.next(seed);
+        const range = floor(max(n, m) * Math.pow(2, 6 * part(seed)));
+        const a = drawn(Random.next(seed), n, range);
+        const b = drawn(Random.next(a.seed), m, range);
+        push(all, (a.items, b.items));
+        seed = Random.next(b.seed);
+    }
+    return all;
+}
+
+// What an input looks like, without reading all of it.
+struct Features(first: number, second: number, range: number);
+function size(n: int): number { return Math.log2(n + 1); }
+function features(input: (Array<int>, Array<int>)): Features {
+    const b = input[1];
+    return Features(size(len(input[0])), size(len(b)), len(b) == 0 ? 0 : size(max(0, b[len(b) - 1] - b[0])));
+}
+function apart(p: Features, q: Features): number {
+    const x = p.first - q.first;
+    const y = p.second - q.second;
+    const z = p.range - q.range;
+    return x * x + y * y + z * z;
+}
+
+// times has one row for each recorded input. A method that refused it has -1.
+record Records(methods: List<Method<(Array<int>, Array<int>), Array<int>>>, seen: List<Features>, times: List<number>);
+function recorded(
+    methods: List<Method<(Array<int>, Array<int>), Array<int>>>, all: List<(Array<int>, Array<int>)>, times: List<number>
+): Records {
+    const seen = List<Features>();
+    for (const input of all) { push(seen, features(input)); }
+    return Records(methods, seen, times);
+}
+// One row for each input and one column for each method.
+function timesOf(judged: Agreement<(Array<int>, Array<int>), Array<int>>): List<number> {
+    const times = List<number>();
+    for (const o of judged.outcomes) { push(times, o.verdict == Verdict.Correct ? o.micros : -1); }
+    return times;
+}
+// The method with the least time on the three nearest records, relative to the
+// best method on each. It has to have run on all of them and accept the input.
+function choose(r: Records, input: (Array<int>, Array<int>)): int {
+    const f = features(input);
+    let nearest = (-1, -1, -1);
+    let gaps = (NEVER, NEVER, NEVER);
+    for (let i = 0; i < len(r.seen); i += 1) {
+        const gap = apart(f, r.seen[i]);
+        if (gap < gaps[0]) {
+            nearest = (i, nearest[0], nearest[1]);
+            gaps = (gap, gaps[0], gaps[1]);
+        } else if (gap < gaps[1]) {
+            nearest = (nearest[0], i, nearest[1]);
+            gaps = (gaps[0], gap, gaps[1]);
+        } else if (gap < gaps[2]) {
+            nearest = (nearest[0], nearest[1], i);
+            gaps = (gaps[0], gaps[1], gap);
+        }
+    }
+    let best = 0;
+    let least = NEVER;
+    for (let k = 0; k < len(r.methods); k += 1) {
+        const total = relative(r, nearest[0], k) + relative(r, nearest[1], k) + relative(r, nearest[2], k);
+        if (total < least && r.methods[k].accepts(input)) {
+            least = total;
+            best = k;
+        }
+    }
+    return best;
+}
+function relative(r: Records, row: int, k: int): number {
+    const n = len(r.methods);
+    if (row < 0 || r.times[row * n + k] < 0) { return NEVER; }
+    return r.times[row * n + k] / leastOf(r.times, row * n, n);
+}
+function leastOf(times: List<number>, from: int, n: int): number {
+    let least = NEVER;
+    for (let k = 0; k < n; k += 1) { if (times[from + k] >= 0) { least = min(least, times[from + k]); } }
+    return least;
+}
+
+function tried(
+    methods: List<Method<(Array<int>, Array<int>), Array<int>>>, all: List<(Array<int>, Array<int>)>,
+    patience: uint = 100
+): Result<Agreement<(Array<int>, Array<int>), Array<int>>, string> {
+    return Trial.agreement(methods[0], methods, all, LIMIT, patience);
+}
+function shown(x: number): string { return text(floor(x * 10 + 0.5) / 10); }
+// Totals for the unseen inputs, where every method was tried for comparison.
+function compare(r: Records, unseen: List<(Array<int>, Array<int>)>, times: List<number>, spent: number): void {
+    const n = len(r.methods);
+    let chosen = 0.0;
+    let deciding = 0.0;
+    let random = 0.0;
+    let perfect = 0.0;
+    let right = 0;
+    const always: List<number> = [];
+    const wins: List<int> = [];
+    for (const m of r.methods) { push(always, 0); push(wins, 0); }
+    for (let i = 0; i < len(unseen); i += 1) {
+        const input = unseen[i];
+        const least = leastOf(times, i * n, n);
+        const pick = choose(r, input);
+        deciding += Trial.timed((given: (Array<int>, Array<int>)) => choose(r, given), input, 100);
+        chosen += times[i * n + pick];
+        perfect += least;
+        if (times[i * n + pick] == least) { right += 1; }
+        let sum = 0.0;
+        let able = 0;
+        for (let k = 0; k < n; k += 1) {
+            const micros = times[i * n + k];
+            // A single method leaves what it refuses to the reference.
+            always[k] += micros < 0 ? times[i * n] : micros;
+            if (micros >= 0) { sum += micros; able += 1; }
+            if (micros == least) { wins[k] += 1; }
+        }
+        random += sum / able;
+    }
+    let single = 0;
+    for (let k = 0; k < n; k += 1) {
+        print("always " + r.methods[k].name + ": " + shown(always[k]) + " us, the fastest on " + text(wins[k]));
+        if (always[k] < always[single]) { single = k; }
+    }
+    print("random choice, on average: " + shown(random) + " us");
+    print("chosen: " + shown(chosen) + " us and " + shown(deciding) + " us to decide, the fastest on " + text(right));
+    print("perfect choice: " + shown(perfect) + " us");
+    const saved = always[single] - chosen - deciding;
+    const name = r.methods[single].name;
+    if (saved <= 0) {
+        print("Choosing does not pay, even without the trials. Always " + name + " takes " + shown(0 - saved) + " us less.");
+    } else {
+        print("Without the trials, choosing saves " + shown(saved) + " us, or " + shown(100 * saved / always[single]) + "%, against always " + name + ".");
+    }
+    const all = saved - spent;
+    print("The trials took " + shown(spent) + " us. With them choosing " + (all > 0 ? "saves " : "loses ") + shown(abs(all)) + " us on these inputs.");
+    if (saved > 0) { print("They pay off after " + text(floor(spent / saved * len(unseen)) + 1) + " inputs like these."); }
+}
+
+test everyMethodFindsTheSame {
+    const none = Arrays.toInts(Arrays.ints());
+    const a: Array<int> = [1, 1, 2, 5, 5, 9];
+    const b: Array<int> = [-4, 1, 5, 5, 7];
+    const same: Array<int> = [1, 1, 5, 5];
+    // == asks whether two arrays are the same one, so this compares their text.
+    for (const m of Algorithms.inspect(common).methods()) {
+        assert(text(m.run((a, b))) == text(same));
+        assert(len(m.run((none, b))) == 0);
+        if (m.accepts((a, none))) { assert(len(m.run((a, none))) == 0); }
+    }
+    match (tried(Algorithms.inspect(common).methods(), inputs(3, 12), 0)) {
+        Err(message) { fail(message); }
+        Ok(judged) { for (const m of judged.methods) { assert(m.wrong == 0 && m.failed == 0 && m.correct + m.refused == 12); } }
+    }
+}
+test choiceFollowsRecords {
+    const methods = Algorithms.inspect(common).methods();
+    const small: (Array<int>, Array<int>) = ([1, 2], [2, 3]);
+    const wide: (Array<int>, Array<int>) = ([1, 2], [2, 5000000]);
+    assert(methods[4].accepts(small) && !methods[4].accepts(wide));
+    // The table was the best on three small inputs and the sweep came second.
+    const times: List<number> = [9, 8, 2, 7, 1, 9, 8, 2, 7, 1, 9, 8, 2, 7, 1];
+    const known = recorded(methods, [small, small, small], times);
+    assert(methods[choose(known, small)].name == "table");
+    assert(methods[choose(known, wide)].name == "sweep");
+}
+
+function main() {
+    const family = Algorithms.inspect(common);
+    const methods = family.methods();
+    const training = inputs(1, TRAINING);
+    const start = Time.monotonicMicros();
+    match (tried(methods, training)) {
+        Err(message) { fail(message); }
+        Ok(judged) {
+            const known = recorded(methods, training, timesOf(judged));
+            const spent = Time.monotonicMicros() - start;
+            print("Tried " + text(len(methods)) + " methods of " + family.name + " on " + text(TRAINING) + " inputs");
+            for (const m of judged.methods) {
+                print(m.name + ": " + text(m.correct) + " correct, " + text(m.wrong) + " wrong, " + text(m.failed) + " failed, "
+                    + text(m.refused) + " refused, " + shown(m.micros) + " us");
+            }
+            const unseen = inputs(2, UNSEEN);
+            match (tried(methods, unseen)) {
+                Err(message) { fail(message); }
+                Ok(checked) {
+                    print("On " + text(UNSEEN) + " unseen inputs");
+                    compare(known, unseen, timesOf(checked), spent);
+                }
+            }
+        }
+    }
+}

@@ -92,6 +92,99 @@ node am.cjs verify std/Spatial.am nearbyPairs examples/nearby.domains.json
 
 The [domain file](../examples/nearby.domains.json) lists all 156 arrays of zero to three coordinates from −2 to 2 for each axis, and radii 0 to 3. Of 97,344 combinations, 32,240 have unequal axis lengths and fail the precondition. The grid qualifies for 65,000 of the remaining 65,104. [The compiler tests](../tests/compiler.test.cjs) plant a cell-boundary bug in a copy of the module, where each body skips the column to its right. `compete` finds a failing generated scene with three bodies and shrinks it to `[[4,0],[0,0],4]`, two bodies exactly one radius apart across a cell boundary. The report lists the pair `[0,1]` as missing. A 256-body lattice and the finite domain also shrink to two bodies. `compete` on `nearbyFlat` reports the same scene, since both call the planted grid. These results cover the listed inputs on Node. Checked dispatch compares every call on both targets.
 
+## Judge methods inside a program
+
+`compete`, `verify` and `tune` run outside of the program. With [std.Algorithms](../std/Algorithms.am) and [std.Trial](../std/Trial.am) a program can do the same with its own methods and its own inputs, on Node and with the Linux SDK.
+
+```am
+import std.Algorithms
+import std.Trial
+
+algorithm hasValue(xs: Array<int>, key: int): bool {
+    for (const x of xs) { if (x == key) { return true; } }
+    return false;
+}
+variant binary when (isSorted(xs)) {
+    const i = lowerBound(xs, key);
+    return i < len(xs) && xs[i] == key;
+}
+variant skipsLast when (len(xs) > 0) {
+    for (let i = 0; i < len(xs) - 1; i += 1) { if (xs[i] == key) { return true; } }
+    return false;
+}
+
+function main() {
+    const family = Algorithms.inspect(hasValue);
+    const binary = family.variants[0];
+    print(binary.name + " " + text(binary.accepts(([1, 2, 3], 2))));  // binary true
+    match (binary.attempt(([3, 1, 2], 2), 1000)) {
+        Ok(found) { print(found); }
+        Err(fault) { print(fault); }                                  // Refused
+    }
+
+    const inputs: List<(Array<int>, int)> = [([1, 2, 3], 2), ([1, 2, 3], 3), ([3, 1], 7)];
+    match (Trial.agreement(family.reference, family.methods(), inputs, 1000)) {
+        Ok(judged) {
+            // reference[3,0,0,0], binary[2,0,0,1] and skipsLast[2,1,0,0]
+            for (const m of judged.methods) { print(m.name + text((m.correct, m.wrong, m.failed, m.refused))); }
+            // The reference and binary, in the order of their times.
+            for (const k of Trial.fastest(judged)) { print(judged.methods[k].name); }
+        }
+        Err(reason) { print(reason); }
+    }
+}
+```
+
+### Inspect an algorithm
+
+`Algorithms.inspect(f)` takes the name of an algorithm that has parameters. It gives a struct with `name`, `whole`, `reference` and the list `variants`. `family.methods()` is the reference followed by the variants. Each of them is a `Method<I, O>` with a `name` and three functions. `I` is the type of the parameter, or a tuple of all of them.
+
+| Function | Meaning |
+| --- | --- |
+| `m.accepts(input)` | Whether every `requires` clause and the guard hold. A guard that fails is still an error here. |
+| `m.run(input)` | The answer of this method alone, without choosing a variant or comparing. Contracts are checked. An input that the method does not accept is an error. For `whole` it is an ordinary call. |
+| `m.attempt(input, limit)` | A `Result`. `Err` holds `Refused`, `OutOfSteps` or `Failed(message)`. |
+
+Another algorithm that the method calls still runs its own checked dispatch. `inspect` needs the name itself, because the compiler answers it. The struct that it gives is an ordinary value that can go anywhere. A program can also build a `Method` of its own from any three functions.
+
+### Limit the work
+
+`attempt` stops a method after `limit` steps, so one without an end is a result like any other. A step is one turn of a loop, one call of a function that has a loop or calls others, or one element that `Arrays.toInts` or `Arrays.chunks` copies. `lowerBound` and `isSorted` take none, whatever the length of their list. Both targets count the same steps. During an attempt about 1,000 calls can be inside each other. Beyond that it fails with `recursion limit exceeded`.
+
+A limit on time would have been different on every run, and stopping a call from outside would have left it half done. Steps are counted by a second copy of the method, made only if the program inspects the algorithm. `run` uses the copy without counting. On five small algorithms over 10,000 elements, `attempt` took 1.1 to 1.3 times as long as `run` on Node and 1.2 to 1.6 times on Linux. One of them calls another algorithm for each element. It took ten times as long on Linux, because a function that writes its count to a buffer has [no native form inside an expression](native.md#native-functions).
+
+A limit on steps does not bound memory. A program that runs out of memory still stops. `accepts` has no limit.
+
+### Two judges
+
+`Trial.agreement(reference, methods, inputs, limit)` compares every answer with that of the reference. For each method it gives the numbers of `correct`, `wrong`, `failed` and `refused` inputs, the first counterexample, the first input that it failed on and why, and the time for its correct answers. `outcomes` holds every single result. If the reference itself fails, there is nothing to compare with, and the whole result is an `Err`. `Trial.fastest(judged)` ranks by time and leaves out every method with a wrong or failed answer. Each method is compared with the reference on the inputs that it answered, because a slow method that refuses all large inputs would look fast otherwise.
+
+`Trial.score(methods, inputs, points, limit)` is for methods whose answers may differ, such as approximations. `points(input, answer)` says how good an answer is. `Trial.highest(scores)` ranks by the sum, and leaves out a method without an answer for an input that another one answered.
+
+Both measure time with `run`, and only after `attempt` has shown that the call ends. A measurement repeats the call for 100 microseconds and takes the least of three. The last parameter, `patience`, changes that. Zero turns it off. The counts are the same on every run. The times are not, so a test should not depend on them.
+
+Agreement on the inputs that were tried [says nothing about others](#choosing-the-execution-policy). Dispatch is not changed by a trial.
+
+### Does choosing pay?
+
+[common.am](../examples/common.am) finds what two sorted lists have in common, in five ways. It tries all of them on 80 inputs, then chooses for 200 unseen ones by the three most similar inputs that it has recorded. Similar means close in both lengths and in the range of the second list. Nothing in the program says which method suits which input. All answers are right, so only time is at stake. These are the sums for the 200 unseen inputs in microseconds, each the median of five runs on a Ryzen desktop with Node 24.
+
+| Choice | Node | Linux SDK |
+| --- | --- | --- |
+| Always the merge, the best single method on both | 4,730 | 1,157 |
+| Always `probe` / `sweep` / `gallop` / `table` | 5,224 / 6,577 / 5,029 / 148,763 | 321,716 / 304,226 / 1,258 / 19,997 |
+| A random method, on average | 33,897 | 129,744 |
+| The method that the program chooses | 1,515 | 1,062 |
+| Time to choose | 389 | 2,226 |
+| The fastest method for each input, known in hindsight | 1,460 | 1,053 |
+| Trying all methods on 80 other inputs first | 535,083 | 2,049,635 |
+
+**On Node it pays only in the long run.** With the time to choose included, choosing takes 59% less time than the merge (57 to 60% in the five runs). The trials cost as much as that saves on about 39,000 inputs. Whoever has fewer should take the merge.
+
+**On Linux it does not pay.** The choices are almost perfect, but the best possible choice would save only 9%, and choosing takes 11 microseconds where the merge itself takes 6. The two methods that look up single elements are never worth it there, because `lowerBound` on Linux [checks the order of the whole list on each call](../HANDOFF.md#algorithms-as-values--2026-12-29). Node remembers that a list is sorted. The methods, the inputs and the rule for choosing are as they were before the first run.
+
+A trial costs far more than the calls that it judges: each of the 400 is counted, then measured three times for 100 microseconds, and a slow method takes longer. Give a trial fewer inputs or less `patience`, or do it once and keep the result, if that matters.
+
 ## Choosing the execution policy
 
 | Command | Behavior |

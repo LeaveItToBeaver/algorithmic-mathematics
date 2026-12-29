@@ -33,7 +33,7 @@ function fixture(files, use) {
 }
 const files = (src, others) => ({ "test.am": src, ...others });
 
-for (const file of ["language.am", "math.am", "types.am", "lists.am", "collections.am", "vectors.am", "bytes.am", "widths.am"]) for (const [name, backend] of backends) {
+for (const file of ["language.am", "math.am", "types.am", "lists.am", "collections.am", "vectors.am", "bytes.am", "widths.am", "algorithms.am"]) for (const [name, backend] of backends) {
     test(`${file} passes on ${name}`, () => {
         const r = backend("test", path.join(__dirname, file));
         assert.equal(r.status, 0, r.stderr);
@@ -429,3 +429,90 @@ fails("a number that is not finite", B + main("const b = Bytes.make(4); b.setU32
 fails("a number too large for 4 bytes", B + main("const b = Bytes.make(4); b.setF32(0, 1e39);"), /does not fit in 4 bytes/);
 fails("a span past the end", B + main("const b = Bytes.make(4); print(len(b.span(2, 5)));"), /no bytes from 2 to 5 in 4/);
 fails("a copy without room", B + main("const b = Bytes.make(4); b.copy(2, Bytes.make(3));"), /no room for 3 bytes at 2 in 4/);
+
+// Algorithms as values, inspection and attempts.
+const HAS = `import std.Algorithms
+algorithm hasValue(xs: Array<int>, key: int): bool requires (key >= 0) {
+    for (const x of xs) { if (x == key) { return true; } }
+    return false;
+}
+variant binary when (isSorted(xs)) { const i = lowerBound(xs, key); return i < len(xs) && xs[i] == key; }
+variant wrong when (len(xs) == 2) { return false; }
+algorithm one(): int { return 1; }
+function plain(xs: Array<int>, key: int): bool { return false; }
+const UP: Array<int> = [1, 2, 3];
+const DOWN: Array<int> = [3, 2];
+`;
+prints("algorithms and functions across modules", `import std.Algorithms
+import game.Finders
+import game.Rules
+const XS: Array<int> = [5, 6];
+function apply(f: (Array<int>, int) => int, key: int): int { return f(XS, key); }
+function main() {
+    print(apply(Finders.position, 6) + apply(Rules.chosen(true), 5) * 10 + Rules.RUN(1));
+    const family = Algorithms.inspect(Finders.position);
+    print(family.name + " " + family.variants[0].name + " " + text(family.variants[0].run((XS, 6))));
+    const theirs = Finders.family();
+    print(theirs.name + " " + text(len(theirs.variants)) + " " + text(theirs.reference.accepts(([2, 1], 1))));
+    match (theirs.variants[0].attempt((XS, 7), 100)) { Ok(i) { print(i); } Err(fault) { print("failed"); } }
+}`, "100\ngame.Finders.position binary 1\ngame.Finders.position 1 true\n-1", {
+    "game/Finders.am": `module game.Finders
+export position, family
+import std.Algorithms
+algorithm position(xs: Array<int>, key: int): int {
+    let i = 0;
+    while (i < len(xs)) { if (xs[i] == key) { return i; } i += 1; }
+    return -1;
+}
+variant binary when (isSorted(xs)) { const i = lowerBound(xs, key); return i < len(xs) && xs[i] == key ? i : -1; }
+function family(): Algorithms.Algorithm<(Array<int>, int), int> { return Algorithms.inspect(position); }`,
+    "game/Rules.am": `module game.Rules
+export chosen, RUN
+import Finders
+function late(xs: Array<int>, key: int): int { return len(xs) + key; }
+function chosen(own: bool): (Array<int>, int) => int { return own ? late : Finders.position; }
+function RUN(n: int): int { const all: List<(Array<int>, int) => int> = [late]; return all[0]([], n) + n * 28; }`
+});
+prints("a module of the program called Algorithms", "import Algorithms\n" + main("print(Algorithms.inspect(3));"), "4",
+    { "Algorithms.am": "module Algorithms\nexport inspect\nfunction inspect(n: int): int { return n + 1; }" });
+for (const [label, body, pattern] of [
+    ["an algorithm as a value of another type", "const f: (Array<int>, int) => int = hasValue;", /f expected \(Array<int>, int\) => int, got \(Array<int>, int\) => boolean/],
+    ["an algorithm of another type as an argument", "const f = (g: (int) => bool) => g(1); f(hasValue);", /expected \(int\) => boolean, got \(Array<int>, int\) => boolean/],
+    ["a call of an algorithm value without an argument", "const f = hasValue; f(UP);", /the function expects 2 arguments, got 1/],
+    ["a call of an algorithm value with another type", 'const f = hasValue; f(UP, "a");', /argument\.2 expected int, got string/],
+    ["an algorithm in a list without types", "const f = list(hasValue);", /list has no type, and a value of type \(Array<int>, int\) => boolean needs one/],
+    ["an array of functions of two types", "const fs: Array<(Array<int>, int) => bool> = [hasValue, one];", /expected \(Array<int>, int\) => boolean, got \(\) => int/],
+    ["inspection of a function", "Algorithms.inspect(plain);", /inspect needs the name of an algorithm/],
+    ["inspection of a built-in function", "Algorithms.inspect(len);", /inspect needs the name of an algorithm/],
+    ["inspection of an unknown name", "Algorithms.inspect(nothing);", /inspect needs the name of an algorithm/],
+    ["inspection of a value", "const f = hasValue; Algorithms.inspect(f);", /inspect needs the name of an algorithm/],
+    ["inspection of a call", "Algorithms.inspect(hasValue(UP, 1));", /inspect needs the name of an algorithm/],
+    ["inspection of a method", "hasValue.inspect();", /unknown function hasValue\.inspect/],
+    ["inspection of nothing", "Algorithms.inspect();", /inspect needs the name of an algorithm/],
+    ["inspection of two algorithms", "Algorithms.inspect(hasValue, one);", /inspect needs the name of an algorithm/],
+    ["inspection without parameters", "Algorithms.inspect(one);", /one has no parameters, so there is no input to try/],
+    ["inspect as a value", "const f: (Array<int>, int) => bool = Algorithms.inspect;", /inspect is not a value/],
+    ["inspect with types", "Algorithms.inspect<int, int>(hasValue);", /inspect takes its types from the algorithm/],
+    ["an input without its tuple", "Algorithms.inspect(hasValue).whole.run(UP, 1);", /argument\.1 expected \(Array<int>, int\), got Array<int>/],
+    ["an input of another type", "Algorithms.inspect(hasValue).whole.run((UP, UP));", /expected int, got Array<int>/],
+    ["an attempt without a limit", "match (Algorithms.inspect(hasValue).whole.attempt((UP, 1))) { Ok(v) {} Err(e) {} }", /expects 2 arguments, got 1/],
+    ["an attempt whose Result is dropped", "Algorithms.inspect(hasValue).whole.attempt((UP, 1), 9);", /handle the function's Result with match or return it/],
+    ["a change of a method", 'const m = Algorithms.inspect(hasValue).whole; m.name = "x";', /immutable binding m \(use let\)/],
+    ["methods of two types in one list", "const all = [Algorithms.inspect(hasValue).whole, Algorithms.inspect(square).whole];", /a mixed list has no type/]
+]) rejects(label, HAS + "algorithm square(n: int): int { return n * n; }\n" + main(body), pattern);
+rejects("inspection inside an algorithm", HAS + "algorithm f(x: int): int { const g = Algorithms.inspect(hasValue); return x; } " + main(""), /algorithm or contract cannot call/);
+rejects("an attempt inside an algorithm", HAS + "algorithm f(x: int, m: Algorithms.Method<int, int>): int { return x; } " + main(""), /for an algorithm parameter/);
+rejects("an algorithm that another module keeps to itself", "import std.Algorithms\nimport M\n" + main("Algorithms.inspect(M.hidden);"), /inspect needs the name of an algorithm/,
+    { "M.am": "module M\nexport other\nalgorithm hidden(n: int): int { return n; }\nfunction other(): int { return 1; }" });
+rejects("an array of functions that could close a cycle", `record Box(let items: Array<() => int>);
+function main() { const b = Box([]); b.items = [() => len(b.items)]; }`, /an Array can only hold functions that use data, and one of these uses b: Box/);
+rejects("a library that exports methods", HAS + "function f(): Algorithms.Algorithm<int, int> { return Algorithms.inspect(square); } algorithm square(n: int): int { return n * n; } "
+    + "export f", /expected 'function'|cannot/);
+fails("a method on an input that its guard refuses", HAS + main("print(Algorithms.inspect(hasValue).variants[0].run((DOWN, 2)));"), /hasValue\.binary does not accept this input/);
+fails("a method on an input outside the contract", HAS + main("print(Algorithms.inspect(hasValue).variants[0].run((UP, 0 - 1)));"), /hasValue failed requires #1/);
+fails("an algorithm value outside its contract", HAS + main("const f = hasValue; print(f(UP, 0 - 1));"), /hasValue failed requires #1/);
+fails("an algorithm value whose variant is wrong", HAS + main("const fs: List<(Array<int>, int) => bool> = [hasValue]; print(fs[0](DOWN, 2));"), /hasValue\.wrong disagrees with reference/);
+fails("a whole algorithm whose variant is wrong", HAS + main("print(Algorithms.inspect(hasValue).whole.run((DOWN, 2)));"), /hasValue\.wrong disagrees with reference/);
+fails("recursion through a value without an end", "function down(n: int, self: List<(int) => int>): int { return self[0](n + 1) + 1; } "
+    + "function start(n: int): int { return down(n, [start]); } " + main("print(start(0));"), /recursion limit exceeded|Maximum call stack size exceeded/);
+fails("a failure after an attempt", HAS + main("match (Algorithms.inspect(hasValue).whole.attempt((DOWN, 2), 100)) { Ok(v) {} Err(e) {} } print(UP[len(UP)]);"), /index out of bounds: 3/);

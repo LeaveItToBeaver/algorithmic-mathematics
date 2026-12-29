@@ -113,6 +113,8 @@ function jsValue(e, direct): string {
     if (k == "host" && contains(list("load", "loadReal", "store", "storeReal"), v)) { return jsMemory(e, direct); }
     if (k == "host") { return jsList(e) + "(" + jsArgs(a, direct) + ")"; }
     if (k == "slot") { return jsSlot(e.ty, v); }
+    if (k == "agree") { return "$same(" + jsArgs(a, direct) + ")"; }
+    if (k == "attempt") { return "$attempt(()=>" + jsValue(a[0], direct) + ")"; }
     if (k == "call") {
         if (v == "len" && direct && a[0].ty == "IntBuffer") { return jsView(a[0]) + ".length"; }
         if (v == "len" && direct && a[0].ty == "Bytes") { return jsView(a[0]) + ".byteLength"; }

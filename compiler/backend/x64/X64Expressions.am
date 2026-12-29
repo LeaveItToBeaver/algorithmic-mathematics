@@ -73,6 +73,22 @@ function xExpr(c, e) {
         if (!(e.ty == "Number" && numeric(a[0].ty))) { xString(c, "check", a[1]); }
     } else if (k == "slot") {
         xSlotAt(c, "slot", e.ty, v);
+    } else if (k == "agree") {
+        xArgs(c, a);
+        xOp(c, "same");
+    } else if (k == "attempt") {
+        // attempt returns once more, with 1, if the call fails.
+        const done = xLabel(c);
+        const failed = xLabel(c);
+        xOp(c, "attempt");
+        push(c.lines, "85c0"); // test eax,eax
+        xJump(c, "0f85", failed);
+        xExpr(c, a[0]);
+        xOp(c, "attempted");
+        xJump(c, "e9", done);
+        xMark(c, failed);
+        xOp(c, "attempt_failed");
+        xMark(c, done);
     } else if (k == "host") {
         xArgs(c, a);
         xOp(c, "sys_" + v);

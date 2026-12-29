@@ -220,6 +220,7 @@ function functionValue(p, start, id, def): Expr {
 function genericValue(p, start, template, types, want): Expr {
     if (!p.checking) { return Expr(start, "empty", "Any", "", list()); }
     if (template.kind == "enum") { complain(p, start, typeName(template.name) + " needs one of its variants"); }
+    if (inspecting(template)) { complain(p, start, "inspect is not a value. Call it with the name of an algorithm"); }
     const sig = signatureOf(p, template);
     const parts = list();
     let i = 0;

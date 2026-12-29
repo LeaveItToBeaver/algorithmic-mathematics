@@ -134,6 +134,7 @@ A variant inherits the parameters, return type and contracts of the preceding al
 | Build a native Python package | `node am.cjs python examples/gcd.am number_theory` |
 | Build a WebAssembly module with the optional Rust target | `node am.cjs wasm examples/gcd.am gcd.wasm` |
 | Check every tuple in a small specified domain | `node am.cjs verify examples/search.am hasValue examples/search.domains.json` |
+| Let a program try its own methods and choose between them | `node am.cjs run examples/common.am` ([guide](docs/adaptive.md#judge-methods-inside-a-program)) |
 | Compare search implementations including startup | `node benchmarks/run.cjs` |
 | Measure game updates and check all positions and velocities | `node benchmarks/motion.cjs ./sdk` |
 | Compare nearby pairs with an independent all-pairs scan | `node benchmarks/nearby.cjs ./sdk` ([method](benchmarks/README.md#nearby-pairs)) |

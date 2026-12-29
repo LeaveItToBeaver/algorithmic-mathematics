@@ -60,7 +60,8 @@ function loopReport(program): string {
     let i = 0;
     while (i < len(program.functions)) {
         const f = program.functions[i];
-        if (slice(f.name, 0, 4) != "std$") {
+        // The functions behind Algorithms.inspect repeat loops of the source.
+        if (slice(f.name, 0, 4) != "std$" && !contains(f.name, "$$")) {
             let k = 0;
             while (k < len(paths) && paths[k] != f.path) { k = k + 1; }
             if (k == len(paths)) {

@@ -6,6 +6,14 @@ Current development version **[0.4.0-dev](VERSION)**
 
 The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `main`. The current published preview is still v0.1.0.
 
+### Algorithms as values
+
+- [`Algorithms.inspect(f)`](docs/adaptive.md#judge-methods-inside-a-program) gives a program the name of an algorithm, its reference and its variants. Each method can say whether it accepts an input and run alone.
+- `attempt` runs a method and returns a `Result`. A failed check, a refused input and a method that takes more than a given number of steps are results instead of the end of the program. Both targets count the same steps.
+- [std.Trial](std/README.md#algorithms-and-trials) compares the answers of methods with a reference, or scores them with a function of the caller. It reports correct, wrong, failed and refused inputs and time separately, and never ranks a method that was wrong.
+- `Array<(int) => int>` holds functions that only use data.
+- [common.am](examples/common.am) tries five methods and chooses one for each new input. It reports what that cost.
+
 ### Unicode iteration, native types and record collections
 
 - Fixed Linux string loops that split supplementary Unicode characters in half. Indexing, slicing and `len` still count UTF-16 units.

@@ -137,6 +137,18 @@ Each module has one struct of the same name. Write `import std.Vec2` and `use Ve
 Reads and writes of `Bytes` run in native loops on Linux.
 
 
+## Algorithms and trials
+
+A program can compare the methods of its own algorithms. See [the guide](../docs/adaptive.md#judge-methods-inside-a-program) and the example [common](../examples/common.am).
+
+| Module | Calls and behavior |
+| --- | --- |
+| [Algorithms](Algorithms.am) | `inspect(f)` takes the name of an algorithm and gives an `Algorithm<I, O>` with `name`, `whole`, `reference` and `variants`. `family.methods()` lists the reference and then the variants. |
+| Algorithms | A `Method<I, O>` has a `name`, `accepts(input)`, `run(input)` and `attempt(input, limit)`, which returns `Result<O, Fault>`. A `Fault` is `Refused`, `OutOfSteps` or `Failed(message)`. Several parameters are one tuple, as in `m.run((xs, key))`. |
+| [Trial](Trial.am) | `agreement(reference, methods, inputs, limit, patience)` compares answers. It returns `Err` if the reference fails, else an `Agreement` with `methods`, `outcomes` and `excluded`, the number of inputs that the reference refused. `fastest(judged)` gives positions in `methods`, without those that were ever wrong or failed. |
+| Trial | `score(methods, inputs, points, limit, patience)` adds up `points(input, answer)`. `highest(scores)` gives positions, the best first. |
+| Trial | `timed(run, input, patience)` is the time of one call in microseconds, the least of three measurements that take at least `patience` microseconds each. |
+
 ## Collections and algorithms
 
 Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. Typed arrays can nest, as in `Array<Array<int>>`, and hold any [data](../docs/compiler.md#data-in-arrays), such as `Array<Body>`. A body with `let` scalar fields keeps its identity and shares updates. Use a [`List<T>`](../docs/compiler.md#lists) for anything else and for whatever changes.

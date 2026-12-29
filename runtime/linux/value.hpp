@@ -74,7 +74,10 @@ struct Array : enable_shared_from_this<Array> {
 struct Layout { string type; vector<string> keys, writable; };
 struct Record { const Layout* layout; vector<Value> values; };
 
+// Set while an attempt runs. It does not return. See attempt.hpp.
+inline void (*caught)(const string&)=nullptr;
 [[noreturn]] inline void fail(const string& message) {
+    if (caught) caught(message);
     cerr << message << '\n';
     exit(1);
 }

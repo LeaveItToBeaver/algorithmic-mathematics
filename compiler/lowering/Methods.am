@@ -1,0 +1,394 @@
+// The functions behind Algorithms.inspect, made from lowered algorithms. For a
+// method m of an algorithm f, which is the reference, a variant, or empty for
+// f as a whole:
+//
+//     f$$m$accepts(inputs)           whether contracts and guard hold
+//     f$$m$run(inputs)               the method alone, with its contracts
+//     f$$m$attempt(inputs, limit)    the same, but every failure is a Fault
+//     f$$m$tried(inputs, ...)        what attempt runs, counting steps
+//     f$$m$steps(inputs, ...)        the body alone, counting steps
+//     g$$steps(inputs, ...)          any function that one of those calls
+//
+// Counting is ordinary code. steps$$ is a buffer with two integers. The first
+// is what remains of the limit. The second is 1 if the method refused. Every
+// turn of a loop and every call of a function that has a loop or calls others
+// takes a step, so a method without an end reaches its limit. An algorithm
+// cannot call attempt, hence no attempt runs inside another one.
+//
+// A function keeps what remains in left$$, where a loop can count it down in a
+// register, and hands it over in steps$$ around calls and at its end. If a
+// loop condition calls something that takes steps, there is no place for that
+// and the function counts in steps$$ alone. local says which way it is.
+//
+// depth$$ is how many more calls may be inside each other. Without it, a
+// recursion without an end would stop where the stack of the target does, and
+// one method could fail on one target only.
+//
+// All of these are copies, because no two places may share a statement.
+record Metering(functions: Array, out: Array, names: Array, let local: boolean);
+
+function stepsAt(at): Expr { return Expr(at, "var", "IntBuffer", "steps$$", list()); }
+function stepsLeft(at, index): Expr { return Expr(at, "host", "Z", "intAt", list(stepsAt(at), numeral(at, index))); }
+function setSteps(at, index, value): Expr {
+    return Expr(at, "eval", "Unit", "", list(Expr(at, "host", "Unit", "setInt", list(stepsAt(at), numeral(at, index), value))));
+}
+function leftVar(at): Expr { return Expr(at, "var", "Z", "left$$", list()); }
+// Take count steps. If there were too few, attempt finds the negative number
+// in the buffer. A failed check does the rest, because a loop with a check in
+// place of a call stays a direct loop on Node.
+function spend(m, out, at, count, entry) {
+    let left = leftVar(at);
+    let kind = "assign";
+    if (entry) { kind = "let"; }
+    if (!m.local) { left = stepsLeft(at, 0); }
+    const lines = list();
+    if (m.local) {
+        let before = left;
+        if (entry) { before = stepsLeft(at, 0); }
+        push(out, Expr(at, kind, "Z", "left$$", list(node2(at, "Z", "-", before, count))));
+        push(lines, setSteps(at, 0, left));
+    } else { push(out, setSteps(at, 0, node2(at, "Z", "-", left, count))); }
+    push(lines, setSteps(at, 0, Expr(at, "check", "N", "steps", list(left, "N"))));
+    push(out, Expr(at, "if", "Unit", "", list(node2(at, "Bool", "<", left, numeral(at, 0)), lines, list())));
+}
+function handOver(m, out, at) { if (m.local) { push(out, setSteps(at, 0, leftVar(at))); } }
+function takeBack(m, out, at) {
+    if (m.local) { push(out, Expr(at, "assign", "Z", "left$$", list(stepsLeft(at, 0)))); }
+}
+function variables(params, at): Array {
+    const args = list();
+    let i = 0;
+    while (i < len(params)) {
+        push(args, Expr(at, "var", params[i].ty, params[i].name, list()));
+        i = i + 1;
+    }
+    return args;
+}
+function withSteps(params): Array {
+    const all = list();
+    let i = 0;
+    while (i < len(params)) {
+        push(all, params[i]);
+        i = i + 1;
+    }
+    push(all, Binding("steps$$", "IntBuffer", false));
+    push(all, Binding("depth$$", "Z", false));
+    return all;
+}
+// The arguments for these two parameters in a call from a counting function.
+function passSteps(args, at) {
+    push(args, stepsAt(at));
+    push(args, node2(at, "Z", "-", Expr(at, "var", "Z", "depth$$", list()), numeral(at, 1)));
+}
+
+// A copy of e. With a meter, calls hand over steps$$. Without one, m is false.
+function copied(m, e): Expr {
+    const k = e.kind;
+    const a = e.args;
+    if (k == "scope") { return Expr(e.offset, k, e.ty, e.value, list(copiedLines(m, a[0]))); }
+    if (k == "for") { return Expr(e.offset, k, e.ty, e.value, list(copied(m, a[0]), copiedTurn(m, a[1], e.offset))); }
+    if (k == "while") {
+        return Expr(e.offset, k, e.ty, e.value, list(copied(m, a[0]), copiedTurn(m, a[1], e.offset), copiedAll(m, a[2])));
+    }
+    if (k == "if") { return Expr(e.offset, k, e.ty, e.value, list(copied(m, a[0]), copiedSide(m, e, a[1]), copiedSide(m, e, a[2]))); }
+    if (k == "set") { return Expr(e.offset, k, e.ty, e.value, list(a[0], copied(m, a[1]))); }
+    if (k == "check") { return Expr(e.offset, k, e.ty, e.value, list(copied(m, a[0]), a[1])); }
+    const args = copiedAll(m, a);
+    let target = e.value;
+    if (k == "call" && m != false && counts(m, find(m.functions, target))) {
+        passSteps(args, e.offset);
+        target = metered(m, find(m.functions, target));
+    }
+    return Expr(e.offset, k, e.ty, target, args);
+}
+function copiedAll(m, nodes): Array {
+    const out = list();
+    let i = 0;
+    while (i < len(nodes)) {
+        push(out, copied(m, nodes[i]));
+        i = i + 1;
+    }
+    return out;
+}
+function copiedLines(m, nodes): Array {
+    const out = list();
+    copyInto(m, out, nodes);
+    return out;
+}
+function copyInto(m, out, nodes) {
+    let i = 0;
+    while (i < len(nodes)) {
+        const line = nodes[i];
+        const nested = len(innerBlocks(line)) > 0;
+        let calls = false;
+        if (m != false && line.kind == "if") { calls = takesSteps(m, line.args[0]); }
+        if (m != false && !nested) { calls = takesSteps(m, line); }
+        if (m != false && (calls || line.kind == "return")) { handOver(m, out, line.offset); }
+        push(out, copied(m, line));
+        if (calls && !nested && line.kind != "return") { takeBack(m, out, line.offset); }
+        i = i + 1;
+    }
+}
+// A branch, after a condition that may have taken steps.
+function copiedSide(m, test, nodes): Array {
+    const out = list();
+    if (m != false && takesSteps(m, test.args[0])) { takeBack(m, out, test.offset); }
+    copyInto(m, out, nodes);
+    return out;
+}
+function copiedTurn(m, body, at): Array {
+    const out = list();
+    if (m != false) { spend(m, out, at, numeral(at, 1), false); }
+    copyInto(m, out, body);
+    return out;
+}
+// Whether an expression, or a statement without blocks, has a call that counts.
+function takesSteps(m, e): boolean {
+    if (e.kind == "check") { return takesSteps(m, e.args[0]); }
+    if (e.kind == "set") { return takesSteps(m, e.args[1]); }
+    if (e.kind == "call" && counts(m, find(m.functions, e.value))) { return true; }
+    let i = 0;
+    while (i < len(e.args)) {
+        if (takesSteps(m, e.args[i])) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+// Whether every call that counts is in a statement that can be surrounded.
+function keepsLocal(m, nodes): boolean {
+    let i = 0;
+    while (i < len(nodes)) {
+        const e = nodes[i];
+        if ((e.kind == "while" || e.kind == "for") && takesSteps(m, e.args[0])) { return false; }
+        const inner = innerBlocks(e);
+        let j = 0;
+        while (j < len(inner)) {
+            if (!keepsLocal(m, inner[j])) { return false; }
+            j = j + 1;
+        }
+        if (e.kind == "while") {
+            j = 0;
+            while (j < len(e.args[2])) {
+                if (takesSteps(m, e.args[2][j])) { return false; }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+// Whether calls of f take steps: it has a loop, copies a buffer as a whole or
+// calls another function of the program. Anything else ends soon.
+function counts(m, f): boolean {
+    if (f == false || !contains(list("function", "algorithm"), f.kind)) { return false; }
+    return f.kind == "algorithm" || takesTime(m, f.body);
+}
+function takesTime(m, nodes): boolean {
+    let i = 0;
+    while (i < len(nodes)) {
+        const e = nodes[i];
+        if (e.kind == "while" || e.kind == "for" || bulky(e)) { return true; }
+        if (e.kind == "call" && find(m.functions, e.value) != false && find(m.functions, e.value).kind != "record") { return true; }
+        const inner = innerBlocks(e);
+        let j = 0;
+        while (j < len(inner)) {
+            if (takesTime(m, inner[j])) { return true; }
+            j = j + 1;
+        }
+        if (e.kind == "if") { if (takesTime(m, list(e.args[0]))) { return true; } }
+        else if (e.kind == "set") { if (takesTime(m, list(e.args[1]))) { return true; } }
+        else if (e.kind == "check") { if (takesTime(m, list(e.args[0]))) { return true; } }
+        else if (len(inner) == 0 && takesTime(m, e.args)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+function bulky(e): boolean { return e.kind == "host" && contains(list("ints", "chunks"), e.value); }
+function copies(nodes): boolean {
+    if (len(nodes) != 1 || nodes[0].kind != "return") { return false; }
+    return bulky(nodes[0].args[0]);
+}
+
+// The counting version of a function. Its body is written once.
+function metered(m, f): string {
+    const id = f.name + "$$steps";
+    if (contains(m.names, id)) { return id; }
+    push(m.names, id);
+    const at = f.offset;
+    const params = withSteps(f.params);
+    let body = list();
+    if (len(f.alternatives) == 0) { body = countedBody(m, f, f.body); }
+    else { body = dispatched(m, f); }
+    push(m.out, Fn(f.path, at, id, "function", params, f.ty, copiedAll(m, f.pre), copiedAll(m, f.post), body, list(), ""));
+    return id;
+}
+// Calling a function takes a step, and one for each element that it copies.
+function countedBody(m, f, body): Array {
+    const at = f.offset;
+    const out = list();
+    const outer = m.local;
+    m.local = keepsLocal(m, body);
+    let count = numeral(at, 1);
+    if (copies(body)) {
+        const first = Expr(at, "var", f.params[0].ty, f.params[0].name, list());
+        count = node2(at, "Z", "+", count, Expr(at, "call", "N", "len", list(first)));
+    }
+    const deep = node2(at, "Bool", "<", Expr(at, "var", "Z", "depth$$", list()), numeral(at, 0));
+    push(out, Expr(at, "if", "Unit", "", list(deep, list(failure(at, "recursion limit exceeded")), list())));
+    spend(m, out, at, count, true);
+    copyInto(m, out, body);
+    if (len(body) == 0 || body[len(body) - 1].kind != "return") { handOver(m, out, at); }
+    m.local = outer;
+    return out;
+}
+// Checked dispatch as code: the first variant whose guard holds has to agree
+// with the reference.
+function dispatched(m, f): Array {
+    const at = f.offset;
+    const out = list();
+    let i = 0;
+    while (i < len(f.alternatives)) {
+        const alt = f.alternatives[i];
+        const answer = Expr(at, "var", f.ty, "answer$$", list());
+        const same = Expr(at, "agree", "Bool", "", list(answer, bodyCall(m, f, "reference")));
+        const lines = list(Expr(at, "const", f.ty, "answer$$", list(bodyCall(m, f, alt.name))));
+        const told = failure(at, shownName(f.name) + "." + alt.name + " disagrees with reference");
+        push(lines, Expr(at, "if", "Unit", "", list(Expr(at, "unary", "Bool", "!", list(same)), list(told), list())));
+        push(lines, Expr(at, "return", f.ty, "", list(answer)));
+        push(out, Expr(at, "if", "Unit", "", list(copied(m, alt.guard), lines, list())));
+        i = i + 1;
+    }
+    push(out, Expr(at, "return", f.ty, "", list(bodyCall(m, f, "reference"))));
+    return out;
+}
+function bodyOf(f, method): Array {
+    const alt = find(f.alternatives, method);
+    if (alt == false) { return f.body; }
+    return alt.body;
+}
+function bodyCall(m, f, method): Expr {
+    const id = methodName(f.name, method, "steps");
+    if (!contains(m.names, id)) {
+        push(m.names, id);
+        const made = countedBody(m, f, bodyOf(f, method));
+        push(m.out, Fn(f.path, f.offset, id, "function", withSteps(f.params), f.ty, list(), list(), made, list(), ""));
+    }
+    const args = variables(f.params, f.offset);
+    passSteps(args, f.offset);
+    return Expr(f.offset, "call", f.ty, id, args);
+}
+
+// Contracts and guard as one condition.
+function admits(m, f, method): Expr {
+    const tests = copiedAll(m, f.pre);
+    const alt = find(f.alternatives, method);
+    if (alt != false) { push(tests, copied(m, alt.guard)); }
+    if (len(tests) == 0) { return Expr(f.offset, "literal", "Bool", "true", list()); }
+    let all = tests[0];
+    let i = 1;
+    while (i < len(tests)) {
+        all = node2(f.offset, "Bool", "&&", all, tests[i]);
+        i = i + 1;
+    }
+    return all;
+}
+function acceptsOf(f, method): Fn {
+    const value = Expr(f.offset, "return", "Bool", "", list(admits(false, f, method)));
+    return Fn(f.path, f.offset, methodName(f.name, method, "accepts"), "function", f.params, "Bool", list(), list(), list(value), list(), "");
+}
+function runOf(f, method): Fn {
+    const alt = find(f.alternatives, method);
+    const body = list();
+    let scan = f.scan;
+    if (alt != false) {
+        const refused = Expr(f.offset, "unary", "Bool", "!", list(copied(false, alt.guard)));
+        const told = failure(f.offset, shownName(f.name) + "." + method + " does not accept this input");
+        push(body, Expr(f.offset, "if", "Unit", "", list(refused, list(told), list())));
+        scan = "";
+    }
+    copyInto(false, body, bodyOf(f, method));
+    return Fn(f.path, f.offset, methodName(f.name, method, "run"), "function", f.params, f.ty,
+        copiedAll(false, f.pre), copiedAll(false, f.post), body, list(), scan);
+}
+function triedOf(m, f, method): Fn {
+    const at = f.offset;
+    const refused = Expr(at, "unary", "Bool", "!", list(admits(m, f, method)));
+    const lines = list(setSteps(at, 1, numeral(at, 1)), failure(at, "refused"));
+    const body = list(Expr(at, "if", "Unit", "", list(refused, lines, list())));
+    if (method == "") {
+        const args = variables(f.params, at);
+        passSteps(args, at);
+        push(body, Expr(at, "return", f.ty, "", list(Expr(at, "call", f.ty, metered(m, f), args))));
+    } else { push(body, Expr(at, "return", f.ty, "", list(bodyCall(m, f, method)))); }
+    let post = list();
+    if (method != "") { post = copiedAll(m, f.post); }
+    return Fn(f.path, at, methodName(f.name, method, "tried"), "function", withSteps(f.params), f.ty, list(), post, body, list(), "");
+}
+// attempt gives [true, answer], or [false, message] after a failure.
+function attemptOf(l, f, method): Fn {
+    const at = f.offset;
+    const fault = "std$Algorithms$Fault";
+    const ty = "Result|" + f.ty + "|" + plainName(fault);
+    const params = list();
+    let i = 0;
+    while (i < len(f.params)) {
+        push(params, f.params[i]);
+        i = i + 1;
+    }
+    push(params, Binding("limit$$", "N", false));
+    const steps = stepsAt(at);
+    const limit = Expr(at, "var", "N", "limit$$", list());
+    const args = variables(f.params, at);
+    push(args, steps);
+    push(args, numeral(at, 1000));
+    const call = Expr(at, "call", f.ty, methodName(f.name, method, "tried"), args);
+    const outcome = Expr(at, "var", "Result|" + f.ty + "|String", "outcome$$", list());
+    const body = list(
+        Expr(at, "const", "IntBuffer", "steps$$", list(Expr(at, "host", "IntBuffer", "newInts", list()))),
+        Expr(at, "eval", "Unit", "", list(Expr(at, "host", "Unit", "appendInt", list(steps, limit)))),
+        Expr(at, "eval", "Unit", "", list(Expr(at, "host", "Unit", "appendInt", list(steps, numeral(at, 0))))),
+        Expr(at, "const", outcome.ty, "outcome$$", list(Expr(at, "attempt", outcome.ty, "", list(call)))),
+        Expr(at, "if", "Unit", "", list(resultSlot(outcome, "0", "Bool"),
+            list(resultGiven(at, ty, true, resultSlot(outcome, "1", f.ty))), list())),
+        Expr(at, "if", "Unit", "", list(node2(at, "Bool", "<", stepsLeft(at, 0), numeral(at, 0)),
+            list(resultGiven(at, ty, false, faultOf(l, at, "OutOfSteps", list()))), list())),
+        Expr(at, "if", "Unit", "", list(node2(at, "Bool", "==", stepsLeft(at, 1), numeral(at, 1)),
+            list(resultGiven(at, ty, false, faultOf(l, at, "Refused", list()))), list())),
+        resultGiven(at, ty, false, faultOf(l, at, "Failed", list(resultSlot(outcome, "1", "String"))))
+    );
+    return Fn(f.path, at, methodName(f.name, method, "attempt"), "function", params, ty, list(), list(), body, list(), "");
+}
+function resultGiven(at, ty, good, value): Expr {
+    return Expr(at, "return", ty, "", list(Expr(at, "array", ty, "", list(literalBool(at, good), value))));
+}
+function faultOf(l, at, id, args): Expr { return lowerVariant(l, Expr(at, "variant", "std$Algorithms$Fault", id, args)); }
+
+// Add the functions of every inspected algorithm.
+function addMethods(l, functions) {
+    const names = l.world.inspected;
+    const m = Metering(functions, list(), list(), false);
+    let i = 0;
+    while (i < len(names)) {
+        const f = find(functions, names[i]);
+        const methods = list("", "reference");
+        let j = 0;
+        while (j < len(f.alternatives)) {
+            push(methods, f.alternatives[j].name);
+            j = j + 1;
+        }
+        j = 0;
+        while (j < len(methods)) {
+            push(m.out, acceptsOf(f, methods[j]));
+            if (j > 0) { push(m.out, runOf(f, methods[j])); }
+            push(m.out, triedOf(m, f, methods[j]));
+            push(m.out, attemptOf(l, f, methods[j]));
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(m.out)) {
+        push(functions, m.out[i]);
+        i = i + 1;
+    }
+}

@@ -1,0 +1,308 @@
+// Functions and algorithms as values, Algorithms.inspect and attempt, and the
+// two judges of std.Trial. tests/language.test.cjs holds what is refused.
+import std.Algorithms
+import std.Arrays
+import std.Trial
+use Algorithms.Method, Algorithms.Fault, Trial.Verdict
+
+function twice(x: int): int { return x * 2; }
+function thrice(x: int): int { return x * 3; }
+algorithm halved(x: int): int requires (x >= 0) { return half(x); }
+
+algorithm hasValue(xs: Array<int>, key: int): bool requires (key >= 0) {
+    let i = 0;
+    while (i < len(xs)) {
+        if (xs[i] == key) { return true; }
+        i += 1;
+    }
+    return false;
+}
+variant binary when (isSorted(xs)) {
+    const i = lowerBound(xs, key);
+    return i < len(xs) && xs[i] == key;
+}
+variant broken when (len(xs) > 2) { return xs[5] == key; }
+
+// Functions as values.
+record Op(name: string, let run: (int) => int);
+struct Pair(first: (int) => int, second: (int) => int);
+function pick(second: bool): (int) => int { return second ? thrice : halved; }
+function sum(fs: Array<(int) => int>, x: int): int {
+    let total = 0;
+    for (const f of fs) { total += f(x); }
+    return total;
+}
+test storedAndCalled {
+    const f = twice;
+    assert(f(4) == 8 && pick(true)(5) == 15 && pick(false)(9) == 4);
+    const op = Op("twice", twice);
+    assert(op.run(3) == 6);
+    op.run = halved;
+    assert(op.run(3) == 1);
+    const both = Pair(thrice, halved);
+    assert(both.first(both.second(9)) == 12);
+    const list: List<(int) => int> = [twice, thrice];
+    push(list, halved);
+    let n = 7;
+    for (const g of list) { n = g(n); }
+    assert(n == 21);
+    list[0] = list[2];
+    assert(list[0](10) == 5);
+}
+test arraysOfFunctions {
+    const fs: Array<(int) => int> = [twice, halved];
+    const k = 100;
+    assert(sum(fs, 10) == 25 && sum([x => x + k, thrice], 1) == 104);
+    const list: List<(int) => int> = [twice];
+    const kept: Array<(int) => int> = list;
+    push(list, thrice);
+    assert(len(kept) == 1 && kept[0](2) == 4);
+    const named: Array<(string, (int) => int)> = [("a", twice), ("b", thrice)];
+    assert(named[1][0] == "b" && named[1][1](2) == 6);
+    const ops: Array<Pair> = [Pair(twice, thrice)];
+    assert(ops[0].second(2) == 6);
+}
+function factorial(n: int): int {
+    const self = factorial;
+    return n == 0 ? 1 : n * self(n - 1);
+}
+function even(n: int, others: List<(int) => int>): int { return n == 0 ? 1 : others[0](n - 1); }
+function odd(n: int): int { return n == 0 ? 0 : even(n - 1, [odd]); }
+test recursionThroughValues {
+    const f: (int) => int = factorial;
+    assert(f(10) == 3628800 && odd(9) == 1 && odd(10) == 0);
+}
+
+// Inspection.
+test names {
+    const family = Algorithms.inspect(hasValue);
+    assert(family.name == "hasValue" && family.whole.name == "hasValue");
+    assert(family.reference.name == "reference" && len(family.variants) == 2);
+    let all = "";
+    for (const m of family.methods()) { all += m.name + " "; }
+    assert(all == "reference binary broken ");
+    assert(len(Algorithms.inspect(halved).variants) == 0 && Algorithms.inspect(halved).reference.run(9) == 4);
+}
+test guardsAndSingleMethods {
+    const family = Algorithms.inspect(hasValue);
+    const up: Array<int> = [1, 3];
+    const down: Array<int> = [3, 1];
+    const binary = family.variants[0];
+    assert(binary.accepts((up, 3)) && !binary.accepts((down, 3)) && !binary.accepts((up, -3)));
+    assert(family.reference.accepts((down, 3)) && !family.reference.accepts((down, -3)));
+    assert(family.whole.accepts((down, 3)) && !family.whole.accepts((up, -3)));
+    assert(binary.run((up, 3)) && !binary.run((up, 2)) && family.reference.run((down, 1)) && family.whole.run((down, 1)));
+}
+// The value that a method gives, or -1, -2 and -3 for the three faults.
+function code<I>(m: Method<I, int>, input: I, limit: uint): int {
+    match (m.attempt(input, limit)) {
+        Ok(value) { return value; }
+        Err(fault) { return match (fault) { Refused => -1, OutOfSteps => -2, Failed(message) => -3 }; }
+    }
+}
+function why<I, O>(m: Method<I, O>, input: I): string {
+    match (m.attempt(input, 1000000)) {
+        Ok(value) { return "answered"; }
+        Err(fault) { return match (fault) { Refused => "refused", OutOfSteps => "steps", Failed(message) => message }; }
+    }
+}
+function least<I, O>(m: Method<I, O>, input: I): int {
+    let limit = 0;
+    while (true) {
+        match (m.attempt(input, limit)) {
+            Ok(value) { return limit; }
+            Err(fault) { if (fault != Fault.OutOfSteps) { return -1; } }
+        }
+        limit += 1;
+    }
+}
+
+// Every way to fail, by number.
+algorithm trouble(xs: Array<int>, how: int): int requires (how < 100) ensures (result != 77) {
+    const b = Arrays.filled(3, 1);
+    const largest = 9007199254740991;
+    if (how == 1) { return xs[len(xs)]; }
+    if (how == 2) { b[how + 1] = 1; }
+    if (how == 3) { return largest + xs[0]; }
+    if (how == 4) { return 7 % (how - 4); }
+    if (how == 5) { return lowerBound(xs, 1); }
+    if (how == 6) { let n: uint = 1; n = n - how; return n; }
+    if (how == 7) { const small: u8 = how + 300; return small; }
+    if (how == 8) { return len(Arrays.chunks(xs, 2)); }
+    if (how == 9) { return halved(0 - how); }
+    if (how == 10) { return 77; }
+    if (how == 11) { return trouble(xs, how) + 1; }
+    if (how == 12) { while (b[0] == 1) { b[1] += 1; } }
+    if (how == 13) { return picky(5); }
+    if (how == 14) { return 1 << (how + 50); }
+    if (how == 15) { return floor(1 / (how - 15)); }
+    if (how == 16) { return xs[0 - how]; }
+    return how;
+}
+algorithm picky(n: int): int { return n; }
+variant wrong when (n == 5) { return n + 1; }
+
+test failuresAreResults {
+    const m = Algorithms.inspect(trouble).whole;
+    const xs: Array<int> = [3, 1, 2];
+    let answers = "";
+    for (let how = 0; how < 18; how += 1) { answers += text(code(m, (xs, how), 100000)) + " "; }
+    assert(answers == "0 -3 -3 -3 -3 -3 -3 -3 -3 -3 -3 -3 -2 -3 -3 -3 -3 17 ");
+    assert(code(m, (xs, 100), 1000) == -1);
+    assert(why(m, (xs, 1)) == "index out of bounds: 3" && why(m, (xs, 2)) == "index out of bounds: 3");
+    assert(why(m, (xs, 3)) == "integer outside the safe range or invalid integer operation");
+    assert(why(m, (xs, 5)) == "lowerBound requires sorted input");
+    assert(why(m, (xs, 6)) == "expected uint" && why(m, (xs, 7)) == "expected u8");
+    assert(why(m, (xs, 8)) == "Arrays.chunks failed requires #2");
+    assert(why(m, (xs, 9)) == "halved failed requires #1" && why(m, (xs, 10)) == "trouble failed ensures #1");
+    assert(why(m, (xs, 11)) == "recursion limit exceeded" && why(m, (xs, 12)) == "steps");
+    assert(why(m, (xs, 13)) == "picky.wrong disagrees with reference");
+    assert(why(m, (xs, 14)) == "shift count must be 0 to 63");
+    assert(why(m, (xs, 15)) == "integer outside the safe range or invalid integer operation");
+}
+// A failure must leave everything around the call as it was: values that an
+// expression has already computed, loop counters and buffers.
+function guarded(xs: Array<int>, how: int): int { return code(Algorithms.inspect(trouble).reference, (xs, how), 5000); }
+test failuresLeaveTheRestAlone {
+    const xs: Array<int> = [3, 1, 2];
+    const b = Arrays.filled(4, 5);
+    let total = 0;
+    for (let i = 0; i < 2000; i += 1) {
+        const before = i * 3;
+        total += (before + guarded(xs, i % 11)) * b[i % 4] + len(text(i % 7) + text(guarded(xs, 1)));
+        b[i % 4] = 5;
+        assert(before == i * 3);
+    }
+    // 15 i + 3 for each i, and 15 less for each i that 11 does not divide.
+    assert(total == 15 * 1999000 + 3 * 2000 - 15 * 1818 && b[3] == 5);
+    assert(len(text(guarded(xs, 1)) + "-" + text(guarded(xs, 0)) + "-" + text(guarded(xs, 11))) == 7);
+}
+
+// Steps are counted the same way on every target.
+algorithm scan(xs: Array<int>, key: int): int {
+    for (let i = 0; i < len(xs); i += 1) {
+        if (xs[i] == key) { return i; }
+        if (xs[i] < 0) { continue; }
+    }
+    return -1;
+}
+algorithm grid(n: int): int {
+    let sum = 0;
+    let i = 0;
+    while (i < n) {
+        for (let k = 0; k < n; k += 1) {
+            if (k == 2) { break; }
+            sum += k;
+        }
+        i += 1;
+    }
+    return sum;
+}
+algorithm gcd(a: int, b: int): int { return b == 0 ? a : gcd(b, a % b); }
+algorithm below(i: int, n: int): bool { return i < n; }
+// Its condition calls something that takes steps.
+algorithm climb(n: int): int requires (below(0, n)) ensures (gcd(result, 1) == 1) {
+    let i = 0;
+    while (below(i, n)) { i += gcd(i, 2); }
+    if (below(n, i)) { return i - 1; } else { i += 0; }
+    return i;
+}
+variant jump when (below(3, n)) { return n; }
+algorithm copy(n: int): Array<int> { return Arrays.toInts(Arrays.filled(n, 1)); }
+variant built when (n % 2 == 0) {
+    const b = Arrays.ints();
+    while (len(b) < n) { Arrays.appendInt(b, 1); }
+    return Arrays.drainInts(b);
+}
+test stepsAreExact {
+    const xs: Array<int> = [4, -5, 6];
+    assert(least(Algorithms.inspect(scan).reference, (xs, 4)) == 2 && least(Algorithms.inspect(scan).reference, (xs, 7)) == 4);
+    assert(least(Algorithms.inspect(grid).whole, 3) == 13 && least(Algorithms.inspect(grid).whole, 0) == 1);
+    assert(least(Algorithms.inspect(gcd).reference, (48, 18)) == 4);
+    // The contract, the call, a condition, a turn, gcd with one more call, a
+    // condition, the if, and gcd again for ensures.
+    assert(least(Algorithms.inspect(climb).reference, 2) == 10);
+    assert(least(Algorithms.inspect(climb).whole, 4) == 17);
+    // The call, filled with its loop, and toInts with its elements.
+    assert(least(Algorithms.inspect(copy).reference, 5) == 13);
+}
+test countingChangesNoAnswer {
+    let xs: Array<int> = [];
+    for (let n = 1; n < 60; n += 1) {
+        const b = Arrays.ints();
+        for (let i = 0; i < n; i += 1) { Arrays.appendInt(b, i * 7919 % 101 - 50); }
+        xs = Arrays.toInts(b);
+        for (const m of Algorithms.inspect(scan).methods()) { assert(code(m, (xs, n - 50), 1000000) == m.run((xs, n - 50))|| m.run((xs, n - 50)) < 0); }
+        for (const m of Algorithms.inspect(climb).methods()) { if (m.accepts(n)) { assert(code(m, n, 1000000) == n && m.run(n) == n); } }
+        assert(code(Algorithms.inspect(gcd).whole, (n * 6, 45), 1000) == gcd(n * 6, 45));
+        for (const m of Algorithms.inspect(copy).methods()) {
+            if (m.accepts(n)) { match (m.attempt(n, 1000)) { Ok(made) { assert(text(made) == text(copy(n))); } Err(f) { fail("copy"); } } }
+        }
+    }
+}
+algorithm total(b: IntBuffer): int { let s = 0; for (let i = 0; i < len(b); i += 1) { s += b[i]; } return s; }
+algorithm far(a: u64, small: i8, yes: bool): u64 { return yes ? a - 1 : a; }
+test otherInputs {
+    const b = Arrays.filled(5, 2);
+    const m = Algorithms.inspect(total).reference;
+    assert(m.run(b) == 10 && code(m, b, 6) == 10 && code(m, b, 5) == -2);
+    b[0] = 9007199254740991;
+    assert(code(m, b, 100) == -3);
+    match (Algorithms.inspect(far).whole.attempt((18446744073709551615, -3, true), 10)) {
+        Ok(value) { assert(value == 18446744073709551614); }
+        Err(fault) { fail("far"); }
+    }
+}
+
+// Trials.
+algorithm search(xs: Array<int>, key: int): bool requires (key >= 0) {
+    for (const x of xs) { if (x == key) { return true; } }
+    return false;
+}
+variant binary when (isSorted(xs)) { const i = lowerBound(xs, key); return i < len(xs) && xs[i] == key; }
+variant never when (true) { return false; }
+variant endless when (len(xs) > 0) { let i = 0; while (xs[0] != key) { i = 1 - i; } return true; }
+variant outside when (true) { return xs[2] == key; }
+function cases(): List<(Array<int>, int)> { return [([1, 2, 3], 3), ([3, 2, 1], 2), ([1, 2, 3], 9), ([1, 2, 3], -1), ([], 0)]; }
+test agreementJudge {
+    const family = Algorithms.inspect(search);
+    match (Trial.agreement(family.reference, family.methods(), cases(), 1000, 5)) {
+        Err(message) { fail(message); }
+        Ok(judged) {
+            assert(judged.excluded == 1 && len(judged.outcomes) == 20);
+            let told = "";
+            for (const m of judged.methods) { told += m.name + text((m.correct, m.wrong, m.failed, m.refused)) + m.why + ";"; }
+            assert(told == "reference[4,0,0,0];binary[3,0,0,1];never[2,2,0,0];endless[0,0,3,1]out of steps;outside[2,1,1,0]index out of bounds: 2;");
+            match (judged.methods[2].wrongOn) {
+                Some(c) { assert(c.input[1] == 3 && c.expected && !c.got); }
+                None { fail("no counterexample"); }
+            }
+            assert(match (judged.methods[4].failedOn) { Some(input) => len(input[0]) == 0, None => false });
+            assert(judged.outcomes[2].verdict == Verdict.Wrong && judged.outcomes[2].micros == 0);
+            const order = Trial.fastest(judged);
+            assert(len(order) == 2 && order.contains(0) && order.contains(1));
+        }
+    }
+    match (Trial.agreement(family.reference, family.methods(), cases(), 1000, 0)) {
+        Ok(judged) { assert(judged.methods[1].correct == 3 && len(Trial.fastest(judged)) == 0); }
+        Err(message) { fail(message); }
+    }
+    match (Trial.agreement(family.variants[3], family.methods(), cases(), 1000, 0)) {
+        Ok(judged) { fail("a reference that fails"); }
+        Err(message) { assert(message == "the reference failed on input 4: index out of bounds: 2"); }
+    }
+}
+algorithm nearest(n: int): int { return n / 10 < 0 ? 0 : n - n % 10; }
+algorithm rounded(n: int): int { return floor((n + 5) / 10) * 10; }
+algorithm nothing(n: int): int requires (n > 100) { return 0; }
+test scoreJudge {
+    const methods = [Algorithms.inspect(nearest).whole, Algorithms.inspect(rounded).whole, Algorithms.inspect(nothing).whole];
+    const judged = Trial.score(methods, [11, 18, 25, 39], (n, answer) => 0 - abs(n - answer), 100, 0);
+    assert(judged.methods[0].points == -23 && judged.methods[1].points == -9 && judged.methods[2].refused == 4);
+    assert(judged.methods[1].name == "rounded" && len(judged.outcomes) == 12 && judged.outcomes[5].points == -2);
+    const order = Trial.highest(judged);
+    assert(len(order) == 2 && order[0] == 1 && order[1] == 0);
+}
+test timing {
+    assert(Trial.timed(twice, 4, 0) == 0 && Trial.timed(twice, 4, 50) > 0);
+}

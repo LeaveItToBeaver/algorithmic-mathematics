@@ -1,0 +1,192 @@
+module Trial
+export agreement, score, fastest, highest, timed, Verdict, Outcome, Agreement, Agreed, Counterexample, Scores, Scored
+import std.Algorithms
+import std.Lists
+import std.Time
+use Algorithms.Method, Algorithms.Fault
+
+// Try methods on inputs and record what happened. There are two judges.
+//
+// agreement: every answer has to equal that of a reference. A method that
+// gave a wrong answer or failed is never ranked by its time.
+// score: answers may differ, and a function of the caller says how good each
+// is. More is better.
+//
+// Both call a method through attempt, so a failure or an endless loop is a
+// result like any other. Only an input that a method answered within the limit
+// is then timed, with run, which counts no steps. patience is the time in
+// microseconds that each of three measurements takes at least. Zero turns
+// timing off.
+
+enum Verdict { Correct, Wrong, Failed, Refused }
+// One method on one input, by their positions. micros is zero if the answer
+// was not correct or timing is off. points is for score.
+struct Outcome(method: int, input: int, verdict: Verdict, micros: number, points: number);
+
+struct Counterexample<I, O>(input: I, expected: O, got: O);
+// micros and referenceMicros are the sums for one run on each input that the
+// method answered correctly. wrongOn and failedOn hold the first such input,
+// and why says how the method failed there.
+struct Agreed<I, O>(
+    name: string, correct: int, wrong: int, failed: int, refused: int,
+    micros: number, referenceMicros: number,
+    wrongOn: Option<Counterexample<I, O>>, failedOn: Option<I>, why: string
+);
+// excluded counts the inputs that the reference refused.
+struct Agreement<I, O>(methods: List<Agreed<I, O>>, outcomes: List<Outcome>, excluded: int);
+
+struct Scored<I>(
+    name: string, answered: int, failed: int, refused: int,
+    points: number, micros: number, failedOn: Option<I>, why: string
+);
+struct Scores<I>(methods: List<Scored<I>>, outcomes: List<Outcome>);
+
+function reason(fault: Fault): string {
+    return match (fault) { Refused => "refused", OutOfSteps => "out of steps", Failed(message) => message };
+}
+
+// Judge methods by the answers of the reference. It is an error if the
+// reference itself fails on an input that it accepts, or runs out of steps.
+function agreement<I, O>(
+    reference: Method<I, O>, methods: List<Method<I, O>>, inputs: List<I>, limit: uint, patience: uint = 100
+): Result<Agreement<I, O>, string> {
+    const reports = List<Agreed<I, O>>();
+    for (const m of methods) { push(reports, Agreed<I, O>(m.name, 0, 0, 0, 0, 0, 0, None, None, "")); }
+    const outcomes = List<Outcome>();
+    let excluded = 0;
+    for (let i = 0; i < len(inputs); i += 1) {
+        const input = inputs[i];
+        match (reference.attempt(input, limit)) {
+            Err(fault) {
+                if (fault != Fault.Refused) { return Err("the reference failed on input " + text(i) + ": " + reason(fault)); }
+                excluded += 1;
+            }
+            Ok(expected) {
+                const usual = timed(reference.run, input, patience);
+                for (let k = 0; k < len(methods); k += 1) {
+                    const outcome = compared(methods[k], k, i, input, expected, limit, patience, reports);
+                    if (outcome.verdict == Verdict.Correct) { reports[k].referenceMicros += usual; }
+                    push(outcomes, outcome);
+                }
+            }
+        }
+    }
+    return Ok(Agreement(reports, outcomes, excluded));
+}
+function compared<I, O>(
+    m: Method<I, O>, k: int, i: int, input: I, expected: O, limit: uint, patience: uint, reports: List<Agreed<I, O>>
+): Outcome {
+    match (m.attempt(input, limit)) {
+        Err(fault) {
+            if (fault == Fault.Refused) {
+                reports[k].refused += 1;
+                return Outcome(k, i, Verdict.Refused, 0, 0);
+            }
+            if (reports[k].failed == 0) { reports[k].failedOn = Some(input); reports[k].why = reason(fault); }
+            reports[k].failed += 1;
+            return Outcome(k, i, Verdict.Failed, 0, 0);
+        }
+        Ok(got) {
+            if (!sys.same(got, expected)) {
+                if (reports[k].wrong == 0) { reports[k].wrongOn = Some(Counterexample(input, expected, got)); }
+                reports[k].wrong += 1;
+                return Outcome(k, i, Verdict.Wrong, 0, 0);
+            }
+            const micros = timed(m.run, input, patience);
+            reports[k].correct += 1;
+            reports[k].micros += micros;
+            return Outcome(k, i, Verdict.Correct, micros, 0);
+        }
+    }
+}
+
+// Judge methods whose answers may differ. points gets the input and the answer.
+function score<I, O>(
+    methods: List<Method<I, O>>, inputs: List<I>, points: (I, O) => number, limit: uint, patience: uint = 100
+): Scores<I> {
+    const reports = List<Scored<I>>();
+    const outcomes = List<Outcome>();
+    for (let k = 0; k < len(methods); k += 1) {
+        const m = methods[k];
+        let report = Scored<I>(m.name, 0, 0, 0, 0, 0, None, "");
+        for (let i = 0; i < len(inputs); i += 1) {
+            const input = inputs[i];
+            match (m.attempt(input, limit)) {
+                Err(fault) {
+                    let verdict = Verdict.Refused;
+                    if (fault == Fault.Refused) { report.refused += 1; }
+                    else {
+                        verdict = Verdict.Failed;
+                        if (report.failed == 0) { report.failedOn = Some(input); report.why = reason(fault); }
+                        report.failed += 1;
+                    }
+                    push(outcomes, Outcome(k, i, verdict, 0, 0));
+                }
+                Ok(answer) {
+                    const worth = points(input, answer);
+                    const micros = timed(m.run, input, patience);
+                    report.answered += 1;
+                    report.points += worth;
+                    report.micros += micros;
+                    push(outcomes, Outcome(k, i, Verdict.Correct, micros, worth));
+                }
+            }
+        }
+        push(reports, report);
+    }
+    return Scores(reports, outcomes);
+}
+
+// The time of one run in microseconds: the least of three measurements that
+// repeat it until they take patience microseconds.
+function timed<I, O>(run: (I) => O, input: I, patience: uint): number {
+    if (patience == 0) { return 0; }
+    let repeats = 1;
+    let least = measured(run, input, repeats);
+    while (least < patience && repeats < 1073741824) {
+        repeats *= 2;
+        least = measured(run, input, repeats);
+    }
+    for (let round = 0; round < 2; round += 1) { least = min(least, measured(run, input, repeats)); }
+    return least / repeats;
+}
+function measured<I, O>(run: (I) => O, input: I, repeats: int): int {
+    const start = Time.monotonicMicros();
+    for (let i = 0; i < repeats; i += 1) { const answer = run(input); }
+    return Time.monotonicMicros() - start;
+}
+
+// The positions of the methods that answered everything they accepted and
+// were always right, the fastest first. Each is compared with the reference on
+// the inputs that it answered, because methods may accept different ones.
+function fastest<I, O>(a: Agreement<I, O>): List<int> {
+    const ranked = List<(number, int)>();
+    for (let k = 0; k < len(a.methods); k += 1) {
+        const m = a.methods[k];
+        if (m.wrong == 0 && m.failed == 0 && m.correct > 0 && m.referenceMicros > 0) {
+            push(ranked, (m.micros / m.referenceMicros, k));
+        }
+    }
+    return positions(ranked);
+}
+// The same by points, the best first. Totals only compare over the same
+// inputs, so this leaves out a method that has no answer where another has one.
+function highest<I>(s: Scores<I>): List<int> {
+    let inputs = 0;
+    for (const o of s.outcomes) { inputs = max(inputs, o.input + 1); }
+    const answered = Lists.filled(inputs, 0);
+    for (const o of s.outcomes) { if (o.verdict == Verdict.Correct) { answered[o.input] = 1; } }
+    const most = Lists.fold(answered, 0, (sum, x) => sum + x);
+    const ranked = List<(number, int)>();
+    for (let k = 0; k < len(s.methods); k += 1) {
+        const m = s.methods[k];
+        if (m.answered == most && most > 0) { push(ranked, (0 - m.points, k)); }
+    }
+    return positions(ranked);
+}
+function positions(ranked: List<(number, int)>): List<int> {
+    Lists.sort(ranked, (a, b) => a[0] < b[0] || (a[0] == b[0] && a[1] < b[1]));
+    const out: List<int> = [];
+    for (const r of ranked) { push(out, r[1]); }
+    return out;
+}

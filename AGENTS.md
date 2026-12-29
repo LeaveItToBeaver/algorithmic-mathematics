@@ -115,6 +115,11 @@ Keep public policy in std/*.am. When adding a host primitive, update compiler/fr
 - Equality.am decides what `==` compares and expands `sys.same` and `sys.hash` by type. Two values that are equal must have equal hashes, so change both together.
 - A default value is read again from its own file for every call that leaves it out (Arguments.am), like a constant. It must not see the names of the caller.
 - Records.am runs last in lowering. It gives a function that only reads fixed fields of a record a second version, `name$open`, that takes the fields. Whether a call can use that version is part of the fixpoint: one call that cannot keeps the original.
+- Methods.am runs after the program is lowered and before Records.am. It copies the lowered bodies of an inspected algorithm into functions such as `hasValue$$binary$run`. No name in a source can contain `$$`, and reports leave such functions out.
+- Steps are counted by code in those copies, never by the backends. A new kind of loop, call or copying library function needs its cost in Methods.am and in the counting twin of [fuzz-methods.py](tests/fuzz-methods.py). A loop keeps the count in the local `left$$`. Going through the buffer `steps$$` on each turn made loops 4 to 20 times slower on Node.
+- `attempt` is the only thing that survives a failure (`$attempt` in runtime.cjs, attempt.hpp on Linux). It is safe because an algorithm has no effects and attempts never nest. Do not offer it for ordinary functions without a way to undo what they did.
+- Failure messages inside an attempt must be the same on both targets. `$attempt` drops the place that only Node names. The limit of 1,000 nested calls is there because the two stacks end at different depths.
+- Run `python3 tests/fuzz-methods.py SDK/am 0 20 DIR` after a change to any of this.
 - Extend [collections.am](tests/collections.am) with an oracle for each new collection, and [vectors.am](tests/vectors.am) with an identity for each new operation.
 
 ## Game and simulation handoff

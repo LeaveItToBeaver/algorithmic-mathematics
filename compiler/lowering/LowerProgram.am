@@ -175,6 +175,7 @@ function lowered(l, program, always, strict): Program {
         push(functions, l.extras[i]);
         i = i + 1;
     }
+    addMethods(l, functions);
     if (strict) { checkStrict(Program(functions, program.exports, program.entry)); }
     return Program(openRecords(functions, program.exports), program.exports, program.entry);
 }
