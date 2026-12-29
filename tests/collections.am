@@ -1,0 +1,213 @@
+// The generic collections against slow versions that are obviously right, with
+// the same random operations on both. Run on Node and on Linux.
+import std.Grid
+import std.HashMap
+import std.HashSet
+import std.Heap
+import std.Lists
+import std.Pool
+import std.Queue
+import std.Random
+
+struct Spot(x: int, y: int);
+struct Moving(at: Spot, speed: number, name: string);
+enum Key { Letter(s: string), Arrow(dx: int, dy: int), Escape }
+record Dice(let seed: int);
+
+function roll(d: Dice, sides: int): int {
+    d.seed = Random.next(d.seed);
+    return d.seed % sides;
+}
+
+// keys[i] belongs to values[i]. A key is looked up from the front.
+function plainSet<K>(keys: List<K>, values: List<int>, key: K, value: int): void {
+    const i = Lists.indexOf(keys, key);
+    if (i >= 0) { values[i] = value; } else { push(keys, key); push(values, value); }
+}
+function mapAgrees<K>(d: Dice, key: (int) => K, many: int): boolean {
+    const m = HashMap.create<K, int>();
+    const keys = List<K>();
+    const values = List<int>();
+    for (let round = 0; round < 1500; round += 1) {
+        const k = key(roll(d, many));
+        const what = roll(d, 10);
+        if (what < 5) { m.set(k, round); plainSet(keys, values, k, round); }
+        else if (what < 8) {
+            const i = keys.indexOf(k);
+            if (m.remove(k) != (i >= 0)) { return false; }
+            if (i >= 0) { keys.swapRemove(i); values.swapRemove(i); }
+        } else {
+            const i = keys.indexOf(k);
+            if (m.has(k) != (i >= 0) || m.getOr(k, -1) != (i >= 0 ? values[i] : -1)) { return false; }
+        }
+        if (round == 700) { m.clear(); keys.clear(); values.clear(); }
+    }
+    for (const k of keys) { if (m.get(k) == Option.None) { return false; } }
+    // Equal contents in an equal order.
+    return m.keys.equal(keys) && m.values.equal(values) && m.size() == len(keys);
+}
+test maps {
+    const d = Dice(11);
+    assert(mapAgrees(d, i => i, 60) && mapAgrees(d, i => i * 1024 - 5000, 200) && mapAgrees(d, i => i * 4294967296, 90));
+    assert(mapAgrees(d, i => `key ${i}`, 80) && mapAgrees(d, i => i / 8, 100) && mapAgrees(d, i => i % 2 == 0, 5));
+    assert(mapAgrees(d, i => Spot(i % 9, floor(i / 9)), 81));
+    assert(mapAgrees(d, i => i % 3 == 0 ? Key.Arrow(i, -i) : i % 3 == 1 ? Key.Letter(text(i)) : Key.Escape, 70));
+}
+test mapEdges {
+    const m = HashMap.create<number, string>();
+    m.set(0, "zero");
+    assert(m.getOr(-0.0, "") == "zero" && !m.has(0.5) && !m.remove(0.5) && m.size() == 1);
+    for (let i = 0; i < 1000; i += 1) { m.set(i / 3, text(i)); }
+    assert(m.size() == 1000 && m.getOr(2 / 3, "") == "2" && m.getOr(333, "") == "999" && m.getOr(0, "") == "0");
+    const spots = HashMap.create<Spot, Moving>();
+    spots.set(Spot(1, 2), Moving(Spot(3, 4), 0.5, "a"));
+    spots.values[spots.indexOf(Spot(1, 2))].at.x += 10;
+    assert(match (spots.get(Spot(1, 2))) { Some(v) => v == Moving(Spot(13, 4), 0.5, "a"), None => false });
+}
+test sets {
+    const s = HashSet.from([Key.Escape, Key.Arrow(0, 1), Key.Escape, Key.Letter("x")]);
+    assert(s.size() == 3 && s.has(Key.Letter("x")) && !s.has(Key.Letter("y")) && !s.add(Key.Escape) && s.add(Key.Arrow(1, 0)));
+    assert(s.remove(Key.Escape) && !s.remove(Key.Escape));
+    assert(text(s.items()) == "[Arrow(1, 0), Arrow(0, 1), Letter(\"x\")]");
+}
+test queues {
+    const d = Dice(5);
+    const q = Queue.create<Spot>();
+    const plain = List<Spot>();
+    for (let i = 0; i < 4000; i += 1) {
+        const x = Spot(i, -i);
+        // First it mostly grows, then it mostly shrinks.
+        const what = roll(d, 10) + (i < 2000 ? 0 : 3);
+        if (what < 4) { q.add(x); push(plain, x); }
+        else if (what < 6) { q.addFirst(x); Lists.insert(plain, 0, x); }
+        else if (len(plain) > 0 && what < 9) { assert(q.take() == Lists.remove(plain, 0)); }
+        else if (len(plain) > 0) { assert(q.takeLast() == pop(plain)); }
+        assert(q.size() == len(plain));
+        if (len(plain) > 0) {
+            assert(q.first() == plain[0] && q.last() == plain[len(plain) - 1]);
+            const k = roll(d, len(plain));
+            assert(q.at(k) == plain[k]);
+        }
+    }
+    q.clear();
+    q.add(Spot(1, 1));
+    assert(q.size() == 1 && q.take() == Spot(1, 1));
+}
+test heaps {
+    const d = Dice(77);
+    const h = Heap.create<Moving>((a, b) => a.speed < b.speed);
+    const plain = List<number>();
+    for (let i = 0; i < 1500; i += 1) {
+        if (roll(d, 5) < 3) {
+            const speed = roll(d, 300) / 4;
+            h.add(Moving(Spot(i, 0), speed, ""));
+            Lists.insert(plain, Lists.insertionPoint(plain, speed, (a, b) => a < b), speed);
+        } else if (h.size() > 0) {
+            assert(h.first().speed == plain[0]);
+            assert(h.take().speed == Lists.remove(plain, 0));
+        }
+        assert(h.size() == len(plain));
+    }
+}
+test pools {
+    const d = Dice(3);
+    const p = Pool.create<Moving>();
+    const live = List<Pool.Handle>();
+    const gone = List<Pool.Handle>();
+    for (let i = 0; i < 1500; i += 1) {
+        if (len(live) == 0 || roll(d, 100) < (i < 700 ? 60 : 40)) { push(live, p.add(Moving(Spot(i, i), i, text(i)))); }
+        else {
+            const h = Lists.swapRemove(live, roll(d, len(live)));
+            assert(p.remove(h) && !p.remove(h) && p.get(h) == Option.None);
+            push(gone, h);
+        }
+        if (len(live) > 0) {
+            const h = live[roll(d, len(live))];
+            p.items[p.at(h)].at.x += 1;
+            const x = p.items[p.at(h)];
+            // Every item still belongs to the handle it was given.
+            assert(p.alive(h) && x.name == text(x.speed) && x.at.y == x.speed && p.handleAt(p.at(h)) == h);
+        }
+        assert(p.size() == len(live));
+    }
+    for (const h of gone) { assert(!p.alive(h)); }
+    for (const h of live) { assert(p.alive(h)); }
+    p.clear();
+    assert(p.size() == 0 && !p.alive(live[0]));
+}
+test sorting {
+    const d = Dice(9);
+    for (const n of [0, 1, 2, 11, 12, 13, 24, 25, 100, 500]) {
+        const xs = List<Moving>();
+        for (let i = 0; i < n; i += 1) { push(xs, Moving(Spot(i, 0), roll(d, 1 + floor(n / 4)), "")); }
+        const before = Lists.copy(xs);
+        xs.sortBy(m => m.speed);
+        for (let i = 1; i < n; i += 1) {
+            const a = xs[i - 1];
+            const b = xs[i];
+            // Equal ones keep their order.
+            assert(a.speed < b.speed || (a.speed == b.speed && a.at.x < b.at.x));
+        }
+        assert(xs.fold(0, (sum, m) => sum + m.at.x) == n * (n - 1) / 2);
+        assert(before.toSorted((a, b) => a.speed < b.speed).equal(xs) && n == len(before));
+    }
+}
+test listHelpers {
+    const xs: List<int> = [4, 8, 15, 16];
+    Lists.insert(xs, 4, 23);
+    Lists.insert(xs, 0, 1);
+    Lists.insert(xs, 2, 6);
+    assert(text(xs) == "[1, 4, 6, 8, 15, 16, 23]" && xs.remove(2) == 6 && xs.swapRemove(0) == 1 && text(xs) == "[23, 4, 8, 15, 16]");
+    xs.extend(xs);
+    xs.truncate(7);
+    xs.reverse();
+    xs.swap(0, 6);
+    assert(text(xs) == "[23, 23, 16, 15, 8, 4, 4]" && xs.indexOf(4) == 5 && xs.indexOf(5) == -1);
+    assert(xs.count(x => x > 15) == 3 && xs.any(x => x == 8) && !xs.any(x => x == 9) && xs.all(x => x > 3) && !xs.all(x => x > 4));
+    assert(text(xs.filter(x => x < 16).map(x => Spot(x, 2 * x))) == "[Spot(x: 15, y: 30), Spot(x: 8, y: 16), Spot(x: 4, y: 8), Spot(x: 4, y: 8)]");
+    assert(xs.find(x => x < 10) == Option.Some(8) && xs.find(x => x < 0) == Option.None && xs.findIndex(x => x < 10) == 4);
+    assert(xs.first() == Option.Some(23) && xs.last() == Option.Some(4) && Lists.first(List<string>()) == Option.None);
+    assert(xs.least(x => abs(x - 9)) == Option.Some(8) && xs.greatest(x => -abs(x - 16)) == Option.Some(16));
+    assert(Lists.least(List<int>(), x => x) == Option.None && Lists.filled(3, "ab").join("") == "ababab");
+    assert(!xs.equal([23]) && xs.equal(xs.copy()));
+}
+test grids {
+    const g = Grid.create(5, 3, Key.Escape);
+    g.set(4, 2, Key.Letter("e"));
+    assert(g.at(4, 2) == Key.Letter("e") && g.at(0, 0) == Key.Escape && g.cells[14] == Key.Letter("e"));
+    assert(g.inside(0, 0) && g.inside(4, 2) && !g.inside(5, 2) && !g.inside(0, 3) && !g.inside(-1, 0));
+    g.fill(Key.Arrow(1, 1));
+    assert(g.cells.all(k => k == Key.Arrow(1, 1)) && len(g.cells) == 15);
+}
+
+// A function that only reads fixed fields of a record takes those instead,
+// wherever a call allows it. Nobody may notice.
+record Table(names: List<string>, weights: List<int>, scale: int, let best: int);
+record Shop(let table: Table, id: int);
+function weight(t: Table, i: int): int requires(i < len(t.weights)) { return t.weights[i] * t.scale; }
+function total(t: Table, n: int): int {
+    let sum = 0;
+    for (let i = 0; i < n; i += 1) { sum += weight(t, i) + len(t.names[i]); }
+    return sum;
+}
+function zigzag(t: Table, u: Table, n: int): int { return n == 0 ? 0 : weight(t, n - 1) + 2 * zigzag(u, t, n - 1); }
+// These need the record itself.
+function measured(t: Table): int { t.best = max(t.best, total(t, len(t.weights))); return t.best; }
+function same(t: Table, u: Table): boolean { return t == u; }
+function kept(t: Table, all: List<Table>): int { push(all, t); return total(t, 1); }
+function replaced(s: Shop, t: Table): int { s.table = t; return 0; }
+function made(scale: int): Table { return Table(["a", "bb", "ccc"], [1, 2, 3], scale, 0); }
+test recordsAsParameters {
+    const a = made(1);
+    const b = made(10);
+    assert(total(a, 3) == 12 && total(b, 2) == 33 && total(made(5), 1) == 6 && zigzag(a, b, 3) == 3 + 2 * 20 + 4);
+    assert(measured(a) == 12 && a.best == 12 && same(a, a) && !same(a, b));
+    const all = List<Table>();
+    assert(kept(b, all) == 11 && all[0] == b);
+    // The table is looked up before the call that replaces it.
+    const shop = Shop(a, 1);
+    assert(weight(shop.table, replaced(shop, b)) == 1 && weight(shop.table, replaced(shop, a)) == 10 && weight(shop.table, 0) == 1);
+    push(a.weights, 4);
+    push(a.names, "");
+    assert(total(shop.table, 4) == 16 && total(all[0], 3) == 66);
+}

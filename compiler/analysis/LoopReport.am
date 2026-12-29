@@ -28,8 +28,7 @@ function reportLoops(lines, path, source, body, natives, refused) {
         const item = body[i];
         if (item.kind == "while") {
             const plan = newPlan(natives, refused, true, "");
-            loopVerdict(lines, path, source, item, plan, integerLoop(plan, item.args[0], item.args[1]));
-            reportLoops(lines, path, source, item.args[1], natives, refused);
+            loopVerdict(lines, path, source, item, plan, integerLoop(plan, item.args[0], item.args[1], item.args[2]));
         } else if (item.kind == "for") {
             const plan = newPlan(natives, refused, true, "");
             let fast = false;
@@ -37,15 +36,17 @@ function reportLoops(lines, path, source, body, natives, refused) {
                 // Mirror the emitter's label-derived slot names. "$index" is
                 // already the temporary of compound buffer assignments.
                 const shape = forLoopShape(item, forLoopData(item, ".report.data"), ".report.index");
-                fast = integerLoop(plan, shape[0], shape[1]);
+                fast = integerLoop(plan, shape[0], shape[1], shape[2]);
             } else {
                 loopReject(plan, "iterates over " + loopType(item.args[0].ty) + " rather than an integer array");
             }
             loopVerdict(lines, path, source, item, plan, fast);
-            reportLoops(lines, path, source, item.args[1], natives, refused);
-        } else if (item.kind == "if") {
-            reportLoops(lines, path, source, item.args[1], natives, refused);
-            reportLoops(lines, path, source, item.args[2], natives, refused);
+        }
+        const inner = innerBlocks(item);
+        let k = 0;
+        while (k < len(inner)) {
+            reportLoops(lines, path, source, inner[k], natives, refused);
+            k = k + 1;
         }
         i = i + 1;
     }

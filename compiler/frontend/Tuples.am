@@ -1,43 +1,69 @@
-// Tuple type codes contain nested parenthesized products. Split only at
-// commas belonging to the outermost product.
-function tupleType(ty): boolean { return slice(ty, 0, 1) == "("; }
-function tupleItems(ty): Array {
-    const items = list();
-    let i = 1;
-    let start = 1;
+// Tuples: structs without a name, whose fields are called 0, 1 and so on.
+// (int, string) has the type code $Tuple<Z,String>, so everything that takes
+// types with arguments or structs apart works on tuples too.
+function tupleType(ty): boolean { return slice(ty, 0, 7) == "$Tuple<"; }
+function tupleOf(world, types): string {
+    const id = "$Tuple<" + join(types, ",") + ">";
+    if (find(world.types, id) == false) {
+        const members = list();
+        let i = 0;
+        while (i < len(types)) {
+            push(members, Binding(text(i), types[i], false));
+            i = i + 1;
+        }
+        push(world.types, TypeDef(id, "struct", members, "", -1, true));
+    }
+    return id;
+}
+// The token after the one that closes the parenthesis at the cursor.
+function closingAfter(p): uint {
     let depth = 0;
-    while (i < len(ty)) {
-        if (depth == 0 && (ty[i] == "," || ty[i] == ")")) {
-            push(items, slice(ty, start, i));
-            start = i + 1;
-        } else if (ty[i] == "(") { depth = depth + 1; }
-        else if (ty[i] == ")") { depth = depth - 1; }
+    let i = p.pos;
+    let more = p.tokens[i].raw == "(";
+    while (more && i + 1 < len(p.tokens)) {
+        const raw = p.tokens[i].raw;
+        if (raw == "(") { depth = depth + 1; }
+        if (raw == ")") { depth = depth - 1; }
+        more = depth > 0;
         i = i + 1;
     }
-    return items;
+    return i;
 }
-function productType(items): string { return "(" + join(items, ",") + ")"; }
 function tupleAnnotation(p): string {
-    const items = list(dataType(p, "tuple item"));
+    expect(p, "(");
+    const types = list(tupleItem(p));
     expect(p, ",");
     let more = true;
     while (more) {
-        push(items, dataType(p, "tuple item"));
+        push(types, tupleItem(p));
         more = eat(p, ",");
     }
     expect(p, ")");
-    return productType(items);
+    return tupleOf(p.world, types);
 }
-function tupleExpression(p, start): Expr {
+function tupleItem(p): string {
+    const at = position(p);
+    const ty = typeExpression(p);
+    if (fallible(ty) || contains(list("Any", "List", "Unit"), ty)) { complain(p, at, "tuple items need types of their own, got " + typeName(ty)); }
+    return ty;
+}
+// (a) or (a, b), with the cursor after the parenthesis.
+function tupleExpression(p, start, want): Expr {
+    let wanted = list();
+    if (tupleType(want) && p.tokens[closingTuple(p)].raw == ",") { wanted = typeParts(want); }
+    p.expected = want;
+    if (len(wanted) > 0) { p.expected = wanted[0]; }
     const first = expression(p, 1);
     if (!eat(p, ",")) { expect(p, ")"); return first; }
     const values = list(first);
     let more = true;
     while (more) {
+        if (len(values) < len(wanted)) { p.expected = wanted[len(values)]; }
         push(values, expression(p, 1));
         more = eat(p, ",");
     }
     expect(p, ")");
+    if (!p.checking) { return Expr(start, "empty", "Any", "", list()); }
     const types = list();
     const items = list();
     let i = 0;
@@ -45,64 +71,57 @@ function tupleExpression(p, start): Expr {
         const value = values[i];
         let ty = value.ty;
         if (ty == "Number") { ty = "R"; }
-        if (p.checking && !dataArgument(p, ty)) { error(p, "tuple items need concrete immutable types"); }
+        if (openType(ty) || (value.ty == "List" && i < len(wanted))) {
+            if (i < len(wanted)) { ty = wanted[i]; }
+        }
+        if (fallible(ty) || contains(list("Any", "List", "Unit"), ty)) {
+            complain(p, value.offset, "tuple items need concrete immutable types, got " + typeName(ty));
+        }
         push(types, ty);
-        push(items, checked(p, value, ty, "tuple item"));
+        if (openType(ty)) { push(items, value); }
+        else { push(items, checked(p, value, ty, "tuple item")); }
         i = i + 1;
     }
-    return Expr(start, "tuple", productType(types), "", items);
+    const ty = tupleOf(p.world, types);
+    return Expr(start, "call", ty, ty, items);
 }
-function checkTuple(p, value, target, where): Expr {
-    const fields = tupleItems(target);
-    if (len(fields) != len(value.args)) { error(p, "wrong tuple arity for " + typeName(target)); }
+// The comma after the first item, or whatever ends it.
+function closingTuple(p): uint {
+    let depth = 0;
+    let i = p.pos;
+    while (i + 1 < len(p.tokens) && (depth > 0 || !contains(list(",", ")"), p.tokens[i].raw))) {
+        const raw = p.tokens[i].raw;
+        if (contains(list("(", "[", "{"), raw)) { depth = depth + 1; }
+        if (contains(list(")", "]", "}"), raw)) { depth = depth - 1; }
+        i = i + 1;
+    }
+    return i;
+}
+// A tuple converts item by item, such as (1, 2) to a (number, number).
+function checkedTuple(p, value, target, where): Expr {
+    const types = typeParts(target);
+    const from = typeParts(value.ty);
+    if (len(types) != len(from)) { complain(p, value.offset, "wrong tuple arity for " + typeName(target)); }
+    const made = value.kind == "call" && value.value == value.ty;
+    const id = "$tuple" + text(value.offset);
+    const whole = Expr(value.offset, "var", value.ty, id, list());
     const items = list();
     let i = 0;
-    while (i < len(fields)) {
-        push(items, checked(p, value.args[i], fields[i], where + "[" + text(i) + "]"));
+    while (i < len(types)) {
+        let item = Expr(value.offset, "field", from[i], text(i), list(whole));
+        if (made) { item = value.args[i]; }
+        push(items, checked(p, item, types[i], where + "[" + text(i) + "]"));
         i = i + 1;
     }
-    return Expr(value.offset, "tuple", target, "", items);
+    const result = Expr(value.offset, "call", target, target, items);
+    if (made) { return result; }
+    return Expr(value.offset, "letIn", target, id, list(value, result));
 }
 function tupleAt(p, value, index): Expr {
-    const fields = tupleItems(value.ty);
-    if (index.kind != "literal" || index.ty != "Z") { error(p, "tuple index must be an integer literal"); }
+    if (index.kind != "literal" || index.ty != "Z") { complain(p, index.offset, "tuple index must be an integer literal"); }
+    const types = typeParts(value.ty);
     let i = 0;
-    while (i < len(fields) && text(i) != index.value) { i = i + 1; }
-    if (i == len(fields)) { error(p, "tuple index out of bounds"); }
-    return Expr(value.offset, "at", fields[i], "", list(value, index));
-}
-
-// A declaration such as const (x, y) = position() evaluates the call once.
-// The generated temporary cannot collide with any source identifier.
-function unpackTuple(p, start, writable): Block {
-    const names = list(name(p));
-    expect(p, ",");
-    let more = true;
-    while (more) {
-        push(names, name(p));
-        more = eat(p, ",");
-    }
-    expect(p, ")");
-    const target = annotation(p, ":");
-    expect(p, "=");
-    const value = checked(p, expression(p, 1), target, "tuple");
-    expect(p, ";");
-    const key = "$tuple" + text(start);
-    const saved = Expr(start, "var", value.ty, key, list());
-    const lines = list(Expr(start, "const", value.ty, key, list(value)));
-    let fields = list();
-    if (tupleType(value.ty)) { fields = tupleItems(value.ty); }
-    if (p.checking && len(fields) != len(names)) { error(p, "tuple binding needs " + text(len(names)) + " items"); }
-    let kind = "const";
-    if (writable) { kind = "let"; }
-    let i = 0;
-    while (i < len(names)) {
-        let ty = "Any";
-        if (i < len(fields)) { ty = fields[i]; }
-        bind(p, names[i], ty, writable);
-        const item = resultSlot(saved, text(i), ty);
-        push(lines, Expr(start, kind, ty, names[i], list(item)));
-        i = i + 1;
-    }
-    return Block(lines, false);
+    while (i < len(types) && text(i) != index.value) { i = i + 1; }
+    if (i == len(types)) { complain(p, index.offset, "tuple index out of bounds"); }
+    return Expr(value.offset, "field", types[i], index.value, list(value));
 }

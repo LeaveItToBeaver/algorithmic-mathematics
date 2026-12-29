@@ -1,21 +1,31 @@
 // Emit statements and preserve contracts around each body.
 // Only bind backing arrays inside loops which cannot expose a handle,
 // resize it or change its identity. Preserve all bounds and value checks.
-function jsWhile(condition, body): string {
+function jsWhile(condition, body, steps): string {
     const plan = newIntegerLoop();
     let bindings = "";
-    if (integerLoop(plan, condition, body)) {
+    if (integerLoop(plan, condition, body, steps)) {
         let i = 0;
         while (i < len(plan.views)) {
             const view = plan.views[i];
-            if (view.ty == "IntBuffer") {
+            if (view.ty == "IntBuffer" || view.ty == "Bytes") {
                 bindings = bindings + "const " + jsView(view) + "=$store(" + js(view) + ");";
             }
             i = i + 1;
         }
     }
     const direct = bindings != "";
-    const loop = "while (" + jsValue(condition, direct) + ") " + jsLines(body, direct);
+    let head = "while (" + jsValue(condition, direct) + ") ";
+    if (len(steps) > 0) {
+        const parts = list();
+        let k = 0;
+        while (k < len(steps)) {
+            push(parts, jsChange(steps[k], direct));
+            k = k + 1;
+        }
+        head = "for (;" + jsValue(condition, direct) + ";" + join(parts, ",") + ") ";
+    }
+    const loop = head + jsLines(body, direct);
     if (direct) { return "{" + bindings + loop + "}"; }
     return loop;
 }
@@ -24,8 +34,61 @@ function jsWhile(condition, body): string {
 // value is the first use of the index and makes every check of it.
 function jsCompound(index, write, direct): string {
     let once = js(index);
-    if (direct) { once = jsIndex(index); }
+    if (direct) { once = jsIndex(index, direct); }
     return "{const v_$index = " + once + ";" + jsValue(write, direct) + ";}\n";
+}
+// Assign to a variable or a record field, as a JavaScript expression.
+function jsChange(item, direct): string {
+    const a = item.args;
+    const id = "v_" + item.value;
+    if (item.kind == "assign") { return id + " = " + jsValue(a[0], direct); }
+    // The front end resolved the record type, found the field writable and
+    // checked the value. A scalar cannot create a cycle.
+    if (scalarType(item.ty) || item.ty == "Number") {
+        return id + ".am_" + a[0] + " = " + js(a[1]);
+    }
+    return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ")";
+}
+// The check of a value that a statement puts in a variable follows as a
+// statement of its own. V8 does not inline every call of a small helper in a
+// long function, and each one it leaves costs more than the check.
+function jsBare(e, direct): string {
+    if (jsLoose(e) == "") { return jsValue(e, direct); }
+    if (e.kind == "check") { return jsValue(e.args[0], direct); }
+    return jsWords(e.args[0], direct) + "[" + jsIndex(e.args[1], direct) + "]";
+}
+// The array behind a list that can change.
+function jsWords(e, direct): string {
+    if (e.ty == "IntBuffer") { return "$store(" + jsValue(e, direct) + ")"; }
+    return jsValue(e, direct);
+}
+// What kind of check e is, or an empty string if it has to stay a call.
+function jsLoose(e): string {
+    if (e.kind == "check" && e.ty == "R" && numeric(e.args[0].ty)) { return "real"; }
+    if (e.kind == "check" && e.ty == "N" && integral(e.args[0].ty)) { return "uint"; }
+    const reads = (e.kind == "host" && (e.value == "numAt" || e.value == "intAt")) || (e.kind == "at" && e.args[0].ty == "Vec");
+    if (reads && loopIndexed(e.args[1])) { return "read"; }
+    return "";
+}
+// An index that can be written twice.
+function loopIndexed(e): boolean {
+    if (e.kind == "check") { return e.value == "buffer index" && integral(e.args[0].ty) && loopIndexed(e.args[0]); }
+    return e.kind == "var" || e.kind == "literal";
+}
+function jsGuard(id, e, direct): string {
+    const kind = jsLoose(e);
+    if (kind == "real") { return "if (" + id + "-" + id + "!==0) $real(" + id + "," + quote(e.value) + ");\n"; }
+    if (kind == "uint") { return "if (" + id + "<0) $uint(" + id + "," + quote(e.value) + ");\n"; }
+    if (kind == "read") { return "if (" + id + "===undefined) $badIndex(" + jsIndex(e.args[1], direct) + ");\n"; }
+    return "";
+}
+// xs[i] = value for a list of numbers or references.
+function jsPut(e, direct): string {
+    const value = e.args[2];
+    let code = "{const $xs=" + jsWords(e.args[0], direct) + ",$i=" + jsIndex(e.args[1], direct) + ",$x=" + jsBare(value, direct) + ";";
+    if (jsLoose(value) == "real") { code = code + "if ($x-$x!==0) $badValue($i,$x," + quote(value.value) + ");"; }
+    else { code = code + jsGuard("$x", value, direct); }
+    return code + "if (!($i>=0&&$i<$xs.length)) $badIndex($i);$xs[$i]=$x;}\n";
 }
 function jsLine(item, direct): string {
     const a = item.args;
@@ -36,26 +99,39 @@ function jsLine(item, direct): string {
         if (len(a[2]) > 0) { line = line + "else " + jsLines(a[2], direct); }
         return line;
     }
-    if (k == "while") { return jsWhile(a[0], a[1]); }
+    if (k == "while") { return jsWhile(a[0], a[1], a[2]); }
+    if (k == "scope") { return jsLines(a[0], direct); }
+    if (k == "break" || k == "continue") { return k + ";\n"; }
     if (k == "for" && typedList(a[0].ty)) {
         // Snapshot length is stable. Evaluate the collection once, including in nested loops.
         return "for (let $xs=" + js(a[0]) + ",$i=0;$i<$xs.length;$i++){const " + id
             + "=$xs[$i];" + jsBlock(a[1]) + "}\n";
     }
     if (k == "for") { return "for (const " + id + " of $seq(" + js(a[0]) + ")) " + jsBlock(a[1]); }
-    // The front end resolved the record type, found the field writable and
-    // checked the value. A scalar cannot create a cycle.
-    if (k == "set" && (scalarType(item.ty) || item.ty == "Number")) {
-        return id + ".am_" + a[0] + " = " + js(a[1]) + ";\n";
+    if (k == "assign" && !direct && jsLoose(a[0]) != "") {
+        return id + " = " + jsBare(a[0], direct) + ";\n" + jsGuard(id, a[0], direct);
     }
-    if (k == "set") { return "$set(" + id + "," + quote(a[0]) + "," + js(a[1]) + ");\n"; }
+    if (k == "set" || k == "assign") { return jsChange(item, direct) + ";\n"; }
     if (k == "eval" && a[0].kind == "letIn" && a[0].value == "$index") {
         return jsCompound(a[0].args[0], a[0].args[1], direct);
+    }
+    if (k == "return" && len(a) > 1) {
+        // The pieces of a struct. The caller reads the slots at once.
+        let code = "return (";
+        let i = 1;
+        while (i < len(a)) {
+            code = code + jsSlot(a[i].ty, text(i)) + "=" + jsValue(a[i], direct) + ",";
+            i = i + 1;
+        }
+        return code + jsValue(a[0], direct) + ");\n";
+    }
+    if (k == "eval" && a[0].kind == "host" && (a[0].value == "setNum" || a[0].value == "setAt")) { return jsPut(a[0], direct); }
+    if ((k == "const" || k == "let") && !direct && jsLoose(a[0]) != "") {
+        return k + " " + id + " = " + jsBare(a[0], direct) + ";\n" + jsGuard(id, a[0], direct);
     }
     const rhs = jsValue(a[0], direct) + ";\n";
     if (k == "return") { return "return " + rhs; }
     if (k == "eval") { return rhs; }
-    if (k == "assign") { return id + " = " + rhs; }
     return k + " " + id + " = " + rhs;
 }
 function jsBlock(nodes): string { return jsLines(nodes, false); }
@@ -78,8 +154,8 @@ function jsContracts(tests, label): string {
     return code;
 }
 function jsBody(f, body, scan): string {
-    const before = jsContracts(f.pre, f.name + " failed requires");
-    const after = jsContracts(f.post, f.name + " failed ensures");
+    const before = jsContracts(f.pre, shownName(f.name) + " failed requires");
+    const after = jsContracts(f.post, shownName(f.name) + " failed ensures");
     let blockCode = jsBlock(body);
     if (scan != "") {
         let call = "$firstIndex(v_" + f.params[0].name + ",v_" + f.params[1].name + ")";

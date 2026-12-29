@@ -6,7 +6,89 @@
 
 Current development version **[0.4.0-dev](VERSION)**
 
-**0.2 and 0.3 are complete as development milestones on `main`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
+**0.4, the language feels complete, is in progress.** The owner decided on 2026-12-24 that everything above the kernel is written in AMLang: no C++, and no graphics, sound or engine library that is not ours. [The roadmap](docs/ROADMAP.md) lists everything that takes, with an order of work. Continue from the first unmarked step there.
+
+### One language from two branches · 2026-12-29
+
+**Problem.** `main` and `feature/language-core` had each added enums, `match`, generic functions, `Option` and records in arrays, with different syntax, checks and forms at run time. A program could not use both.
+
+**What was decided.**
+
+- Forms at run time come from `feature/language-core`: an enum without data is an integer, structs are taken apart, and [the lowering pass](compiler/lowering/LowerProgram.am) removes all of it before the native analysis. `main`'s boxed enum members and tuple snapshots are gone from both runtimes.
+- From `main` come sized numbers, `i64` and `u64`, `char`, tuples, enum data without names, `Some` and `None` without a prefix, data records in `Array<T>`, draining buffers, slices, `verify` with 64-bit domains and what a JavaScript library can share.
+- [A tuple is a struct](docs/compiler.md#tuples) with numbered fields. That made tuples native and assignable without code of their own.
+- A generic body is checked for the types it is used with, as on `feature/language-core`. `main` checked it once with abstract types, which would have ruled out `sum<T>` without a system of constraints.
+- [Values that carry no type at run time](docs/compiler.md#types-and-safety-boundaries) cannot go where none is written. On `feature/language-core` an enum became a number there, and a struct returned from an untyped function lost all fields but the first.
+
+**Bugs found on the way.** The incoming tests/native.sh failed already on its own branch, because `settle` in the collision example is now compiled in its opened form. `ensures` on a function that returns a struct was refused and now works.
+
+**Evidence.** `AMLANG_REQUIRE_OPTIONAL=1 tests/ci.sh compiler/out/reports compiler/out/dist` passed in clean copies of the merged tree on Node 22 and 24, with Rust, Python and WebAssembly present: 616 and 635 tests, none failed or skipped, then tests/native.sh, both `verify` commands, all benchmarks with their checksums and the packaged SDK. 6,600 more programs from [the fuzzer](tests/fuzz-regions.py), which now also writes sized numbers, gave the same output on Node and Linux. The compiler builds itself in 3.5 seconds on Linux, as on `feature/language-core`. [types.am](benchmarks/types.am) keeps its eight native loops and is as fast as on `main` (6.7 ms for the whole process on both). The town and collision workloads are as fast as on `feature/language-core`.
+
+**Limits.** An `i64` or `u64` is boxed in a loop. Tuple patterns do not nest. `(4, -4)` does not compare with an `(i16, i16)`. An enum with data stays on the checked path. `am loops` can show a temporary name such as `t$$13`.
+
+### Bytes and system calls · 2026-12-28
+
+**Problem.** Nothing could hold a pixel, a file or a network message without a box or a word for every byte, and every kernel feature needed its own C++.
+
+**What shipped.** [`Bytes`](std/README.md#bytes-and-files), a type with checked reads and writes of 1 to 8 bytes that native loops use directly, and one host primitive, `sys.call`. [System.am](std/System.am) builds files, Unix sockets and polling on it, and [Fs.am](std/Fs.am) whole files as bytes. On Node only the calls for files work.
+
+**Evidence.** [bytes.am](tests/bytes.am) on both targets, and the fuzzer writes loops over `Bytes` that share memory.
+
+**Limits.** Processes, the clock and reading folders still go through C++. An 8-byte value must fit in an `int`. `u64` values do not reach `Bytes` yet.
+
+### Control flow, bits, literals and constants · 2026-12-24
+
+**Problem.** Every search loop in the examples carried a flag instead of a `break`. Masks, hashes and colors had to be written with `%` and `/`. A named number had to be a function call or be repeated.
+
+**What shipped.** [Control flow](docs/compiler.md#bindings-and-control-flow), [bits and literals](docs/compiler.md#bits-and-literals), [constants outside functions](docs/compiler.md#constants-outside-functions) and [modules in folders](docs/compiler.md#modules). All of it runs on Node, on Linux and in the Rust emitter. Counting loops, `break`, `continue`, `? :` and bits stay in native loops.
+
+**Evidence.** [language.am](tests/language.am) runs each construct next to a twin that hides its types. [language.test.cjs](tests/language.test.cjs) checks what is refused and what fails, on both targets. The fuzzer now writes all of it, and 7,250 programs had no mismatch. It missed two planted bugs, a shift that loses bits without leaving the range and `xor` below the least int. Both now have tests of their own.
+
+**Limits.** The compiler's own sources cannot use any of this until the Rust seed is replaced.
+
+### Enums, generics and function values · 2026-12-27
+
+**Problem.** A game has states, events and messages of several kinds. Each needed a record with a kind number and fields for every case, and nothing noticed a missing case. Any helper over a list had to be written again for each element type, or give up its types.
+
+**What shipped.** [Enums and match](docs/compiler.md#enums-and-match), [generics](docs/compiler.md#generic-functions-and-types) with `Option<T>`, [function values](docs/compiler.md#functions-as-values), method calls and wider `Result` payloads.
+
+**How it works.** The front end checks the program as written. A generic declaration is read again from its source for each set of types ([Generics.am](compiler/frontend/Generics.am)). [Gather.am](compiler/lowering/Gather.am) finds the copies and function values that the program really uses. [Lower.am](compiler/lowering/Lower.am) then rewrites enums, `match` and function values into integers, records, `if` and calls. The native analysis and the backends never see them. A program without any of it skips the pass.
+
+**Evidence.** [types.am](tests/types.am) runs each construct, including the order of effects, and [language.test.cjs](tests/language.test.cjs) has about 60 programs that must be refused, on both targets.
+
+**Limits.** The body of a generic function is checked only for the types it is used with. A function value cannot use a `let`.
+
+### Structs, lists and operators · 2026-12-27
+
+**Problem.** A body with a position and a speed was either a boxed record, which no native loop could keep in a list, or six `IntBuffer`s passed around by hand. Vector math had to be written one coordinate at a time. No list could hold numbers without boxing them.
+
+**What shipped.** [Structs](docs/compiler.md#structs), [`List<T>`](docs/compiler.md#lists), operators on declared types, assignments to any path such as `bodies[i].at.x += 1`, and `text`, `print` and `encode` for every type.
+
+**How it works.** The lowering pass takes a struct apart into its fields, wherever it is. A list of structs is one packed list per field. The native analysis and both backends see only variables, scalar fields and lists of numbers. Native regions can now append to the lists they read.
+
+**Evidence.** A step of 10,000 bodies with 3D positions and speeds takes about 90 µs on Linux and 100 µs on Node. The same loop over objects in handwritten JavaScript takes about 32 µs, so there is a factor of three left. [lists.am](tests/lists.am) has 16 tests with twins, and [language.test.cjs](tests/language.test.cjs) covers what is refused and what fails, on both targets. The fuzzer now writes lists, structs and enums with data. It also compares each program with a twin that never takes its struct apart, because the two targets share the lowering pass and its mistakes. 5,000 programs had no mismatch. It found all five planted bugs, two of them only after the generator learned to use indices that exist.
+
+**Bugs found on the way.** All three were in code from earlier on this branch or from this step.
+
+- A temporary of `match` or `? :` could be missing after a native loop gave up on a statement, which ended in `unbound local` on Linux.
+- `&` of two negative ints can give −2^53, which is outside the range. Node reported it. Linux checked code did not.
+- Node used the storage of a buffer that was never looked up when a list was written at an index such as `len(a) - 1 - i`.
+
+**Limits.** A loop over a list of records stays on the ordinary path. Only structs are packed. A struct of more than 200 scalars is refused.
+
+### Collections, vectors and arguments · 2026-12-27
+
+**Problem.** `List<T>` alone does not make a game: tables, queues, handles, sorting and vectors were still missing, and a function with five settings had to be called with all five.
+
+**What shipped.** [Lists, tables and queues](std/README.md#lists-tables-and-queues), [vectors and geometry](std/README.md#vectors-and-geometry), [defaults, named arguments and patterns](docs/compiler.md#default-values-names-and-patterns), `==` and hashes by type ([Equality.am](compiler/frontend/Equality.am)), and list literals that take the type of their elements.
+
+**How it works.** A default is read again from its source for each call, like a constant. `sys.same` and `sys.hash` are expanded by type while compiling. [Records.am](compiler/lowering/Records.am) gives a function that only reads fixed fields of a record a version that takes the fields, because native functions cannot take records.
+
+**Evidence.** [collections.am](tests/collections.am) runs thousands of random operations against simple list versions. [vectors.am](tests/vectors.am) checks identities with random values. Both run on Node and Linux. The new `&`, `|` and `xor` on Node matched BigInt on 6 million pairs.
+
+**Measured.** 200,000 insertions and 400,000 lookups with `int` keys take about 160 ms on Linux and 70 ms on Node. A JavaScript `Map` takes 15 ms. `HashMap.set` appends to four lists, which no native function can do yet, so it stays on the checked path. Sorting 200,000 integers takes 19 ms on Linux, 95 ms on Node and 41 ms with `Array.sort`.
+
+**Limits.** A literal list of records no longer fits a parameter of type `Array`. Writing to a list parameter that grows, reading a `List` of strings or records, and `let` fields of a record parameter keep a function off the native path. The planned whole-program backend removes these limits together.
 
 ### 0.4 development · typed frames and native loops · 2026-12-28
 
@@ -22,7 +104,7 @@ Run `./am --version` for the active version. [VERSION](VERSION) drives both CLIs
 
 ### Game replay and generic functions
 
-[Replay](examples/replay.am) records `(u64, Action)` events. Adjacent ticks above the safe number range must stay distinct, every action needs a handler, and an empty history needs a typed result. The same source exercises [enums, tuple destructuring and generic functions](docs/compiler.md#enums-and-tuples). [Arrays](std/Arrays.am) now provides optional element, first and last lookups. [The midpoint algorithm](docs/adaptive.md#checking-wide-integers) compares two checked implementations without overflowing the sum of its endpoints.
+[Replay](examples/replay.am) records `(u64, Action)` events. Adjacent ticks above the safe number range must stay distinct, every action needs a handler, and an empty history needs a typed result. The same source exercises [enums, tuple destructuring and generic functions](docs/compiler.md#tuples). [Arrays](std/Arrays.am) now provides optional element, first and last lookups. [The midpoint algorithm](docs/adaptive.md#checking-wide-integers) compares two checked implementations without overflowing the sum of its endpoints.
 
 Node 24 and standalone Linux x86-64 both converged during self-compilation. Locally, 197 Node integration tests and 190 SDK integration tests passed, including 144 arithmetic comparisons against BigInt. The native regression script, feeds and collision benchmarks and all 500 differential programs completed. Of 294 rejected generated programs, 91 differed in diagnostic wording. The local environment lacked Rust, so the independent bootstrap and Rust-dependent tests run in [CI](.github/workflows/checks.yml).
 
@@ -35,6 +117,10 @@ The terminal renderer in [palette.am](examples/palette.am) needs to distinguish 
 Node 24 and the Linux x86-64 SDK both rebuilt to identical second and third stages within each toolchain. The native regression script, 145 Node integration tests, 138 SDK integration tests and five targeted compiler tests passed locally. These include a finite comparison of all 256 byte values for `shade`, checked writes in loops and option forwarding across modules. Use [the CI workflow](.github/workflows/checks.yml) to reproduce the independent Rust bootstrap and optional targets. The local environment lacked `rustc`.
 
 The bounds specify valid values. This earlier milestone used general storage for the new array types. The 0.4 work packs bounded integers into words and preserves the narrowing checks. The Rust emitter, Python and Wasm bridges retain their smaller subset. A useful next experiment is to measure an `Array<u8>` palette against one-byte storage while preserving snapshot isolation and overflow failures.
+
+### 0.2 and 0.3
+
+**0.2 and 0.3 are complete as development milestones on `main`.** The published [v0.1.0 Developer Preview](https://github.com/LeaveItToBeaver/algorithmic-mathematics/releases/tag/v0.1.0) stays frozen at [6100b70](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/6100b70d14f4da6c807368cb5cb6798adc52c6b7). Keep new changes under [Unreleased](CHANGELOG.md#unreleased) until a release decision. The branch includes all eight commits through [8dc23db](https://github.com/LeaveItToBeaver/algorithmic-mathematics/commit/8dc23db6b686564d338fa1586bf417cd4941f52b) from `feature/checked-tick-performance`.
 
 ### 0.2 evidence
 

@@ -1,194 +1,324 @@
-// Nominal identity includes the defining module and all tags. Field types
-// live in the signature, so forward references do not expand recursively.
-function enumType(ty): boolean { return slice(ty, 0, 5) == "Enum:"; }
-function enumName(ty): string {
-    let i = 5;
-    while (ty[i] != ":") { i = i + 1; }
-    return slice(ty, 5, i);
+// Enums and match. An enum value stays an enum in the typed tree. Lowering
+// turns it into an integer, or into a record if a variant carries data.
+record Variant(name: string, fields: Array, tag: int);
+// One case of a match. No tests stand for else. nodes holds the statements,
+// or the value of a match used as an expression.
+record Arm(tests: Array, names: Array, nodes: Array);
+
+function enumNamed(p, id) {
+    const def = declaredType(p, id);
+    if (def == false || def.kind != "enum") { return false; }
+    return def;
 }
-function enumPayload(p, scan): string {
-    if (!eat(p, "(")) { return "Unit"; }
-    if (scan) {
-        let depth = 1;
-        while (depth > 0) {
-            const token = take(p);
-            if (token == "(") { depth = depth + 1; }
-            if (token == ")") { depth = depth - 1; }
-        }
-        return "pending";
+function plainEnum(def): boolean {
+    let i = 0;
+    while (i < len(def.members)) {
+        if (len(def.members[i].fields) > 0) { return false; }
+        i = i + 1;
     }
-    const types = list(dataType(p, "enum payload"));
-    while (eat(p, ",")) { push(types, dataType(p, "enum payload")); }
-    expect(p, ")");
-    return productType(types);
+    return true;
 }
-function enumDef(p, scan) {
+// Whether only the compiler knows that a value has this type: enums, functions,
+// structs, tuples and lists, and records with such a field. A value like that
+// never becomes one of unknown type.
+function unmarked(world, ty): boolean { return hidden(world, ty, list()); }
+function hidden(world, ty, seen): boolean {
+    if (typedList(ty)) { return hidden(world, element(ty), seen); }
+    if (listed(ty)) { return ty != "IntBuffer"; }
+    const def = find(world.types, ty);
+    if (def == false || contains(seen, ty)) { return false; }
+    if (def.kind != "record") { return true; }
+    push(seen, ty);
+    let i = 0;
+    while (i < len(def.members)) {
+        if (hidden(world, def.members[i].ty, seen)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+function enumDef(p) {
     const id = name(p);
+    const def = find(p.world.types, p.prefix + id);
+    declare(p, Signature(id, list(), def.name, "enum", false));
+    if (p.checking) { variants(p, list()); }
+    else { variants(p, def.members); }
+}
+function variants(p, members) {
     expect(p, "{");
-    const tags = list();
-    const members = list();
-    while (peek(p) != "}") {
-        const tag = name(p);
-        if (contains(tags, tag)) { error(p, "duplicate enum member " + tag); }
-        push(tags, tag);
-        push(members, Binding(tag, enumPayload(p, scan), false));
-        if (!eat(p, ",")) { expect(p, "}"); return enumSignature(p, id, tags, members); }
+    if (peek(p) == "}") { error(p, "an enum needs at least one member"); }
+    let more = true;
+    while (more) {
+        const key = name(p);
+        let fields = list();
+        if (eat(p, "(")) { fields = variantFields(p); }
+        if (find(members, key) != false) { error(p, "duplicate enum member " + key); }
+        push(members, Variant(key, fields, len(members)));
+        more = eat(p, ",") && peek(p) != "}";
     }
     expect(p, "}");
-    return enumSignature(p, id, tags, members);
-}
-function enumSignature(p, id, tags, members) {
-    if (len(tags) == 0) { error(p, "an enum needs at least one member"); }
     eat(p, ";");
-    let suffix = ".";
-    let i = 0;
-    while (i < len(members)) {
-        if (members[i].ty != "Unit") { suffix = ".!"; }
-        i = i + 1;
-    }
-    return Signature(id, members, "Enum:" + p.prefix + id + ":" + join(tags, ".") + suffix, "enum");
 }
-// Scan tags first, then collect payload types during the declaration pass.
-// All arms and constructors see the complete signatures in the checking pass.
-function collectEnums(p) {
-    const start = p.pos;
-    let depth = 0;
-    while (peek(p) != "") {
-        if (depth == 0 && eat(p, "enum")) { declare(p, enumDef(p, true)); }
-        else if (depth == 0 && eat(p, "record")) {
-            const id = name(p);
-            if (peek(p) == "(") { collectRecord(p, id); }
-        }
-        else {
-            const token = take(p);
-            if (token == "{") { depth = depth + 1; }
-            if (token == "}" && depth > 0) { depth = depth - 1; }
-        }
+// Circle(radius: number), or only the types as in Move(f32, f32). Those get
+// numbers as names, like the items of a tuple.
+function variantFields(p): Array {
+    if (peek(p) == ")" || p.tokens[p.pos + 1].raw == ":") { return parameters(p, false); }
+    const fields = list();
+    let more = true;
+    while (more) {
+        push(fields, Binding(text(len(fields)), typeExpression(p), false));
+        more = eat(p, ",");
     }
-    p.pos = start;
+    expect(p, ")");
+    return fields;
 }
-function enumTags(ty): Array {
-    const names = list();
-    let i = len(enumName(ty)) + 6;
-    let start = i;
-    while (i < len(ty)) {
-        if (ty[i] == ".") { push(names, slice(ty, start, i)); start = i + 1; }
-        i = i + 1;
+function numbered(fields): boolean { return len(fields) > 0 && fields[0].name == "0"; }
+// Direction.North, Shape.Circle(2), Direction.all or Direction.count, with
+// the cursor after the dot.
+function variantValue(p, def, start): Expr {
+    const at = position(p);
+    const key = name(p);
+    const variant = find(def.members, key);
+    let fields = list();
+    if (variant != false) { fields = variant.fields; }
+    let args = list();
+    if (peek(p) == "(") { args = arguments(p, fields, list(), key); }
+    if (!p.checking) { return Expr(start, "empty", def.name, "", list()); }
+    if (variant == false && plainEnum(def)) {
+        if (key == "count") { return Expr(start, "literal", "Z", text(len(def.members)), list()); }
+        if (key == "all") { return Expr(start, "enumAll", "List:" + def.name, "", list()); }
     }
-    return names;
+    if (variant == false) { complain(p, at, "unknown enum member " + typeName(def.name) + "." + key); }
+    payloadCount(p, at, key, fields, len(args));
+    return Expr(start, "variant", def.name, key, args);
 }
-function enumMember(p, id) {
-    let key = id;
-    if (p.pos + 1 < len(p.tokens) && peek(p) == ".") {
-        const qualified = key + "." + p.tokens[p.pos + 1].raw;
-        const member = find(p.defs, qualified);
-        if (member != false && member.kind == "enum") {
-            take(p);
-            name(p);
-            key = qualified;
-        }
-    }
-    const def = find(p.defs, key);
-    if (def == false || def.kind != "enum") { error(p, "expected an enum name"); }
-    expect(p, ".");
-    const tag = name(p);
-    const field = find(def.params, tag);
-    if (field == false) { error(p, "unknown enum member " + key + "." + tag); }
-    let types = list();
-    if (field.ty != "Unit") { types = tupleItems(field.ty); }
-    return Signature(tag, types, def.ty, "member");
-}
-function enumArity(p, member, count, parens) {
-    if (p.checking && (count != len(member.params) || (parens && count == 0))) {
-        error(p, member.name + " expects " + text(len(member.params)) + " payload values");
+function payloadCount(p, at, key, fields, count) {
+    if (p.checking && count != len(fields)) {
+        complain(p, at, key + " expects " + text(len(fields)) + " payload values, got " + text(count));
     }
 }
-function enumValue(p, start, id): Expr {
-    const member = enumMember(p, id);
-    const args = list();
-    const parens = eat(p, "(");
-    if (parens && !eat(p, ")")) {
-        let more = true;
-        while (more) {
-            let value = expression(p, 1);
-            if (p.checking && len(args) < len(member.params)) {
-                value = checked(p, value, member.params[len(args)], member.name + " payload");
-            }
-            push(args, value);
-            more = eat(p, ",");
-        }
-        expect(p, ")");
+// Some(3) and None are short for the variants of the Option that every
+// program has, unless the file gives those names a meaning of its own.
+function optionWord(p, id): boolean {
+    if ((id != "Some" && id != "None") || find(p.defs, id) != false) { return false; }
+    const own = find(p.defs, "Option");
+    return own == false || own.kind == "template";
+}
+function optional(ty): boolean { return typeHead(ty) == "std$Option"; }
+// An Option that a call returns says that something can be missing, so the
+// program has to look at it. Whatever drops it calls this.
+function droppedOption(p, value) {
+    if (p.checking && optional(value.ty) && (value.kind == "call" || value.kind == "invoke")) {
+        let id = "the function";
+        if (value.kind == "call") { id = shownName(typeHead(value.value)); }
+        complain(p, value.offset, "handle " + id + " with match or return its Option");
     }
-    enumArity(p, member, len(args), parens);
-    return Expr(start, "enum", member.ty, member.name, args);
 }
-function enumStart(p, id): boolean {
-    const def = find(p.defs, id);
-    if (def != false && def.kind == "enum") { return true; }
-    const member = find(p.defs, id + "." + p.tokens[p.pos + 1].raw);
-    return member != false && member.kind == "enum";
+// Option.Some(3), Option<int>.None, or Option.None where the type that is
+// wanted tells the rest.
+function genericVariant(p, start, template, types, want): Expr {
+    const at = position(p);
+    if (template.name == "std$Option" && len(types) == 1) { optionPayload(p, at, types[0]); }
+    if (!p.checking) {
+        name(p);
+        if (peek(p) == "(") { arguments(p, list(), list(), ""); }
+        return Expr(start, "empty", "Any", "", list());
+    }
+    const sig = signatureOf(p, template);
+    const variant = find(sig.params, peek(p));
+    if (variant == false) { complain(p, at, "unknown enum member " + typeName(template.name) + "." + name(p)); }
+    if (len(types) > 0) { return variantValue(p, madeType(p, template, types), start); }
+    // The type that is wanted settles it, so that a payload can convert to it.
+    if (!openType(want) && typeHead(want) == template.name) {
+        p.pos = p.pos + 1;
+        const whole = peek(p) == "(" && endsHere(p);
+        p.pos = p.pos - 1;
+        if (whole) { return variantValue(p, find(p.world.types, want), start); }
+    }
+    take(p);
+    const known = list();
+    if (openType(want) && len(variant.fields) == 0) { return Expr(start, "empty", sig.ty, "", list()); }
+    const args = inferred(p, start, template, Signature(variant.name, variant.fields, sig.ty, "", false), list(), known, want);
+    return Expr(start, "variant", madeType(p, template, settledTypes(template, known)).name, variant.name, args);
 }
-function enumArm(p, saved, member): Block {
+
+function pattern(p, subject, arm) {
     const start = position(p);
-    const lines = list();
-    const parens = eat(p, "(");
-    if (parens && !eat(p, ")")) {
+    const token = peek(p);
+    if (token == "" || !letter(token[0]) || token == "true" || token == "false") {
+        push(arm.tests, binary(p, subject, "==", scalarPattern(p, subject)));
+        return;
+    }
+    const def = find(p.world.types, subject.ty);
+    let id = name(p);
+    let owner = "";
+    while (eat(p, ".")) {
+        if (owner != "") { owner = owner + "."; }
+        owner = owner + id;
+        id = name(p);
+    }
+    if (p.checking && owner != "" && def != false && def.kind == "enum" && !ownerOf(p, owner, def)) {
+        complain(p, start, "expected a member of " + typeName(def.name));
+    }
+    if (p.checking && (def == false || def.kind != "enum")) {
+        const known = find(p.defs, id);
+        if (id == "Ok" || id == "Err") { complain(p, subject.offset, "expected a Result call"); }
+        if (known == false || known.kind != "const") {
+            complain(p, start, "expected a value or a constant to compare with");
+        }
+        push(arm.tests, binary(p, subject, "==", checked(p, constantValue(p, known, start), subject.ty, "case")));
+        return;
+    }
+    let fields = list();
+    if (p.checking) {
+        const variant = find(def.members, id);
+        if (variant == false) { complain(p, start, "unknown enum member " + typeName(def.name) + "." + id); }
+        fields = variant.fields;
+    }
+    push(arm.tests, id);
+    if (!eat(p, "(")) { return; }
+    if (len(arm.tests) > 1) { error(p, "a case with several patterns cannot bind names"); }
+    const names = arm.names;
+    const at = position(p);
+    if (!eat(p, ")")) {
         let more = true;
         while (more) {
-            const id = name(p);
+            const key = name(p);
             let ty = "Any";
-            if (len(lines) < len(member.params)) { ty = member.params[len(lines)]; }
-            bind(p, id, ty, false);
-            const item = Expr(start, "payload", ty, text(len(lines)), list(saved));
-            push(lines, Expr(start, "const", ty, id, list(item)));
+            if (len(names) < len(fields)) { ty = fields[len(names)].ty; }
+            push(names, Binding(key, ty, false));
             more = eat(p, ",");
         }
         expect(p, ")");
+        payloadCount(p, at, id, fields, len(names));
     }
-    enumArity(p, member, len(lines), parens);
-    const body = block(p);
-    let i = 0;
-    while (i < len(lines)) { pop(p.locals); i = i + 1; }
-    i = 0;
-    while (i < len(body.nodes)) { push(lines, body.nodes[i]); i = i + 1; }
-    return Block(lines, body.returns);
 }
-function enumMatch(p, start, value): Block {
-    const key = "$enum" + text(start);
-    const saved = Expr(start, "var", value.ty, key, list());
-    const tags = list();
-    const arms = list();
-    let done = true;
-    while (!eat(p, "}")) {
-        const member = enumMember(p, name(p));
-        if (p.checking && value.ty != member.ty) { error(p, "expected a member of " + typeName(value.ty)); }
-        if (contains(tags, member.name)) { error(p, "duplicate match arm " + member.name); }
-        push(tags, member.name);
-        const arm = enumArm(p, saved, member);
-        push(arms, arm.nodes);
-        done = done && arm.returns;
+// Whether a name before the dot of a case stands for the enum def.
+function ownerOf(p, id, def): boolean {
+    const generic = templateNamed(p, id);
+    if (generic != false) { return generic.name == typeHead(def.name); }
+    const named = enumNamed(p, id);
+    return named != false && named.name == def.name;
+}
+function scalarPattern(p, subject): Expr {
+    const start = position(p);
+    const value = expression(p, 11);
+    let inner = value;
+    if (inner.kind == "unary") { inner = inner.args[0]; }
+    if (inner.kind != "literal" && inner.kind != "wide") { complain(p, start, "expected a value or a constant to compare with"); }
+    return checked(p, value, subject.ty, "case");
+}
+// One case up to its body. A name is bound only when the case has one pattern.
+function armHead(p, subject): Arm {
+    const arm = Arm(list(), list(), list());
+    if (eat(p, "else")) { return arm; }
+    let more = true;
+    while (more) {
+        pattern(p, subject, arm);
+        more = eat(p, ",");
     }
-    if (p.checking) {
-        const required = enumTags(value.ty);
-        let n = 0;
-        while (n < len(required)) {
-            if (!contains(tags, required[n])) { error(p, "missing match arm " + required[n]); }
-            n = n + 1;
+    if (len(arm.names) > 0 && len(arm.tests) > 1) { error(p, "a case with several patterns cannot bind names"); }
+    let i = 0;
+    while (i < len(arm.names)) {
+        const item = arm.names[i];
+        if (item.name != "_") { bind(p, item.name, item.ty, false); }
+        i = i + 1;
+    }
+    return arm;
+}
+// Every value must have a case, and no case may come twice.
+function checkArms(p, start, subject, arms) {
+    if (!p.checking) { return; }
+    const def = find(p.world.types, subject.ty);
+    const seen = list();
+    let open = true;
+    let i = 0;
+    while (i < len(arms)) {
+        const tests = arms[i].tests;
+        if (!open) { complain(p, start, "else has to be the last case"); }
+        if (len(tests) == 0) { open = false; }
+        let j = 0;
+        while (j < len(tests)) {
+            if (def != false) {
+                if (contains(seen, tests[j])) { complain(p, start, "duplicate match arm " + tests[j]); }
+                push(seen, tests[j]);
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if (!open) { return; }
+    if (def == false) { complain(p, start, "match on " + typeName(subject.ty) + " needs an else case"); }
+    i = 0;
+    while (i < len(def.members)) {
+        if (!contains(seen, def.members[i].name)) {
+            complain(p, start, "missing match arm " + def.members[i].name);
+        }
+        i = i + 1;
+    }
+}
+// What a match looks at. A call that returns a Result is allowed only here.
+function matchSubject(p): Expr {
+    expect(p, "(");
+    p.subject = true;
+    const value = expression(p, 1);
+    p.subject = false;
+    expect(p, ")");
+    expect(p, "{");
+    if (p.checking && !fallible(value.ty) && !scalarType(value.ty) && value.ty != "Number") {
+        const def = find(p.world.types, value.ty);
+        if (def == false || def.kind != "enum") {
+            complain(p, value.offset, "cannot match on " + typeName(value.ty));
         }
     }
-    // The last arm is guaranteed by the enum's checked type.
-    if (len(arms) == 0) { error(p, "empty enum match"); }
-    let i = len(arms) - 1;
-    let nodes = arms[i];
-    while (i > 0) {
-        i = i - 1;
-        const testNode = Expr(start, "isTag", "Bool", tags[i], list(saved));
-        nodes = list(Expr(start, "if", "Unit", "", list(testNode, arms[i], nodes)));
+    return value;
+}
+function matchStatement(p, start): Block {
+    const subject = matchSubject(p);
+    if (fallible(subject.ty)) { return matchResult(p, start, subject); }
+    const arms = list();
+    let returns = true;
+    while (!eat(p, "}")) {
+        if (peek(p) == "") { error(p, "expected '}'"); }
+        const count = len(p.locals);
+        const arm = armHead(p, subject);
+        const body = block(p);
+        while (len(p.locals) > count) { pop(p.locals); }
+        returns = returns && body.returns;
+        push(arms, Arm(arm.tests, arm.names, body.nodes));
     }
-    const save = Expr(start, "const", value.ty, key, list(value));
-    // A single member still needs its own lexical block.
-    if (len(arms) == 1) {
-        return Block(list(save, Expr(start, "if", "Unit", "", list(Expr(start, "literal", "Bool", "true", list()), nodes, list()))), done);
+    checkArms(p, start, subject, arms);
+    return single(start, "match", "Unit", "", list(subject, arms), returns && len(arms) > 0);
+}
+// match (d) { North => 1, South => 2, else => 0 }
+function matchValue(p, start, want): Expr {
+    const subject = matchSubject(p);
+    if (fallible(subject.ty)) { complain(p, start, "match a Result with a statement"); }
+    const raw = list();
+    let ty = "";
+    let more = true;
+    while (more) {
+        const count = len(p.locals);
+        const arm = armHead(p, subject);
+        expect(p, "=>");
+        p.expected = want;
+        if (want == "Any" && ty != "") { p.expected = ty; }
+        const value = expression(p, 1);
+        while (len(p.locals) > count) { pop(p.locals); }
+        if (ty == "") { ty = value.ty; }
+        else { ty = sharedType(p, Expr(start, "empty", ty, "", list()), value); }
+        push(raw, Arm(arm.tests, arm.names, list(value)));
+        more = (eat(p, ",") || eat(p, ";")) && peek(p) != "}";
     }
-    return Block(list(save, nodes[0]), done);
+    expect(p, "}");
+    checkArms(p, start, subject, raw);
+    const arms = list();
+    let i = 0;
+    while (i < len(raw)) {
+        const arm = raw[i];
+        let value = arm.nodes[0];
+        value = checked(p, value, ty, "match");
+        push(arms, Arm(arm.tests, arm.names, list(value)));
+        i = i + 1;
+    }
+    return Expr(start, "match", ty, "", list(subject, arms));
 }

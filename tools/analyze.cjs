@@ -46,6 +46,7 @@ function constant(e, env, calls) {
         case "unary": {
             const x = sub(0);
             if (x === unknown) return unknown;
+            if (v === "~") return unknown;
             return v === "!" ? !x : -x;
         }
         case "binary": {

@@ -24,7 +24,7 @@ nm "$sdk/runtime.elf" > "$tmp/syms"
 strip -s "$sdk/runtime.elf"
 objdump -h "$sdk/runtime.elf" > "$tmp/sections"
 awk '$2==".amtext" {print $4,$6,$3}' "$tmp/sections" > "$sdk/runtime.map"
-awk '$2=="T" && $3 ~ /^rt_/ {print $1,$3}' "$tmp/syms" >> "$sdk/runtime.map"
+awk '($2=="T" || $3=="rt_slots") && $3 ~ /^rt_/ {print $1,$3}' "$tmp/syms" >> "$sdk/runtime.map"
 
 source="$root/compiler/compiler.am"
 if [ -n "${AMLANG_SEED:-}" ]; then

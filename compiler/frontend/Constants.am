@@ -1,0 +1,106 @@
+// Constants outside functions. A name stands for its value: a scalar is copied
+// to where it is used and an array is built once, the first time it is read.
+// Later constants and those of other parts can be used, so each is worked out
+// when something first needs it.
+record Constant(home: int, file: int, start: uint, target: string, let value: Any, let busy: boolean);
+
+// const NAME: type = value; at the top of a file. The cursor is after const.
+function constantDef(p, program) {
+    const start = p.pos;
+    const id = name(p);
+    if (!p.checking) {
+        declare(p, Signature(id, list(), "Any", "const", Constant(p.home, p.file, start, p.prefix + id, false, false)));
+        skipConstant(p);
+        return;
+    }
+    const at = position(p);
+    const sig = find(p.defs, id);
+    const value = constantValue(p, sig, at);
+    skipConstant(p);
+    push(program.functions, Fn(p.path, at, p.prefix + id, "constant", list(), value.ty, list(), list(),
+        list(Expr(at, "return", value.ty, "", list(sig.origin.value))), list(), ""));
+}
+// A function as the value can have a block with semicolons of its own.
+function skipConstant(p) {
+    let depth = 0;
+    while (depth > 0 || peek(p) != ";") {
+        const word = take(p);
+        if (word == "{") { depth = depth + 1; }
+        if (word == "}") { depth = depth - 1; }
+    }
+    take(p);
+}
+// The value of a constant where offset uses it.
+function constantValue(p, sig, offset): Expr {
+    if (!p.checking) { return Expr(offset, "empty", "Any", "", list()); }
+    const origin = sig.origin;
+    if (origin.value == false) {
+        if (origin.busy) { complain(p, offset, "constant " + sig.name + " depends on itself"); }
+        origin.busy = true;
+        const q = parserAt(p.world, origin.home, origin.file, origin.start);
+        q.pure = true;
+        const id = name(q);
+        const ty = annotation(q, ":");
+        expect(q, "=");
+        q.expected = ty;
+        const value = foldInteger(annotated(q, expression(q, 1), ty, id));
+        expect(q, ";");
+        if (!scalarType(value.ty) && value.ty != "Number" && !typedList(value.ty) && (listed(value.ty) || !unmarked(p.world, value.ty))) {
+            complain(q, value.offset, "a constant needs a scalar or a typed array, as in const xs: Array<int> = [1, 2];");
+        }
+        origin.value = value;
+        origin.busy = false;
+    }
+    const value = origin.value;
+    if (typedList(value.ty)) { return Expr(offset, "call", value.ty, origin.target, list()); }
+    return Expr(offset, value.kind, value.ty, value.value, value.args);
+}
+// Integer arithmetic between literals becomes a literal, so that native code
+// sees the number itself. Anything else stays an expression.
+function foldInteger(e): Expr {
+    const known = integerOf(e);
+    if (len(known) == 0) { return e; }
+    if (known[0] < 0) {
+        const size = Expr(e.offset, "literal", "Z", text(-known[0]), list());
+        return Expr(e.offset, "unary", "Z", "-", list(size));
+    }
+    return Expr(e.offset, "literal", e.ty, text(known[0]), list());
+}
+// The integer an expression always has, in a list, or an empty list.
+function integerOf(e): Array {
+    const none = list();
+    if (!integer(e.ty)) { return none; }
+    if (e.kind == "literal") {
+        let value = 0;
+        let i = 0;
+        while (i < len(e.value)) {
+            const d = digitValue(e.value[i]);
+            if (value > (9007199254740991 - d) / 10) { return none; }
+            value = value * 10 + d;
+            i = i + 1;
+        }
+        return list(value);
+    }
+    if (e.kind == "check") {
+        const inner = integerOf(e.args[0]);
+        if (len(inner) == 0 || (e.ty == "N" && inner[0] < 0)) { return none; }
+        return inner;
+    }
+    if (e.kind != "binary" && !(e.kind == "unary" && e.value == "-")) { return none; }
+    const a = integerOf(e.args[0]);
+    if (len(a) == 0) { return none; }
+    if (e.kind == "unary") {
+        if (a[0] == 0) { return none; }
+        return list(-a[0]);
+    }
+    const b = integerOf(e.args[1]);
+    if (len(b) == 0) { return none; }
+    // Stay far inside the safe range. The program itself reports an overflow.
+    if (abs(a[0]) > 1000000000 || abs(b[0]) > 1000000) { return none; }
+    if (e.value == "+") { return list(a[0] + b[0]); }
+    if (e.value == "-") { return list(a[0] - b[0]); }
+    if (a[0] <= 0 || b[0] <= 0) { return none; }
+    if (e.value == "*") { return list(a[0] * b[0]); }
+    if (e.value == "%") { return list(a[0] % b[0]); }
+    return none;
+}

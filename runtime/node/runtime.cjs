@@ -12,20 +12,17 @@ function $run(main) {
 }
 // console.log shows negative zero as -0, unlike text and the Linux target.
 function am_print(value) {
-    if (typeof value === "bigint" || $enumNames.has(value)) return console.log(String(value));
-    if ($Typed.of(value)?.startsWith("(") || $isDataRecord(value)) return console.log(am_encode(value));
+    if (typeof value === "bigint") return console.log(String(value));
     console.log(value === 0 ? 0 : value);
 }
 function am_read(path) { return $fs.readFileSync(path, "utf8"); }
 function am_arg(i) { return process.argv[2 + i] ?? ""; }
-function am_text(value) {
-    if ($Typed.of(value)?.startsWith("(") || $isDataRecord(value)) return am_encode(value);
-    return String(value);
-}
+function am_text(value) { return String(value); }
 function am_quote(value) { return JSON.stringify(value); }
 function am_list(...items) { return items; }
 function am_len(xs) {
     if ($Handle.is(xs) && xs.$type === "IntBuffer") return $store(xs).length;
+    if ($Handle.is(xs) && xs.$type === "Bytes") return $store(xs).byteLength;
     return $seq(xs).length;
 }
 function am_push(xs, x) {
@@ -43,12 +40,9 @@ function am_slice(xs, start, end) {
     const value = $seq(xs).slice(start, end);
     const ty = $Typed.of(xs);
     // The elements of a typed snapshot were checked when it was made.
-    return ty?.startsWith("List:") ? $typed(value, ty) : value;
+    return ty ? $typed(value, ty) : value;
 }
-function am_contains(xs, x) {
-    if (Array.isArray(xs) && ($enumNames.has(x) || $isDataRecord(x))) return xs.some(y => $same(x, y));
-    return $seq(xs).includes(x);
-}
+function am_contains(xs, x) { return $seq(xs).includes(x); }
 function am_join(xs, sep) { return $check(xs, "List", "join").join(sep); }
 function am_sqrt(x) { return Math.sqrt(x); }
 function am_abs(x) { return Math.abs(x); }
@@ -82,6 +76,15 @@ function $word(xs, i) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length) $outside(i);
     return xs[i];
 }
+// A List of numbers or references is a plain array that only compiled code
+// holds. A struct is returned as its first piece with the rest in slots.
+function $list() { return []; }
+function $append(xs, value) { xs.push(value); }
+function $cut(xs, size) {
+    if ($Handle.is(xs)) xs = $store(xs);
+    if (size < xs.length) xs.length = size;
+}
+const $numbers = new Float64Array(256), $others = [];
 function $setWord(xs, i, value) {
     if (!Number.isInteger(i) || i < 0 || i >= xs.length) am_fail("index out of bounds: " + i);
     xs[i] = value;
@@ -93,6 +96,10 @@ function $badIndex(i) {
     $uint($int(i), "buffer index");
     $outside(i);
 }
+function $badValue(i, value, where) {
+    $uint($int(i), "buffer index");
+    $real(value, where);
+}
 function $wordAt(xs, i) {
     if (!(i >= 0 && i < xs.length)) $badIndex(i);
     return xs[i];
@@ -101,71 +108,80 @@ function $setWordAt(xs, i, value) {
     if (!(i >= 0 && i < xs.length)) $badIndex(i);
     xs[i] = value;
 }
+// A Bytes is a DataView. A kind is the width of an integer, plus 16 if it is
+// signed. See compiler/frontend/System.am.
+function $range(b, at, width) {
+    if (!(at >= 0 && at + width <= b.byteLength)) $badIndex(at);
+}
+function $noFit(value, kind) {
+    am_fail(value + " does not fit in " + (kind > 16 ? "an int" : "a uint") + (kind & 15) * 8);
+}
+function $long(high, low) {
+    const value = high * 4294967296 + low;
+    if (!Number.isSafeInteger(value)) am_fail("the 8 bytes hold no int");
+    return value;
+}
+function $load(b, at, kind) {
+    $range(b, at, kind & 15);
+    switch (kind) {
+        case 1: return b.getUint8(at);
+        case 2: return b.getUint16(at, true);
+        case 4: return b.getUint32(at, true);
+        case 17: return b.getInt8(at);
+        case 18: return b.getInt16(at, true);
+        case 20: return b.getInt32(at, true);
+        case 8: return $long(b.getUint32(at + 4, true), b.getUint32(at, true));
+        case 24: return $long(b.getInt32(at + 4, true), b.getUint32(at, true));
+    }
+    am_fail("unknown kind of integer");
+}
+function $put(b, at, kind, value) {
+    $range(b, at, kind & 15);
+    switch (kind) {
+        case 1: if (value < 0 || value > 255) $noFit(value, kind); b.setUint8(at, value); return;
+        case 2: if (value < 0 || value > 65535) $noFit(value, kind); b.setUint16(at, value, true); return;
+        case 4: if (value < 0 || value > 4294967295) $noFit(value, kind); b.setUint32(at, value, true); return;
+        case 17: if (value < -128 || value > 127) $noFit(value, kind); b.setInt8(at, value); return;
+        case 18: if (value < -32768 || value > 32767) $noFit(value, kind); b.setInt16(at, value, true); return;
+        case 20: if (value !== (value | 0)) $noFit(value, kind); b.setInt32(at, value, true); return;
+        case 8: if (value < 0) $noFit(value, kind); // falls through
+        case 24:
+            b.setInt32(at + 4, Math.floor(value / 4294967296), true);
+            b.setUint32(at, value, true);
+            return;
+    }
+    am_fail("unknown kind of integer");
+}
+function $loadReal(b, at, width) {
+    $range(b, at, width);
+    return width === 4 ? b.getFloat32(at, true) : b.getFloat64(at, true);
+}
+function $putReal(b, at, width, value) {
+    $range(b, at, width);
+    if (width === 8) return b.setFloat64(at, value, true);
+    if (!Number.isFinite(Math.fround(value))) am_fail(value + " does not fit in 4 bytes");
+    b.setFloat32(at, value, true);
+}
+function $real(value, where) {
+    if (!Number.isFinite(value)) am_fail(where + " expected number");
+    return value;
+}
 function $uint(value, where) {
     if (!Number.isSafeInteger(value) || value < 0) am_fail(where + " expected uint");
     return value;
 }
 // A type tag alone does not establish the origin of a record or collection
 // passed into a compiled library by JavaScript.
-const $records = new WeakSet();
-// Immutable generic records expose their actual field names. The hidden
-// brand is checked by this library, including inside arrays and tuples.
-// Retain the exact snapshot even when the public boundary normally uses a
-// frozen copy for large arrays. A record or slice may itself leave the library.
-function $retain(value) { return $Typed.of(value) ? $Typed.freeze(value) : value; }
-function $isDataRecord(x) { return $records.has(x) && x.$type.startsWith("Rec:"); }
-function $dataRecord(ty, fields) {
-    Object.defineProperties(fields, {$type:{value:ty}, $writable:{value:{}}});
-    return $record(fields);
+// Each record type is a class of its own whose instances carry a private brand.
+class $Record {
+    #brand = true;
+    static has(value) { return value !== null && typeof value === "object" && #brand in value; }
 }
-function $record(value) {
-    $records.add(value);
-    Object.freeze(value.$writable);
-    return Object.keys(value.$writable).length ? Object.seal(value) : Object.freeze(value);
+function $define(type, name, writable) {
+    Object.defineProperty(type.prototype, "$type", { value: name });
+    Object.defineProperty(type.prototype, "$writable", { value: Object.freeze(writable) });
 }
-// Only this library can create enum values. Intern nullary members and
-// validate every factory call, including calls made directly by JavaScript.
-const $enums = new Map(), $enumNames = new WeakMap(), $payloads = new WeakMap();
-function $enumType(ty, fields) {
-    if (fields) {
-        const members = Object.create(null);
-        for (const [tag, shape] of fields) {
-            const brand = value => {
-                $enumNames.set(value, ty);
-                return Object.freeze(value);
-            };
-            members[tag] = shape === "Unit"
-                ? brand({tag, toString: () => tag, toJSON: () => tag})
-                : (...args) => {
-                    const values = $Typed.freeze($tuple(args, shape, tag));
-                    const value = {tag, values:$present(values), toString: () => am_encode(value)};
-                    $payloads.set(value, values);
-                    return brand(value);
-                };
-        }
-        $enums.set(ty, Object.freeze(members));
-    }
-    return $enums.get(ty);
-}
-const $products = new Map();
-function $tuple(xs, ty, where = "tuple") {
-    if ($Typed.of(xs) === ty) return $Typed.enter(xs);
-    if (!$products.has(ty)) {
-        const parts = [];
-        let start = 1, depth = 0;
-        for (let i = 1; i < ty.length; i++) {
-            if (!depth && (ty[i] === "," || ty[i] === ")")) {
-                parts.push(ty.slice(start, i));
-                start = i + 1;
-            } else if (ty[i] === "(") depth++;
-            else if (ty[i] === ")") depth--;
-        }
-        $products.set(ty, parts);
-    }
-    const parts = $products.get(ty);
-    if (!Array.isArray(xs) || xs.length !== parts.length) am_fail(where + " expected tuple of length " + parts.length);
-    return $typed(parts.map((item, i) => $check(xs[i], item, where + "[" + i + "]")), ty);
-}
+// i64 and u64 are bigint values. Every operation checks the 64 bits.
 function $wide(x, ty, where = "arithmetic") {
     if (Number.isSafeInteger(x)) x = BigInt(x);
     if (typeof x !== "bigint") am_fail(where + " expected " + ty);
@@ -193,37 +209,38 @@ function $wideOp(op, ty, x, y) {
         default: am_fail("unsupported wide integer operator");
     }
 }
+// Integers of up to 32 bits, and numbers with the 24 significant bits of f32.
+function $within(x, low, high, ty, where) {
+    if (!(Number.isInteger(x) && x >= low && x <= high)) am_fail(where + " expected " + ty);
+    return x;
+}
+function $f32(x, where) {
+    const rounded = Math.fround(x);
+    if (!Number.isFinite(rounded)) am_fail(where + " expected f32");
+    return rounded;
+}
+// The type of a record as the program spells it, without what lowering adds.
+function $typeName(ty) { return ty.replace(/^std\$/, "").replace(/\$\d.*$/, "").replace(/^\$/, "").replaceAll("$", "."); }
 function $check(x, ty, where) {
-    if (x !== null && typeof x === "object") x = $publicRecords.get(x) ?? x;
     if (ty === "i64" || ty === "u64") return $wide(x, ty, where);
     if (typeof x === "bigint" && ["Z","N","i8","u8","i16","u16","i32","u32"].includes(ty)) {
         x = Number(x);
         if (!Number.isSafeInteger(x)) am_fail("integer outside the safe range");
     }
     if (ty.startsWith("List:")) return $snapshot(x, ty, where);
-    if (ty[0] === "(") return $tuple(x, ty, where);
-    if (ty.startsWith("Enum:")) {
-        if ($enumNames.get(x) !== ty) am_fail(where + " expected " + ty.split(":")[1]);
-        return x;
-    }
     switch (ty) {
         case "Any": return x;
         case "Number": if (typeof x === "number") return x; break;
         case "R": if (Number.isFinite(x)) return x; break;
         case "N": return $uint(x, where);
         case "Z": if (Number.isSafeInteger(x)) return x; break;
-        case "i8": if (Number.isInteger(x) && x >= -128 && x <= 127) return x; break;
-        case "u8": if (Number.isInteger(x) && x >= 0 && x <= 255) return x; break;
-        case "i16": if (Number.isInteger(x) && x >= -32768 && x <= 32767) return x; break;
-        case "u16": if (Number.isInteger(x) && x >= 0 && x <= 65535) return x; break;
-        case "i32": if (Number.isInteger(x) && x >= -2147483648 && x <= 2147483647) return x; break;
-        case "u32": if (Number.isInteger(x) && x >= 0 && x <= 4294967295) return x; break;
-        case "f32":
-            if (Number.isFinite(x)) {
-                const rounded = Math.fround(x);
-                if (Number.isFinite(rounded)) return rounded;
-            }
-            break;
+        case "i8": return $within(x, -128, 127, ty, where);
+        case "u8": return $within(x, 0, 255, ty, where);
+        case "i16": return $within(x, -32768, 32767, ty, where);
+        case "u16": return $within(x, 0, 65535, ty, where);
+        case "i32": return $within(x, -2147483648, 2147483647, ty, where);
+        case "u32": return $within(x, 0, 4294967295, ty, where);
+        case "f32": if (typeof x === "number") return $f32(x, where); break;
         case "char":
             if (typeof x === "string") {
                 const cp = x.codePointAt(0);
@@ -233,27 +250,23 @@ function $check(x, ty, where) {
             break;
         case "String": if (typeof x === "string") return x; break;
         case "Bool": if (typeof x === "boolean") return x; break;
-        case "List": if (Array.isArray(x)) return x; break;
+        case "List": case "Vec": case "NumBuffer": if (Array.isArray(x)) return x; break;
         case "Unit": if (x === undefined) return x; break;
-        default: if ($records.has(x) && x.$type === ty) return x;
+        default: if ($Record.has(x) && x.$type === ty) return x;
     }
     const names = { N: "uint", Z: "int", R: "number", Number: "number", Bool: "boolean",
         String: "string", List: "Array", Unit: "void" };
-    am_fail(where + " expected " + (Object.hasOwn(names, ty) ? names[ty] : ty));
+    am_fail(where + " expected " + (Object.hasOwn(names, ty) ? names[ty] : $typeName(ty)));
 }
 function $contract(ok, message) { if (ok !== true) am_fail(message); }
 function $get(obj, key) {
-    if ($isDataRecord(obj)) {
-        if (!Object.hasOwn(obj, key)) am_fail("unknown field " + key);
-        return obj[key];
-    }
     if (obj == null || !Object.hasOwn(obj, "am_" + key)) am_fail("unknown field " + key);
     return obj["am_" + key];
 }
 // Match the native reference-counted runtime on dynamic lists and records.
 // Shared children are legal. Reject only an edge back to its own owner.
 function $checkEdge(owner, value) {
-    if (!Array.isArray(value) && !$records.has(value)) return;
+    if (!Array.isArray(value) && !$Record.has(value)) return;
     const seen = new Set(), pending = [value];
     while (pending.length) {
         const next = pending.pop();
@@ -262,7 +275,7 @@ function $checkEdge(owner, value) {
         if (Array.isArray(next) && !$Typed.of(next)) {
             seen.add(next);
             for (const child of next) pending.push(child);
-        } else if ($records.has(next)) {
+        } else if ($Record.has(next)) {
             seen.add(next);
             for (const key in next) if (key.startsWith("am_")) pending.push(next[key]);
         }
@@ -281,6 +294,35 @@ function $unsafe() { am_fail("integer outside the safe range or invalid integer 
 function $int(value) {
     if (!Number.isSafeInteger(value)) $unsafe();
     return value;
+}
+
+// Bits of an int are those of its two's complement, with as many sign bits as
+// anyone looks at. JavaScript's own operators do the low 32 of them, also for
+// a larger number. The part above has at most 21 bits and a sign. An operand
+// of negative zero counts as zero.
+const $high = value => Math.floor(value / 4294967296);
+function $and(a, b) {
+    if ((a | 0) === a && (b | 0) === b) return a & b;
+    return $int(($high(a) & $high(b)) * 4294967296 + ((a & b) >>> 0));
+}
+function $or(a, b) {
+    if ((a | 0) === a && (b | 0) === b) return a | b;
+    return $int(($high(a) | $high(b)) * 4294967296 + ((a | b) >>> 0));
+}
+function $xor(a, b) {
+    if ((a | 0) === a && (b | 0) === b) return a ^ b;
+    return $int(($high(a) ^ $high(b)) * 4294967296 + ((a ^ b) >>> 0));
+}
+function $count(n) { if (!(n >= 0 && n <= 63)) am_fail("shift count must be 0 to 63"); }
+const $powers = Array.from({ length: 64 }, (_, n) => 2 ** n);
+function $shl(a, n) {
+    $count(n);
+    return $int((a + 0) * $powers[n]);
+}
+function $shr(a, n) {
+    if ((a | 0) === a && n >= 0 && n < 32) return a >> n;
+    $count(n);
+    return Math.floor((a + 0) / $powers[n]);
 }
 
 // Dynamic and typed operands must agree on integer range enforcement.
@@ -330,12 +372,12 @@ class $Typed extends $Stamp {
     static enter(xs) { return xs.#inner ?? xs; }
     static freeze(xs) {
         if (xs.#left) return xs;
-        if ($nested(xs.#type)) for (const item of xs) if ($Typed.of(item)) $Typed.freeze(item);
+        if ($nested(xs.#type)) for (const item of xs) $Typed.freeze(item);
         xs.#left = true;
         return Object.freeze(xs);
     }
 }
-function $nested(ty) { return ty.startsWith("List:List:") || ty[0] === "(" || ty.startsWith("List:("); }
+function $nested(ty) { return ty.startsWith("List:List:"); }
 // Stamp an array this runtime built from checked elements.
 function $typed(xs, ty) {
     new $Typed(xs, ty);
@@ -345,7 +387,7 @@ function $typed(xs, ty) {
 // types and the records inside them keep their identity.
 function $leave(value) {
     if ($Typed.of(value)) return $Typed.leave(value);
-    if (!Array.isArray(value) && !$records.has(value)) return value;
+    if (!Array.isArray(value) && !$Record.has(value)) return value;
     const seen = new Set([value]), pending = [value];
     while (pending.length) {
         const next = pending.pop();
@@ -353,7 +395,7 @@ function $leave(value) {
             if (child === null || typeof child !== "object" || seen.has(child)) continue;
             seen.add(child);
             if ($Typed.of(child)) $Typed.freeze(child);
-            else if (Array.isArray(child) || $records.has(child)) pending.push(child);
+            else if (Array.isArray(child) || $Record.has(child)) pending.push(child);
         }
     }
     return value;
@@ -403,7 +445,7 @@ function am_sorted(xs) {
 function am_encode(value) {
     return JSON.stringify(value, (_, item) => {
         if (typeof item === "bigint") return String(item);
-        if (!item?.$type || $isDataRecord(item)) return item;
+        if (!item?.$type) return item;
         if ($Handle.is(item)) am_fail("use a snapshot to encode a collection");
         return Object.fromEntries(Object.keys(item).filter(k => k.startsWith("am_"))
             .map(k => [k.slice(3), item[k]]));
@@ -434,44 +476,141 @@ function $probe(types, row) {
         return buffer;
     }));
 }
-// Expose public records as ordinary frozen JS data. Only this instance of
-// the compiled library can unwrap its own record for a subsequent call.
-const $publicRecords = new WeakMap(), $publicViews = new WeakMap();
-function $present(value) {
-    if (value === null || typeof value !== "object") return value;
-    if ($publicViews.has(value)) return $publicViews.get(value);
-    const ty = $Typed.of(value);
+// The public forms of a library's values. JsLibrary.am describes each type
+// that is not a scalar, a collection or an array of scalars. A record, an enum
+// value or an array has one public form, which only this library can turn back
+// into what it stands for. JavaScript cannot forge one.
+const $shapes = Object.create(null), $inner = new WeakMap();
+function $share(table) {
+    for (const [ty, shape] of Object.entries(table)) {
+        // From a compiled value to its public form, and back.
+        shape.views = new WeakMap();
+        shape.inner = new WeakMap();
+        if (shape.kind === "plain") shape.values = shape.tags.map((tag, i) => {
+            const value = Object.freeze({ tag, toString: () => tag, toJSON: () => tag });
+            shape.inner.set(value, i);
+            return value;
+        });
+        $shapes[ty] = shape;
+    }
+}
+const $blank = { t: 0, z: 0, r: 0, b: false, s: "" };
+function $variant(shape, index, pieces) {
+    const names = shape.variants[index][2];
+    return shape.make(...shape.slots.map((slot, i) => {
+        if (i === 0) return index;
+        const at = names.indexOf(slot);
+        return at < 0 ? $blank[slot[0]] : pieces[at];
+    }));
+}
+// Add the pieces of a value from JavaScript to out.
+function $enter(ty, x, where, out) {
+    const shape = $shapes[ty];
+    if (!shape) { out.push($check($inner.get(x) ?? x, ty, where)); return; }
+    if (shape.kind === "struct") {
+        const n = shape.types.length;
+        if (shape.tuple && (!Array.isArray(x) || x.length !== n)) am_fail(where + " expected tuple of length " + n);
+        if (x === null || typeof x !== "object") am_fail(where + " expected " + shape.name);
+        shape.types.forEach((item, i) => {
+            const key = shape.fields[i];
+            $enter(item, x[key], shape.tuple ? where + "[" + i + "]" : where + "." + key, out);
+        });
+        return;
+    }
+    if (shape.kind === "option") {
+        const pieces = [];
+        if (x === null || x === undefined) { out.push($variant(shape, 1, pieces)); return; }
+        $enter(shape.variants[0][1][0], x, where, pieces);
+        out.push($variant(shape, 0, pieces));
+        return;
+    }
+    const known = shape.inner.get(x);
+    if (known !== undefined) { out.push(known); return; }
+    if (shape.kind !== "array" || !Array.isArray(x)) am_fail(where + " expected " + shape.name);
+    const items = Array.from(x, (item, i) => $entered(shape.types[0], item, where + "[" + i + "]"));
+    out.push($typed(items, shape.core));
+}
+// One value that stands for all pieces, as arrays and results hold it.
+function $entered(ty, x, where) {
+    const pieces = [];
+    $enter(ty, x, where, pieces);
+    const shape = $shapes[ty];
+    return shape?.kind === "struct" ? shape.make(...pieces) : pieces[0];
+}
+function $whole(ty, value) {
+    const shape = $shapes[ty];
+    return $present(ty, shape?.kind === "struct" ? $reader(value, shape.slots) : () => value);
+}
+function $reader(value, slots) {
+    let i = 0;
+    return () => value["am_" + slots[i++]];
+}
+// The public form of the value whose pieces next returns.
+function $present(ty, next) {
+    const shape = $shapes[ty];
+    if (!shape) return $leave(next());
+    if (shape.kind === "struct") {
+        const parts = shape.types.map(item => $present(item, next));
+        return Object.freeze(shape.tuple ? parts : Object.fromEntries(parts.map((x, i) => [shape.fields[i], x])));
+    }
+    const value = next();
+    if (shape.kind === "plain") return shape.values[value];
+    if (shape.kind === "option") return value.am_tag ? null : $payload(shape, value)[0];
+    if (shape.views.has(value)) return shape.views.get(value);
     let view;
-    if (ty) {
-        // Numeric snapshots stay on the existing constant-time return path.
-        if (/^List:(Z|N|R|String|Bool|char|f32|[iu](8|16|32|64))$/.test(ty)) return $leave(value);
-        for (let i=0; i<value.length; i++) {
-            const child = $present(value[i]);
-            if (child !== value[i]) {
-                if (!view) view = value.slice();
-                view[i] = child;
-            }
-        }
-        if (!view) return $leave(value);
-    } else if ($records.has(value) && !$Handle.is(value)) {
-        const data = $isDataRecord(value);
-        view = Object.fromEntries(Object.keys(value)
-            .filter(k => data || k.startsWith("am_")).map(k => [data ? k : k.slice(3), $present(value[k])]));
-    } else return $leave(value);
+    if (shape.kind === "array") view = value.map(item => $whole(shape.types[0], item));
+    else if (shape.kind === "enum") {
+        const tag = shape.variants[value.am_tag][0];
+        view = { tag, values: Object.freeze($payload(shape, value)) };
+        Object.defineProperty(view, "toString", { value: () => JSON.stringify(view) });
+    } else {
+        const read = $reader(value, shape.slots);
+        view = Object.fromEntries(shape.types.map((item, i) => [shape.fields[i], $present(item, read)]));
+    }
     Object.freeze(view);
-    $publicRecords.set(view, value);
-    $publicViews.set(value, view);
+    shape.views.set(value, view);
+    shape.inner.set(view, value);
+    $inner.set(view, value);
     return view;
 }
-function $external(fn, types, returnsRecord = false) {
+function $payload(shape, value) {
+    const [, types, slots] = shape.variants[value.am_tag];
+    const read = $reader(value, slots);
+    return types.map(item => $present(item, read));
+}
+// lib.Kind.Jump, or lib.Event.Move(1, 2) for a member with a payload.
+function $members(ty) {
+    const shape = $shapes[ty], members = Object.create(null);
+    if (shape.kind === "plain") shape.tags.forEach((tag, i) => { members[tag] = shape.values[i]; });
+    else shape.variants.forEach(([tag, types], index) => {
+        const make = (...args) => {
+            if (args.length !== types.length) am_fail(tag + " expected tuple of length " + types.length);
+            const pieces = [];
+            types.forEach((item, i) => $enter(item, args[i], tag + "[" + i + "]", pieces));
+            const value = $variant(shape, index, pieces);
+            return $present(ty, () => value);
+        };
+        members[tag] = types.length ? make : make();
+    });
+    return Object.freeze(members);
+}
+// fn is false for a struct, which is no more than its pieces.
+function $external(fn, params, result) {
+    const shape = $shapes[result];
     return (...args) => {
-        const inputs = args.map(item => $publicRecords.get(item) ?? item);
-        const result = fn(...$prepare(types, inputs));
-        if (returnsRecord === "option") return result[0] ? $present(result[1]) : null;
-        if (returnsRecord === "result") return Object.freeze(result[0]
-            ? {ok:true, value:$present(result[1])} : {ok:false, error:$present(result[1])});
-        if (returnsRecord || $Typed.of(result) || $isDataRecord(result)) return $present(result);
-        return $leave(result);
+        if (args.length !== params.length) am_fail("expected " + params.length + " arguments");
+        const pieces = [];
+        for (let i = 0; i < params.length; i++) $enter(params[i], args[i], "argument " + (i + 1), pieces);
+        const value = fn ? fn(...pieces) : undefined;
+        if (!shape) return $leave(value);
+        if (shape.kind === "result") return Object.freeze(value[0]
+            ? { ok: true, value: $whole(shape.types[0], value[1]) }
+            : { ok: false, error: $whole(shape.types[1], value[1]) });
+        // A function leaves all but the first piece of a struct in slots.
+        const out = !fn ? pieces : shape.kind !== "struct" ? [value]
+            : shape.numbers.map((number, i) => i === 0 ? value : number ? $numbers[i] : $others[i]);
+        let i = 0;
+        return $present(result, () => out[i++]);
     };
 }
 
@@ -521,12 +660,6 @@ function $firstIndex(xs, key) {
 // elements at every depth. Identity alone would reject an equal fresh array.
 function $same(a, b) {
     if (a === b) return true;
-    if ($enumNames.has(a)) {
-        return $enumNames.get(a) === $enumNames.get(b) && a.tag === b.tag && $same($payloads.get(a), $payloads.get(b));
-    }
-    if ($isDataRecord(a)) {
-        return $isDataRecord(b) && a.$type === b.$type && Object.keys(a).every(k => $same(a[k], b[k]));
-    }
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) {
         const x = a[i], y = b[i];

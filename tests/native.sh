@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
 mkdir "second generation" parts
-cp -R "$root/compiler/compiler.am" "$root/compiler/frontend" "$root/compiler/analysis" "$root/compiler/backend" parts/
+cp -R "$root/compiler/compiler.am" "$root/compiler/frontend" "$root/compiler/analysis" "$root/compiler/lowering" "$root/compiler/backend" parts/
 cp "$sdk"/am "$sdk"/runtime.* "second generation/"
 cp -R "$sdk/std" "second generation/"
 native() { env -i PATH=/nonexistent "$@"; }
@@ -57,10 +57,12 @@ done
 echo 'function sum(a:Array<int>):int{let n=0;for(const x of a){n+=x;}return n;}function main(){print(sum([1,2]));}' > fold.am
 native ./third fold.am x64 > fold.obj
 grep -Fx '@rt_view_i64' fold.obj >/dev/null
-echo 'import std.Arrays function main(){const b=Arrays.ints();let i=0;while(i<3){Arrays.appendInt(b,i);b[i]=9;i+=1;}}' > grow.am
+echo 'import std.Arrays function main(){const b=Arrays.ints();let i=0;while(i<3){Arrays.appendInt(b,i);b[i]=9+i;i+=1;}print(b[0]+b[2]);}' > grow.am
 native ./third grow.am x64 "$sdk/std/index" > grow.obj
-# The object also holds std.Arrays, whose own loops may use views.
-awk '/^:fn_/ { active=($0==":fn_main") } active && /^@rt_view_i64$/ { exit 1 }' grow.obj
+# A region that adds to a list it views renews the view after each append. The
+# object also holds std.Arrays, whose own loops may use views.
+awk '/^:fn_/ { active=($0==":fn_main") } active && /^@rt_append_word$/ { count++ } END { exit count!=1 }' grow.obj
+test "$(am run grow.am)" = 20
 native ./third "$root/benchmarks/arithmetic.am" x64 > arithmetic.obj
 grep -Fx '@rt_unbox_i64' arithmetic.obj >/dev/null
 echo 'function main(){let i=0;while(i<3){print(i);i+=1;}}' > effect.am
@@ -103,6 +105,12 @@ am test "$root/tests/native-functions.am"
 am test "$root/tests/native-text.am"
 am test "$root/tests/native-records.am"
 am test "$root/tests/native-build.am"
+am test "$root/tests/language.am"
+# Counting loops with break, continue and bits are native. Only the twins that
+# hide their types stay checked.
+am loops "$root/tests/language.am" > language.loops
+start=$(grep -n '^function churn(' "$root/tests/language.am" | cut -d: -f1)
+[ "$(awk -F: -v a="$start" '$2>a && $2<a+13 && /: native integer loop$/' language.loops | wc -l)" = 2 ]
 # Operators on values whose types are only known at run time.
 if command -v node >/dev/null 2>&1; then
     am run "$root/tests/operators.am" > operators.native
@@ -152,13 +160,14 @@ reject 'safe range' run invalid.am
 echo 'function f(x){return x;}function main(){let s:string="a";s=s+"b"+f(1);print(s);}' > invalid.am
 reject 'expected string' run invalid.am
 # Both spatial implementations append natively, as does Arrays.filled. The
-# contact loop in Collisions.settle reads record fields and swaps natively.
+# contact loop in Collisions.settle reads record fields and swaps natively. The
+# lowering gives settle the fields of its record in place of the record.
 native ./third "$root/examples/arena/collide.am" x64 "$sdk/std/index" > collide.obj
 for fn in 'std$Spatial$allPairs' 'std$Spatial$gridPairs' 'std$Arrays$filled'; do
     awk -v fn=":fn_$fn" '/^:fn_/ { active=($0==fn) }
-        active && /^@rt_append_i64$/ { count++ } END { exit count==0 }' collide.obj
+        active && /^@rt_append_word$/ { count++ } END { exit count==0 }' collide.obj
 done
-awk '/^:fn_/ { active=($0==":fn_settle") } active && /^@rt_view_i64$/ { count++ } END { exit count==0 }' collide.obj
+awk '/^:fn_/ { active=($0==":fn_settle$open") } active && /^@rt_view_i64$/ { count++ } END { exit count==0 }' collide.obj
 settle=$(grep -n 'while (k < len(pairs))' "$root/examples/arena/Collisions.am" | cut -d: -f1)
 am loops "$root/examples/arena/collide.am" | grep -F "Collisions.am:$settle:5: native integer loop" >/dev/null
 # Conditions with && || ! and buffer writes inside if statements stay native.
@@ -193,7 +202,7 @@ grep -Fx 'explain.am:4:39: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:5:58: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:6:43: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:7:39: native integer loop' explain.out >/dev/null
-grep -Fx 'explain.am:8:53: checked loop: appends to x while reading it' explain.out >/dev/null
+grep -Fx 'explain.am:8:53: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:9:47: checked loop: contains a nested for loop' explain.out >/dev/null
 grep -Fx 'explain.am:9:64: native integer loop' explain.out >/dev/null
 grep -Fx 'explain.am:10:31: native integer loop, except a branch that contains a return statement' explain.out >/dev/null

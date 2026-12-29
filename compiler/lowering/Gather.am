@@ -1,0 +1,75 @@
+// What a checked program really uses: the generic functions it calls with
+// their types, and the functions that a value of each function type can be.
+// Reading a generic function can ask for more, so the list grows as it is read.
+function gather(world, program) {
+    let i = 0;
+    let used = len(world.instances) > 0;
+    while (i < len(world.types)) {
+        const def = world.types[i];
+        used = used || def.made;
+        // The first pass read these before it knew every enum.
+        if (def.made && def.kind != "fn" && !tupleType(def.name) && !openType(def.name)) {
+            const template = find(world.templates, typeHead(def.name));
+            readMembers(parserOf(world, template, typeParts(def.name)), template, list());
+        }
+        i = i + 1;
+    }
+    if (!used) { return; }
+    i = 0;
+    while (i < len(program.functions)) {
+        const f = program.functions[i];
+        gatherAll(world, program, f.pre);
+        gatherAll(world, program, f.post);
+        gatherAll(world, program, f.body);
+        let j = 0;
+        while (j < len(f.alternatives)) {
+            gatherNode(world, program, f.alternatives[j].guard);
+            gatherAll(world, program, f.alternatives[j].body);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+}
+function gatherAll(world, program, nodes) {
+    let i = 0;
+    while (i < len(nodes)) {
+        gatherNode(world, program, nodes[i]);
+        i = i + 1;
+    }
+}
+function gatherNode(world, program, e) {
+    const k = e.kind;
+    const a = e.args;
+    if (k == "while" || k == "for" || k == "if") {
+        gatherNode(world, program, a[0]);
+        gatherAll(world, program, a[1]);
+        if (k != "for") { gatherAll(world, program, a[2]); }
+    } else if (k == "scope") { gatherAll(world, program, a[0]); }
+    else if (k == "set") { gatherNode(world, program, a[1]); }
+    else if (k == "check") { gatherNode(world, program, a[0]); }
+    else if (k == "match") {
+        gatherNode(world, program, a[0]);
+        let i = 0;
+        while (i < len(a[1])) {
+            gatherAll(world, program, a[1][i].nodes);
+            i = i + 1;
+        }
+    } else if (k == "closure") {
+        const def = find(world.types, e.ty);
+        if (find(def.members, e.value) == false) {
+            push(def.members, Variant(e.value, a[1], len(def.members)));
+            if (a[0] != false && find(program.functions, e.value) == false) { push(program.functions, a[0]); }
+        }
+        instantiate(world, program, e.value);
+    } else {
+        if (k == "call") { instantiate(world, program, e.value); }
+        gatherAll(world, program, a);
+    }
+}
+function instantiate(world, program, id) {
+    if (id[len(id) - 1] != ">") { return; }
+    const item = find(world.instances, id);
+    if (item == false || item.ready) { return; }
+    item.ready = true;
+    push(program.functions, functionDef(parserOf(world, item.template, item.types)));
+}

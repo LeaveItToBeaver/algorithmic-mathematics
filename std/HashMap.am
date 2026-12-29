@@ -1,0 +1,101 @@
+module HashMap
+import std.Lists
+export HashMap, create, set, get, getOr, has, indexOf, remove, size, clear
+
+// Values by key. A key is a scalar, text, or a struct or enum made of those.
+// keys and values are lists in the same order: that of insertion, except that
+// remove moves the last entry into the gap. So for (const k of m.keys) visits
+// every key, and a replay visits them in the same order. Do not change keys.
+//
+// slots is a table whose size is a power of two. It holds the position of an
+// entry plus one, or zero. An entry is in the first free slot at or after the
+// one that its hash names.
+record HashMap<K, V>(keys: List<K>, values: List<V>, hashes: List<int>, slots: List<int>);
+
+function create<K, V>(): HashMap<K, V> {
+    return HashMap<K, V>(List<K>(), List<V>(), List<int>(), Lists.filled(8, 0));
+}
+function size<K, V>(m: HashMap<K, V>): uint { return len(m.keys); }
+// The slot that has the key, or the empty one where it would go.
+function slotOf<K, V>(m: HashMap<K, V>, key: K, hash: int): uint {
+    const mask = len(m.slots) - 1;
+    let at: uint = abs(hash & mask);
+    while (m.slots[at] != 0) {
+        const entry: uint = m.slots[at] - 1;
+        if (m.hashes[entry] == hash && m.keys[entry] == key) { return at; }
+        at = abs(at + 1 & mask);
+    }
+    return at;
+}
+// The position of a key in keys and values, or -1.
+function indexOf<K, V>(m: HashMap<K, V>, key: K): int { return m.slots[slotOf(m, key, sys.hash(key))] - 1; }
+function has<K, V>(m: HashMap<K, V>, key: K): boolean { return indexOf(m, key) >= 0; }
+function get<K, V>(m: HashMap<K, V>, key: K): Option<V> {
+    const at = indexOf(m, key);
+    return at < 0 ? Option.None : Option.Some(m.values[at]);
+}
+function getOr<K, V>(m: HashMap<K, V>, key: K, other: V): V {
+    const at = indexOf(m, key);
+    return at < 0 ? other : m.values[at];
+}
+function set<K, V>(m: HashMap<K, V>, key: K, value: V): void {
+    const hash = sys.hash(key);
+    const at = slotOf(m, key, hash);
+    if (m.slots[at] != 0) {
+        m.values[m.slots[at] - 1] = value;
+        return;
+    }
+    push(m.keys, key);
+    push(m.values, value);
+    push(m.hashes, hash);
+    m.slots[at] = len(m.keys);
+    if (len(m.keys) * 4 > len(m.slots) * 3) { grow(m.slots, m.hashes); }
+}
+// Twice the slots. The hashes say where every entry goes.
+function grow(slots: List<int>, hashes: List<int>): void {
+    const mask = 2 * len(slots) - 1;
+    for (let i = 0; i < len(slots); i += 1) { slots[i] = 0; }
+    while (len(slots) <= mask) { push(slots, 0); }
+    for (let i = 0; i < len(hashes); i += 1) {
+        let at = hashes[i] & mask;
+        while (slots[at] != 0) { at = at + 1 & mask; }
+        slots[at] = i + 1;
+    }
+}
+// Whether the key was there.
+function remove<K, V>(m: HashMap<K, V>, key: K): boolean {
+    const at = slotOf(m, key, sys.hash(key));
+    const entry = m.slots[at] - 1;
+    if (entry < 0) { return false; }
+    release(m.slots, m.hashes, at, entry);
+    Lists.swapRemove(m.keys, entry);
+    Lists.swapRemove(m.values, entry);
+    Lists.swapRemove(m.hashes, entry);
+    return true;
+}
+// Free a slot, and let the last entry take the place of the one in it.
+function release(slots: List<int>, hashes: List<int>, free: int, entry: int): void {
+    const mask = len(slots) - 1;
+    let at = hashes[len(hashes) - 1] & mask;
+    while (slots[at] != len(hashes)) { at = at + 1 & mask; }
+    slots[at] = entry + 1;
+    // An entry after the gap moves into it unless it would then come before
+    // the slot that its hash names.
+    let gap = free;
+    let next = free + 1 & mask;
+    while (slots[next] != 0) {
+        const home = hashes[slots[next] == entry + 1 ? len(hashes) - 1 : slots[next] - 1] & mask;
+        if ((next - home & mask) >= (next - gap & mask)) {
+            slots[gap] = slots[next];
+            gap = next;
+        }
+        next = next + 1 & mask;
+    }
+    slots[gap] = 0;
+}
+function clear<K, V>(m: HashMap<K, V>): void {
+    Lists.clear(m.keys);
+    Lists.clear(m.values);
+    Lists.clear(m.hashes);
+    for (let i = 0; i < len(m.slots); i += 1) { m.slots[i] = 0; }
+}

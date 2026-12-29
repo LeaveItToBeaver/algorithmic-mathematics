@@ -140,8 +140,8 @@ for (const [label, src, pattern] of [
     ["natural number", "function main(){let n:N=-1;}", /expected uint/],
     ["precondition", "@F(n) requires: n>0 := n function main(){F(0);}", /F failed requires/],
     ["postcondition", "function f() ensures(result>3) {return 2;} function main(){f();}", /f failed ensures/],
-    ["read-only via array", "record X(a:uint); function main(){const x=[X(1)][0]; x.a=2;}", /read-only field/],
-    ["dynamic field", 'record X(let a:uint); function main(){let x=[X(1)][0]; x.a="bad";}', /expected uint/]
+    ["read-only via array", "record X(a:uint); function main(){const x=list(X(1))[0]; x.a=2;}", /read-only field/],
+    ["dynamic field", 'record X(let a:uint); function main(){let x=list(X(1))[0]; x.a="bad";}', /expected uint/]
 ]) {
     test("runtime " + label, () => program(src, {}, (input, tmp) => {
         const app = path.join(tmp, "app.cjs");
@@ -298,7 +298,7 @@ test("a direct Node loop views read-only record fields and swaps through the buf
         assert.equal(ok(node(cli,"run",file)), "[3,6,9,0]");
     });
 });
-test("am loops accepts record fields, abs and swaps, and rejects appends to a field", () => {
+test("am loops accepts record fields, abs, swaps and appends to a field", () => {
     fixture([
         "import std.Arrays record P(xs:IntBuffer,w:int);",
         "function a(p:P):int{let s=0;let i=0;while(i<len(p.xs)){if(abs(p.xs[i])>p.w){s+=1;}i+=1;}return s;}",
@@ -312,7 +312,7 @@ test("am loops accepts record fields, abs and swaps, and rejects appends to a fi
         assert.deepEqual(lines, [
             "2:37: native integer loop",
             "3:29: native integer loop",
-            "4:29: checked loop: calls Arrays.appendInt",
+            "4:29: native integer loop",
             "5:37: native integer loop",
             "6:37: native integer loop"
         ]);
@@ -366,7 +366,7 @@ test("am loops accepts nested loops, appends and exact quotients, and names what
             "2:39: native integer loop",
             "2:58: native integer loop",
             "3:52: native integer loop",
-            "4:38: checked loop: appends to xs while reading it",
+            "4:38: native integer loop",
             "5:39: native integer loop",
             "6:39: native integer loop",
             "7:31: native integer loop, except a branch that contains a return statement"
@@ -479,7 +479,7 @@ test("libraries validate enum identity, nested tuple snapshots and exact wide in
         input[1][0][0] = 0;
         assert.equal(saved[1][0][0],18446744073709551615n);
         assert.ok([saved,saved[1],saved[1][0]].every(Object.isFrozen));
-        assert.equal(lib.state(saved),saved);
+        assert.deepEqual(lib.state(saved),saved);
         assert.throws(()=>lib.state([k]),/tuple of length 2/);
         assert.throws(()=>lib.state([k,[[5,"ab"]]]),/expected char/);
         assert.throws(()=>lib.state([k,[[2**53,"a"]]]),/expected u64/);
@@ -1074,9 +1074,6 @@ for (const [label, code, pattern] of [
         /scalar or typed array element/],
     ["an untyped inner array", "function g(){const a:Array<Array>=[];}", /scalar or typed array element/],
     ["a mixed nested literal", 'function g(){const a:Array<Array<int>>=[[1,"x"]];}', /expected int, got string/],
-    ["a write through a let buffer field", "record P(let xs:IntBuffer); function g(p:P){p.xs[0]=1;}", /read-only field of one/],
-    ["a write through a nested field", "record P(xs:IntBuffer); record Q(p:P); function g(q:Q){q.p.xs[0]=1;}",
-        /read-only field of one/],
     ["a write through a typed array field", "record Row(xs:Array<int>); function g(r:Row){r.xs[0]=1;}", /typed arrays are immutable/],
     ["an algorithm writing a field of its scratch record", "import std.Arrays record P(xs:IntBuffer);" +
         " algorithm f(n:int):int{const a=Arrays.ints();const p=P(a);p.xs[0]=n;return 0;}", /cannot call P|scratch buffer/]
@@ -1146,7 +1143,7 @@ test("libraries retain nominal records inside snapshots, options, generic instan
         assert.throws(()=>game.score({...event}),/expected Event/);
         assert.throws(()=>game.Event.Join({...p}),/expected Player/);
         assert.throws(()=>game.pick([{...p}]),/expected Player/);
-        assert.throws(()=>game.unwrap({...frame}),/expected Rec:Frame/);
+        assert.throws(()=>game.unwrap({...frame}),/expected Frame/);
         assert.throws(()=>game.Event.Move(1),/tuple of length 2/);
         assert.throws(()=>game.Event.Move(Infinity,2),/expected f32/);
     }));

@@ -1,0 +1,107 @@
+module Mat4
+import std.Math
+import std.Quat
+import std.Vec3
+import std.Vec4
+use Quat.Quat
+use Vec3.Vec3
+use Vec4.Vec4
+export Mat4, IDENTITY, translation, scaling, rotation, compose, perspective, orthographic, lookAt
+export transposed, inverse, point, direction, apply, near
+
+// A 4 by 4 matrix. xAxis, yAxis and zAxis are where those axes go and origin
+// is where the origin goes, so they are its columns. a * b does b first.
+struct Mat4(xAxis: Vec4, yAxis: Vec4, zAxis: Vec4, origin: Vec4);
+const IDENTITY = Mat4(Vec4(1, 0, 0, 0), Vec4(0, 1, 0, 0), Vec4(0, 0, 1, 0), Vec4(0, 0, 0, 1));
+
+function apply(m: Mat4, v: Vec4): Vec4 {
+    return Vec4(
+        m.xAxis.x * v.x + m.yAxis.x * v.y + m.zAxis.x * v.z + m.origin.x * v.w,
+        m.xAxis.y * v.x + m.yAxis.y * v.y + m.zAxis.y * v.z + m.origin.y * v.w,
+        m.xAxis.z * v.x + m.yAxis.z * v.y + m.zAxis.z * v.z + m.origin.z * v.w,
+        m.xAxis.w * v.x + m.yAxis.w * v.y + m.zAxis.w * v.z + m.origin.w * v.w
+    );
+}
+operator *(a: Mat4, b: Mat4): Mat4 { return Mat4(apply(a, b.xAxis), apply(a, b.yAxis), apply(a, b.zAxis), apply(a, b.origin)); }
+
+function translation(v: Vec3): Mat4 {
+    return Mat4(Vec4(1, 0, 0, 0), Vec4(0, 1, 0, 0), Vec4(0, 0, 1, 0), Vec4(v.x, v.y, v.z, 1));
+}
+function scaling(v: Vec3): Mat4 {
+    return Mat4(Vec4(v.x, 0, 0, 0), Vec4(0, v.y, 0, 0), Vec4(0, 0, v.z, 0), Vec4(0, 0, 0, 1));
+}
+function rotation(q: Quat): Mat4 { return compose(Vec3.ZERO, q, Vec3.ONE); }
+// Scale first, then rotate, then move.
+function compose(position: Vec3, turn: Quat, scale: Vec3): Mat4 {
+    const x = Quat.rotate(turn, Vec3.X) * scale.x;
+    const y = Quat.rotate(turn, Vec3.Y) * scale.y;
+    const z = Quat.rotate(turn, Vec3.Z) * scale.z;
+    return Mat4(Vec4.of(x, 0), Vec4.of(y, 0), Vec4.of(z, 0), Vec4.of(position, 1));
+}
+// The camera is at the origin and looks along -z. After a division by w, what
+// it sees is from -1 to 1 in x and y, and depth is 0 at close and 1 at far.
+// fov is the vertical angle of view and aspect the width by the height.
+function perspective(fov: number, aspect: number, close: number, far: number): Mat4 {
+    const f = 1 / Math.tan(fov / 2);
+    const range = close - far;
+    return Mat4(Vec4(f / aspect, 0, 0, 0), Vec4(0, f, 0, 0), Vec4(0, 0, far / range, -1), Vec4(0, 0, close * far / range, 0));
+}
+// The same box of depth without perspective.
+function orthographic(left: number, right: number, bottom: number, top: number, close: number, far: number): Mat4 {
+    const range = close - far;
+    return Mat4(
+        Vec4(2 / (right - left), 0, 0, 0), Vec4(0, 2 / (top - bottom), 0, 0), Vec4(0, 0, 1 / range, 0),
+        Vec4((left + right) / (left - right), (bottom + top) / (bottom - top), close / range, 1)
+    );
+}
+// Moves the world so that eye is at the origin and looks along -z at target.
+function lookAt(eye: Vec3, target: Vec3, up: Vec3): Mat4 {
+    const back = Vec3.normalized(eye - target);
+    const right = Vec3.normalized(Vec3.cross(up, back));
+    const over = Vec3.cross(back, right);
+    return Mat4(
+        Vec4(right.x, over.x, back.x, 0), Vec4(right.y, over.y, back.y, 0), Vec4(right.z, over.z, back.z, 0),
+        Vec4(-Vec3.dot(right, eye), -Vec3.dot(over, eye), -Vec3.dot(back, eye), 1)
+    );
+}
+function point(m: Mat4, p: Vec3): Vec3 { return Vec4.xyz(apply(m, Vec4.of(p, 1))); }
+function direction(m: Mat4, d: Vec3): Vec3 { return Vec4.xyz(apply(m, Vec4.of(d, 0))); }
+function transposed(m: Mat4): Mat4 {
+    return Mat4(
+        Vec4(m.xAxis.x, m.yAxis.x, m.zAxis.x, m.origin.x), Vec4(m.xAxis.y, m.yAxis.y, m.zAxis.y, m.origin.y),
+        Vec4(m.xAxis.z, m.yAxis.z, m.zAxis.z, m.origin.z), Vec4(m.xAxis.w, m.yAxis.w, m.zAxis.w, m.origin.w)
+    );
+}
+// The matrix that undoes m. None if m flattens space.
+function inverse(m: Mat4): Option<Mat4> {
+    const a = m.xAxis;
+    const b = m.yAxis;
+    const c = m.zAxis;
+    const d = m.origin;
+    // Determinants of the 2 by 2 blocks in the upper and the lower half.
+    const s0 = a.x * b.y - b.x * a.y;
+    const s1 = a.x * c.y - c.x * a.y;
+    const s2 = a.x * d.y - d.x * a.y;
+    const s3 = b.x * c.y - c.x * b.y;
+    const s4 = b.x * d.y - d.x * b.y;
+    const s5 = c.x * d.y - d.x * c.y;
+    const t0 = a.z * b.w - b.z * a.w;
+    const t1 = a.z * c.w - c.z * a.w;
+    const t2 = a.z * d.w - d.z * a.w;
+    const t3 = b.z * c.w - c.z * b.w;
+    const t4 = b.z * d.w - d.z * b.w;
+    const t5 = c.z * d.w - d.z * c.w;
+    const whole = s0 * t5 - s1 * t4 + s2 * t3 + s3 * t2 - s4 * t1 + s5 * t0;
+    if (whole == 0) { return Option.None; }
+    const k = 1 / whole;
+    return Option.Some(Mat4(
+        Vec4(b.y * t5 - c.y * t4 + d.y * t3, c.y * t2 - a.y * t5 - d.y * t1, a.y * t4 - b.y * t2 + d.y * t0, b.y * t1 - a.y * t3 - c.y * t0) * k,
+        Vec4(c.x * t4 - b.x * t5 - d.x * t3, a.x * t5 - c.x * t2 + d.x * t1, b.x * t2 - a.x * t4 - d.x * t0, a.x * t3 - b.x * t1 + c.x * t0) * k,
+        Vec4(b.w * s5 - c.w * s4 + d.w * s3, c.w * s2 - a.w * s5 - d.w * s1, a.w * s4 - b.w * s2 + d.w * s0, b.w * s1 - a.w * s3 - c.w * s0) * k,
+        Vec4(c.z * s4 - b.z * s5 - d.z * s3, a.z * s5 - c.z * s2 + d.z * s1, b.z * s2 - a.z * s4 - d.z * s0, a.z * s3 - b.z * s1 + c.z * s0) * k
+    ));
+}
+function near(a: Mat4, b: Mat4, tolerance: number): boolean {
+    return Vec4.near(a.xAxis, b.xAxis, tolerance) && Vec4.near(a.yAxis, b.yAxis, tolerance)
+        && Vec4.near(a.zAxis, b.zAxis, tolerance) && Vec4.near(a.origin, b.origin, tolerance);
+}

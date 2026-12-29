@@ -1,4 +1,4 @@
-// Binding lookup, type names, checked conversions and operator typing.
+// Binding lookup, checked conversions and operator typing.
 function find(items, id) {
     let i = len(items);
     while (i > 0) {
@@ -7,118 +7,22 @@ function find(items, id) {
     }
     return false;
 }
-// The native loop planner only emits unchecked storage for the original
-// integer kinds. Bounded integers also need a range check on each write.
-function integer(ty): boolean { return ty == "Z" || ty == "N"; }
-function boundedInteger(ty): boolean {
-    return contains(list("i8", "u8", "i16", "u16", "i32", "u32"), ty);
-}
-function integral(ty): boolean { return integer(ty) || boundedInteger(ty); }
-function numeric(ty): boolean { return integral(ty) || ty == "R" || ty == "Number" || ty == "f32"; }
-function textual(ty): boolean { return ty == "String" || ty == "char"; }
-function scalarType(ty): boolean {
-    return wideInteger(ty) || (numeric(ty) && ty != "Number") || ty == "Bool" || textual(ty);
-}
-function typedList(ty): boolean { return slice(ty, 0, 5) == "List:"; }
-function element(ty): string {
-    if (ty == "String") { return "String"; }
-    if (typedList(ty)) { return slice(ty, 5, len(ty)); }
-    return "Any";
-}
-function collection(ty): boolean {
-    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer"), ty);
-}
-function primitive(ty): boolean {
-    return fallible(ty) || dataValue(ty) || collection(ty) || contains(list("Number", "List", "Any", "Unit"), ty);
-}
-function canonical(ty): string {
-    if (ty == "int") { return "Z"; }
-    if (ty == "uint") { return "N"; }
-    if (ty == "byte") { return "u8"; }
-    if (ty == "number" || ty == "f64") { return "R"; }
-    if (ty == "string") { return "String"; }
-    if (ty == "boolean" || ty == "bool") { return "Bool"; }
-    if (ty == "void") { return "Unit"; }
-    if (ty == "Array") { return "List"; }
-    return ty;
-}
-function typeName(ty): string {
-    if (ty == "$R") { return "R"; }
-    if (slice(ty, 0, 1) == "?") { return slice(ty, 1, len(ty)); }
-    if (enumType(ty)) { return enumName(ty); }
-    if (instanceType(ty)) {
-        const args = typeName(recordArguments(ty));
-        return recordOrigin(ty) + "<" + slice(args, 1, len(args) - 1) + ">";
-    }
-    if (tupleType(ty)) {
-        const fields = tupleItems(ty);
-        const names = list();
-        let i = 0;
-        while (i < len(fields)) { push(names, typeName(fields[i])); i = i + 1; }
-        return "(" + join(names, ", ") + ")";
-    }
-    if (optional(ty)) { return "Option<" + typeName(payloadType(ty, true)) + ">"; }
-    if (fallible(ty)) { return "Result<" + typeName(payloadType(ty, true)) + ", " + typeName(payloadType(ty, false)) + ">"; }
-    if (typedList(ty)) { return "Array<" + typeName(element(ty)) + ">"; }
-    if (ty == "Z") { return "int"; }
-    if (ty == "N") { return "uint"; }
-    if (ty == "R" || ty == "Number") { return "number"; }
-    if (ty == "String") { return "string"; }
-    if (ty == "Bool") { return "boolean"; }
-    if (ty == "Unit") { return "void"; }
-    if (ty == "List") { return "Array"; }
-    return ty;
-}
-function annotation(p, marker): string {
-    if (!eat(p, marker)) { return "Any"; }
-    const ty = readType(p);
-    if (p.checking && !primitive(ty)) {
-        if (find(p.work.ordinary, ty) == false) { error(p, "unknown type " + ty); }
-    }
-    return ty;
-}
-function readType(p): string {
-    if (eat(p, "(")) { return tupleAnnotation(p); }
-    let ty = name(p);
-    if (eat(p, ".")) { ty = ty + "." + name(p); }
-    const variable = find(p.vars, ty);
-    if (variable != false) { return variable.ty; }
-    const raw = ty;
-    ty = canonical(ty);
-    if (ty == "List" && eat(p, "<")) { return "List:" + arrayItem(p); }
-    if (!primitive(ty) || raw == "R") {
-        const def = find(p.defs, raw);
-        if (def != false && def.kind == "recordTemplate") { return recordAnnotation(p, ty, def); }
-        if (!p.checking && def == false && peek(p) == "<") { return recordAnnotation(p, ty, def); }
-        if (def != false && (def.kind == "struct" || def.kind == "enum")) { return def.ty; }
-        if (p.checking && raw != "R") { error(p, "unknown type " + raw); }
-    }
-    return ty;
-}
-function dataValue(ty): boolean {
-    return slice(ty, 0, 1) == "?" || scalarType(ty) || typedList(ty) || enumType(ty) || tupleType(ty) || instanceType(ty);
-}
-function dataType(p, where): string {
-    const ty = readType(p);
-    if (!dataArgument(p, ty)) { error(p, where + " expected a scalar or typed array element, enum, tuple or data record"); }
-    return ty;
-}
-function arrayItem(p): string {
-    const item = dataType(p, "Array");
-    expect(p, ">");
-    return item;
-}
 function checked(p, value, target, where): Expr {
-    if (target == "Any" || value.ty == target) { return value; }
-    if (wideInteger(target) && value.ty == "Z") {
-        if (value.kind == "literal") { return wideLiteral(p, value.offset, value.value, target); }
-        if (value.kind == "unary" && value.value == "-" && value.args[0].kind == "literal") {
-            return wideLiteral(p, value.offset, "-" + value.args[0].value, target);
-        }
+    const unknown = value.ty == "Any" || (value.ty == "List" && value.kind != "array" && typedList(target));
+    if (p.checking && unknown && p.prefix != "std$" && unmarked(p.world, target)) {
+        complain(p, value.offset, where + " expected " + typeName(target)
+            + ", got a value of unknown type. Give it a type where it comes from");
     }
-    if (tupleType(target) && value.kind == "tuple") { return checkTuple(p, value, target, where); }
-    if (target == "List" && typedList(value.ty)) { return value; }
-    if (typedList(target) && value.kind == "array") {
+    if (target == "Any") { return untyped(p, value, where); }
+    if (widens(value.ty, target)) { return value; }
+    if (wideInteger(target) && value.ty == "Z" && matchesNumber(value)) { return wideLiteral(p, value, target); }
+    if (tupleType(target) && tupleType(value.ty)) { return checkedTuple(p, value, target, where); }
+    if (target == "List" && typedList(value.ty)) { return untyped(p, value, where); }
+    if (p.checking && typedList(target) && listed(value.ty) && element(target) == element(value.ty) && holdsData(p.world, element(target), list())) {
+        return preludeCall(p, value.offset, "listSnapshot", list(value));
+    }
+    if ((typedList(target) || listed(target)) && value.kind == "array" && value.ty == "List") {
+        if (listed(target)) { raised(p); }
         const items = list();
         let i = 0;
         while (i < len(value.args)) {
@@ -127,37 +31,76 @@ function checked(p, value, target, where): Expr {
         }
         return Expr(value.offset, "array", target, "", items);
     }
-    if (p.checking && value.ty == "Any" && contains(target, "?")) { error(p, "cannot infer a generic value from Any"); }
-    if (p.checking && value.ty != "Any" && !(typedList(target) && value.ty == "List")
-        && !wideCompatible(value.ty, target) && !(numeric(value.ty) && numeric(target)) && !(textual(value.ty) && textual(target))) {
-        diagnostic(p.path, p.source, value.offset, where + " expected " + typeName(target) + ", got " + typeName(value.ty));
+    if (p.checking && value.ty != "Any" && !converts(value.ty, target)) {
+        let hint = "";
+        if (target == "List" && listed(value.ty)) { hint = ". Write that type instead of Array, which holds values of unknown type"; }
+        complain(p, value.offset, where + " expected " + typeName(target) + ", got " + typeName(value.ty) + hint);
     }
     return Expr(value.offset, "check", target, where, list(value, target));
 }
+// The value of a name whose annotation can be left out.
+function annotated(p, value, ty, where): Expr {
+    if (ty == "Any") { return value; }
+    return checked(p, value, ty, where);
+}
+// A value that goes where nothing says its type. The prelude may do that with
+// any value, because it knows the type again when it takes the value out.
+function untyped(p, value, where): Expr {
+    if (!p.checking || !unmarked(p.world, value.ty)) { return value; }
+    if (p.prefix != "std$") {
+        complain(p, value.offset, where + " has no type, and a value of type " + typeName(value.ty) + " needs one");
+    }
+    return Expr(value.offset, "box", "Any", "", list(value));
+}
+// Every value of one type is also one of the other.
+function widens(from, to): boolean {
+    if (from == to) { return true; }
+    if (to == "Z") { return integral(from); }
+    if (to == "N") { return contains(list("u8", "u16", "u32"), from); }
+    return (to == "R" && from == "f32") || (to == "String" && from == "char");
+}
+// A check while the program runs decides whether the value fits.
+function converts(from, to): boolean {
+    if (typedList(to) && from == "List") { return true; }
+    if (wideInteger(from) || wideInteger(to)) { return wideCompatible(from, to); }
+    return (numeric(from) && numeric(to)) || (textual(from) && textual(to));
+}
+// What two values of different types have in common, or an empty string.
+function commonType(a, b): string {
+    if (a == b) { return a; }
+    if (integral(a) && integral(b)) { return "Z"; }
+    if (textual(a) && textual(b)) { return "String"; }
+    if (wideInteger(a) && integral(b)) { return a; }
+    if (wideInteger(b) && integral(a)) { return b; }
+    if (a == "f32" && integral(b)) { return a; }
+    if (b == "f32" && integral(a)) { return b; }
+    if (numeric(a) && numeric(b)) { return "Number"; }
+    return "";
+}
 function bind(p, id, ty, writable) {
-    if (find(p.locals, id) != false) { error(p, "duplicate binding " + id); }
+    if (taken(p, id)) { error(p, "duplicate binding " + id); }
     push(p.locals, Binding(id, ty, writable));
 }
 function lookup(p, id) {
-    const local = find(p.locals, id);
+    const local = visible(p, id);
     if (local == false) { error(p, "unknown binding " + id); }
     return local;
 }
 
+function bitwise(op): boolean { return contains(list("&", "|", "xor", "<<", ">>"), op); }
 function binary(p, left, op, right): Expr {
+    const own = operatorCall(p, left, op, list(left, right));
+    if (own != false) { return own; }
     if (wideInteger(left.ty) || wideInteger(right.ty)) { return wideBinary(p, left, op, right); }
     if (op == "=" || op == "==" || op == "!=") {
-        let compared = "==";
-        if (op == "!=") { compared = "!="; }
-        if (p.checking && (enumType(left.ty) || enumType(right.ty) || tupleType(left.ty) || tupleType(right.ty)
-            || instanceType(left.ty) || instanceType(right.ty))) {
-            if (left.ty != right.ty) { error(p, "cannot compare " + typeName(left.ty) + " with " + typeName(right.ty)); }
-            return Expr(left.offset, "same", "Bool", compared, list(left, right));
-        }
-        return Expr(left.offset, "binary", "Bool", compared, list(left, right));
+        return equality(p, left, op, right);
     }
     if (op == "&&" || op == "||") {
         return Expr(left.offset, "binary", "Bool", op, list(checked(p, left, "Bool", op), checked(p, right, "Bool", op)));
+    }
+    if (bitwise(op)) {
+        const bits = list(checked(p, left, "Z", op), checked(p, right, "Z", op));
+        return Expr(left.offset, "binary", "Z", op, bits);
     }
     if (op == "+" && (left.ty == "Any" || right.ty == "Any")) {
         return Expr(left.offset, "binary", "Any", op, list(left, right));
@@ -183,10 +126,10 @@ function binary(p, left, op, right): Expr {
 
 function fieldType(p, ty, key, writing): string {
     if (!p.checking || ty == "Any") { return "Any"; }
-    const def = recordDefinition(p, ty);
-    if (def == false || def.kind != "struct") { error(p, ty + " has no fields"); }
-    const field = find(def.params, key);
-    if (field == false) { error(p, "unknown field " + ty + "." + key); }
-    if (writing && !field.writable) { error(p, "read-only field " + ty + "." + key); }
+    const def = find(p.world.types, ty);
+    if (def == false || (def.kind != "record" && def.kind != "struct")) { error(p, typeName(ty) + " has no fields"); }
+    const field = find(def.members, key);
+    if (field == false) { error(p, "unknown field " + typeName(ty) + "." + key); }
+    if (writing && !field.writable) { error(p, "read-only field " + typeName(ty) + "." + key); }
     return field.ty;
 }

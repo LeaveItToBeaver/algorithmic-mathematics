@@ -1,0 +1,18 @@
+module Grid
+import std.Lists
+export Grid, create, inside, at, set, indexAt, fill
+
+// A rectangle of cells, such as a tile map. Row 0 comes first in cells.
+record Grid<T>(width: uint, height: uint, cells: List<T>);
+
+function create<T>(width: uint, height: uint, value: T): Grid<T> {
+    return Grid<T>(width, height, Lists.filled(width * height, value));
+}
+function inside<T>(g: Grid<T>, x: int, y: int): boolean { return x >= 0 && x < g.width && y >= 0 && y < g.height; }
+// The position of a cell in cells.
+function indexAt<T>(g: Grid<T>, x: int, y: int): uint requires(x >= 0 && x < g.width && y >= 0 && y < g.height) {
+    return y * g.width + x;
+}
+function at<T>(g: Grid<T>, x: int, y: int): T { return g.cells[indexAt(g, x, y)]; }
+function set<T>(g: Grid<T>, x: int, y: int, value: T): void { g.cells[indexAt(g, x, y)] = value; }
+function fill<T>(g: Grid<T>, value: T): void { for (let i = 0; i < len(g.cells); i += 1) { g.cells[i] = value; } }

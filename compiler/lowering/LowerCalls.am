@@ -1,0 +1,192 @@
+// Calls. A struct as an argument is one argument for each of its pieces. A
+// function returns the first piece of a struct and leaves the others in
+// slots, where the caller finds them right after the call.
+
+// The pieces of what a call returned.
+function received(l, at, ty, made): Array {
+    const shape = pieces(l, ty);
+    const parts = list();
+    let i = 0;
+    while (i < len(shape)) {
+        const id = fresh(l);
+        let value = made;
+        if (i > 0) { value = Expr(at, "slot", shape[i].ty, text(i), list()); }
+        put(l, Expr(at, "const", shape[i].ty, id, list(value)));
+        push(parts, Expr(at, "var", shape[i].ty, id, list()));
+        i = i + 1;
+    }
+    return parts;
+}
+function firstType(l, ty): string { return pieces(l, ty)[0].ty; }
+function structNamed(l, id): boolean {
+    const def = find(l.world.types, id);
+    return def != false && def.kind == "struct";
+}
+// The pieces of a call that gives a struct or a list of them.
+function lowerCallParts(l, e): Array {
+    if (structNamed(l, e.value)) { return lowerArgs(l, e.args); }
+    if (e.value == "pop" && listed(e.args[0].ty)) { return lowerPop(l, e); }
+    const target = inlined(l, e);
+    if (target != false) { return lowerInline(l, e, target); }
+    const args = lowerArgs(l, e.args);
+    return received(l, e.offset, e.ty, Expr(e.offset, "call", firstType(l, e.ty), plainName(e.value), args));
+}
+// The function whose body can take the place of a call: a few constants and
+// one returned expression, which is what most operators of a vector are.
+function inlined(l, e): Any {
+    if (len(l.inside) >= 6 || contains(l.inside, e.value)) { return false; }
+    const f = find(l.functions, e.value);
+    if (f == false || f.kind != "function" || len(f.pre) > 0 || len(f.post) > 0 || len(f.body) == 0) { return false; }
+    let size = 0;
+    let i = 0;
+    while (i < len(f.body)) {
+        const line = f.body[i];
+        if (i + 1 < len(f.body) && line.kind != "const") { return false; }
+        if (i + 1 == len(f.body) && line.kind != "return") { return false; }
+        size = size + inlineCost(line.args[0]);
+        i = i + 1;
+    }
+    if (size > 160) { return false; }
+    return f;
+}
+function inlineCost(e): int {
+    if (e.ty == "Any" || e.ty == "List") { return 1000; }
+    if (!contains(list("var", "literal", "constant", "call", "field", "at", "host", "binary", "unary", "check", "cases", "wide", "wideOp", "wideNeg", "wideCall"), e.kind)) { return 1000; }
+    if (e.kind == "binary" && contains(list("&&", "||"), e.value)) { return 1000; }
+    if (e.kind == "check") { return 1 + inlineCost(e.args[0]); }
+    let size = 1;
+    let i = 0;
+    while (i < len(e.args)) {
+        size = size + inlineCost(e.args[i]);
+        i = i + 1;
+    }
+    return size;
+}
+function lowerInline(l, e, f): Array {
+    const args = keepAll(l, lowerArgs(l, e.args));
+    const count = len(l.renamed);
+    const names = list();
+    let from = 0;
+    let i = 0;
+    while (i < len(f.params)) {
+        const parts = list();
+        const size = len(pieces(l, f.params[i].ty));
+        let j = 0;
+        while (j < size) {
+            push(parts, args[from + j]);
+            j = j + 1;
+        }
+        from = from + size;
+        push(names, Renamed(f.params[i].name, parts));
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(names)) {
+        push(l.renamed, names[i]);
+        i = i + 1;
+    }
+    push(l.inside, e.value);
+    i = 0;
+    while (i + 1 < len(f.body)) {
+        push(l.renamed, Renamed(f.body[i].value, keepAll(l, lowerParts(l, f.body[i].args[0]))));
+        i = i + 1;
+    }
+    const result = lowerParts(l, f.body[i].args[0]);
+    pop(l.inside);
+    while (len(l.renamed) > count) { pop(l.renamed); }
+    return result;
+}
+// Call a function value: directly if there is only one it can be, or else
+// through a function that picks by its number.
+function lowerInvoke(l, e): Expr {
+    const def = find(l.world.types, e.args[0].ty);
+    const args = lowerArgs(l, e.args);
+    const ty = firstType(l, e.ty);
+    if (len(def.members) == 1 && plainEnum(def) && stable(args[0])) {
+        const rest = list();
+        let i = 1;
+        while (i < len(args)) {
+            push(rest, args[i]);
+            i = i + 1;
+        }
+        return Expr(e.offset, "call", ty, plainName(def.members[0].name), rest);
+    }
+    const id = plainName(def.name) + "$call";
+    if (find(l.extras, id) == false) { push(l.extras, dispatcher(l, def, id, ty)); }
+    return Expr(e.offset, "call", ty, id, args);
+}
+function dispatcher(l, def, id, ty): Fn {
+    const types = typeParts(def.name);
+    const chosenOne = Expr(0, "var", coreType(l, def.name), "f", list());
+    const given = list();
+    let i = 0;
+    while (i + 1 < len(types)) {
+        push(given, Binding("a" + text(i), types[i], false));
+        i = i + 1;
+    }
+    const rest = spread(l, given);
+    const params = list(Binding("f", chosenOne.ty, false));
+    i = 0;
+    while (i < len(rest)) {
+        push(params, rest[i]);
+        i = i + 1;
+    }
+    const message = "no function of type " + typeName(def.name) + " was made";
+    let chain = list(failure(0, message));
+    if (ty != "Unit") { push(chain, Expr(0, "return", ty, "", list(emptyValue(0, ty)))); }
+    i = len(def.members);
+    while (i > 0) {
+        i = i - 1;
+        const member = def.members[i];
+        const held = spread(l, member.fields);
+        const slots = slotNames(held);
+        const args = list();
+        let j = 0;
+        while (j < len(slots)) {
+            push(args, Expr(0, "field", held[j].ty, slots[j], list(chosenOne)));
+            j = j + 1;
+        }
+        j = 1;
+        while (j < len(params)) {
+            push(args, Expr(0, "var", params[j].ty, params[j].name, list()));
+            j = j + 1;
+        }
+        const value = Expr(0, "call", ty, plainName(member.name), args);
+        // The slots of a struct are still those that this call left.
+        let body = list(Expr(0, "return", ty, "", list(value)));
+        if (ty == "Unit") { body = list(Expr(0, "eval", ty, "", list(value))); }
+        if (i == len(def.members) - 1) { chain = body; }
+        else {
+            let tag = chosenOne;
+            if (!plainEnum(def)) { tag = Expr(0, "field", "N", "tag", list(chosenOne)); }
+            chain = list(Expr(0, "if", "Unit", "", list(node2(0, "Bool", "==", tag, numeral(0, i)), body, chain)));
+        }
+    }
+    return Fn(l.path, 0, id, "function", params, ty, list(), list(), chain, list(), "");
+}
+function failure(at, message): Expr {
+    const told = Expr(at, "literal", "String", quote(message), list());
+    return Expr(at, "eval", "Unit", "", list(Expr(at, "call", "Unit", "fail", list(told))));
+}
+// return of a struct: the first piece and then the ones for the slots. No
+// call may come between them, because it could use the slots itself.
+function lowerReturn(l, e) {
+    const value = e.args[0];
+    if (!inPieces(l.world, value.ty)) {
+        put(l, Expr(e.offset, "return", coreType(l, e.ty), "", list(lowerExpr(l, value))));
+        return;
+    }
+    const ty = firstType(l, value.ty);
+    if (value.kind == "invoke") {
+        put(l, Expr(e.offset, "return", ty, "", list(lowerInvoke(l, value))));
+        return;
+    }
+    if (value.kind == "call" && !structNamed(l, value.value) && !(value.value == "pop" && listed(value.args[0].ty)) && inlined(l, value) == false) {
+        const args = lowerArgs(l, value.args);
+        put(l, Expr(e.offset, "return", ty, "", list(Expr(value.offset, "call", ty, plainName(value.value), args))));
+        return;
+    }
+    let parts = lowerParts(l, value);
+    if (!quietAll(parts)) { parts = keepAll(l, parts); }
+    put(l, Expr(e.offset, "return", ty, "", parts));
+}

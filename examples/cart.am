@@ -7,7 +7,7 @@ function subtotal(item: Item): uint
     return item.price * item.quantity;
 }
 
-function total(items: Array): uint {
+function total(items: List<Item>): uint {
     let sum = 0;
     for (const item of items) {
         sum += subtotal(item);

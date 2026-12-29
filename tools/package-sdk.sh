@@ -19,7 +19,7 @@ mkdir "$stage" "$tmp/unpacked" "$tmp/dist"
     cd "$root"
     cp "$sdk"/{am,amc,runtime.elf,runtime.map,LICENSE,VERSION} "$stage/"
     # Keep build outputs, credentials, and untracked local examples out.
-    git ls-files -z -- compiler/compiler.am compiler/frontend compiler/analysis compiler/backend \
+    git ls-files -z -- compiler/compiler.am compiler/frontend compiler/analysis compiler/lowering compiler/backend \
         std examples 'tests/*.am' | xargs -0 -r cp --parents -t "$stage" --
     cmp VERSION "$stage/VERSION"
     diff -qr "$stage/std" "$sdk/std"

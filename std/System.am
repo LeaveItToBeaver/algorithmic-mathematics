@@ -1,0 +1,103 @@
+module System
+import std.Bytes
+export Mode, cText, reason, open, close, receive, send, readAll, writeAll, connect, poll
+
+// Linux system calls that files and the window need. A result below zero is
+// an error code, which reason explains. On Node only files work. The number of
+// a call, its flags and the layout of its memory are those of Linux on x86-64.
+function cText(s: string): Bytes {
+    const b = Bytes.fromText(s);
+    const out = Bytes.make(len(b) + 1);
+    out.copy(0, b);
+    return out;
+}
+function reason(code: int): string {
+    return match (-code) {
+        1 => "not permitted",
+        2 => "no such file or folder",
+        5 => "input or output failed",
+        11 => "nothing to read yet",
+        13 => "no permission",
+        17 => "it exists already",
+        20 => "a part of the path is no folder",
+        21 => "it is a folder",
+        22 => "invalid argument",
+        24 => "too many open files",
+        28 => "no space left",
+        32 => "the other side closed",
+        36 => "the name is too long",
+        38 => "this target has no such system call",
+        39 => "the folder is not empty",
+        104 => "the other side closed",
+        111 => "nobody listens there",
+        else => "system error " + text(-code)
+    };
+}
+
+enum Mode { Read, Write, Create }
+function open(path: string, mode: Mode): int {
+    // 0x80000 keeps the file out of child processes. Create fails if the file
+    // exists, and Write replaces what it holds.
+    const flags = match (mode) { Read => 0x80000, Write => 0x80000 | 1 | 64 | 512, Create => 0x80000 | 1 | 64 | 128 };
+    return sys.call(2, [cText(path), flags, 420]);
+}
+function close(file: int): void { sys.call(3, [file]); }
+// Up to len(into) bytes. None means the end.
+function receive(file: int, into: Bytes): int {
+    let n: int = sys.call(0, [file, into, len(into)]);
+    while (n == -4) { n = sys.call(0, [file, into, len(into)]); }
+    return n;
+}
+function send(file: int, from: Bytes): int {
+    let n: int = sys.call(1, [file, from, len(from)]);
+    while (n == -4) { n = sys.call(1, [file, from, len(from)]); }
+    return n;
+}
+// Everything up to the end, or an error code.
+function readAll(file: int): Result<Bytes, int> {
+    let data = Bytes.make(65536);
+    let used = 0;
+    while (true) {
+        if (used == len(data)) { data = data.grown(used + 1); }
+        const n = receive(file, data.span(used, len(data)));
+        if (n < 0) { return Err(n); }
+        if (n == 0) { return Ok(data.span(0, used)); }
+        used += n;
+    }
+}
+// Zero, or an error code.
+function writeAll(file: int, data: Bytes): int {
+    let done = 0;
+    while (done < len(data)) {
+        const n = send(file, data.span(done, len(data)));
+        if (n < 0) { return n; }
+        done += n;
+    }
+    return 0;
+}
+
+// A connection to a Unix socket. A name that starts with \u{0} has no file.
+function connect(path: string): int {
+    const name = Bytes.fromText(path);
+    if (len(name) > 107) { return -36; }
+    const file: int = sys.call(41, [1, 0x80001, 0]);
+    if (file < 0) { return file; }
+    const address = Bytes.make(110);
+    address.setU16(0, 1);
+    address.copy(2, name);
+    const size = path[0] == "\u{0}" ? 2 + len(name) : 110;
+    const failed: int = sys.call(42, [file, address, size]);
+    if (failed < 0) {
+        close(file);
+        return failed;
+    }
+    return file;
+}
+// Whether a file has something to read, after at most this many milliseconds.
+// Wait without end if that is below zero.
+function poll(file: int, milliseconds: int): boolean {
+    const request = Bytes.make(8);
+    request.setI32(0, file);
+    request.setU16(4, 1);
+    return sys.call(7, [request, 1, milliseconds]) > 0;
+}

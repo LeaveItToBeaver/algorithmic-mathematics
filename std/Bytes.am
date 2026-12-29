@@ -1,0 +1,165 @@
+module Bytes
+export make, of, u8, u16, u32, u64, i8, i16, i32, i64, f32, f64,
+       setU8, setU16, setU32, setU64, setI8, setI16, setI32, setI64, setF32, setF64,
+       u16be, u32be, setU16be, setU32be,
+       span, copyOf, copy, fill, fill32, same, fromText, toText, grown
+
+// A fixed number of bytes that can change. b[i] is one of them, from 0 to 255.
+// Every read and write checks its bounds, and a write that its value fits.
+// Numbers of several bytes start at any index, lowest byte first. Those with
+// be in their name have the highest byte first, as files and networks often do.
+function make(size: uint): Bytes { return sys.newBytes(size); }
+function of(values: Array<int>): Bytes {
+    const b = make(len(values));
+    for (let i = 0; i < len(values); i += 1) { b[i] = values[i]; }
+    return b;
+}
+
+function u8(b: Bytes, at: uint): uint { return sys.load(b, at, 1); }
+function u16(b: Bytes, at: uint): uint { return sys.load(b, at, 2); }
+function u32(b: Bytes, at: uint): uint { return sys.load(b, at, 4); }
+// A value that no int can hold fails.
+function u64(b: Bytes, at: uint): uint { return sys.load(b, at, 8); }
+function i8(b: Bytes, at: uint): int { return sys.load(b, at, 17); }
+function i16(b: Bytes, at: uint): int { return sys.load(b, at, 18); }
+function i32(b: Bytes, at: uint): int { return sys.load(b, at, 20); }
+function i64(b: Bytes, at: uint): int { return sys.load(b, at, 24); }
+// Infinities and NaN are no number and fail.
+function f32(b: Bytes, at: uint): number { return sys.loadReal(b, at, 4); }
+function f64(b: Bytes, at: uint): number { return sys.loadReal(b, at, 8); }
+
+function setU8(b: Bytes, at: uint, value: int): void { sys.store(b, at, 1, value); }
+function setU16(b: Bytes, at: uint, value: int): void { sys.store(b, at, 2, value); }
+function setU32(b: Bytes, at: uint, value: int): void { sys.store(b, at, 4, value); }
+function setU64(b: Bytes, at: uint, value: int): void { sys.store(b, at, 8, value); }
+function setI8(b: Bytes, at: uint, value: int): void { sys.store(b, at, 17, value); }
+function setI16(b: Bytes, at: uint, value: int): void { sys.store(b, at, 18, value); }
+function setI32(b: Bytes, at: uint, value: int): void { sys.store(b, at, 20, value); }
+function setI64(b: Bytes, at: uint, value: int): void { sys.store(b, at, 24, value); }
+// Rounds to the nearest number that 4 bytes can hold.
+function setF32(b: Bytes, at: uint, value: number): void { sys.storeReal(b, at, 4, value); }
+function setF64(b: Bytes, at: uint, value: number): void { sys.storeReal(b, at, 8, value); }
+
+function swapped16(x: int): int { return (x & 255) << 8 | x >> 8; }
+function swapped32(x: int): int { return (x & 255) << 24 | (x & 0xff00) << 8 | x >> 8 & 0xff00 | x >> 24; }
+function u16be(b: Bytes, at: uint): uint { return swapped16(sys.load(b, at, 2)); }
+function u32be(b: Bytes, at: uint): uint { return swapped32(sys.load(b, at, 4)); }
+function setU16be(b: Bytes, at: uint, value: uint): void { sys.store(b, at, 2, swapped16(value)); }
+function setU32be(b: Bytes, at: uint, value: uint): void { sys.store(b, at, 4, swapped32(value)); }
+
+// The bytes from one index up to another, in the same memory. A write to one
+// of the two shows in the other.
+function span(b: Bytes, from: uint, to: uint): Bytes { return sys.span(b, from, to); }
+// The same bytes in memory of their own.
+function copyOf(b: Bytes, from: uint, to: uint): Bytes {
+    const part = span(b, from, to);
+    const out = make(len(part));
+    copy(out, 0, part);
+    return out;
+}
+// Write all of from into b. The two may share memory.
+function copy(b: Bytes, at: uint, from: Bytes): void { sys.copyBytes(b, at, from); }
+// A copy with room for at least size bytes, and at least twice as many.
+function grown(b: Bytes, size: uint): Bytes {
+    const out = make(max(size, 2 * len(b)));
+    copy(out, 0, b);
+    return out;
+}
+function fill(b: Bytes, from: uint, to: uint, value: int): void {
+    for (let i = from; i < to; i += 1) { b[i] = value; }
+}
+// Write count values of 4 bytes, such as pixels.
+function fill32(b: Bytes, at: uint, count: uint, value: int): void {
+    const end = at + 4 * count;
+    for (let i = at; i < end; i += 4) { sys.store(b, i, 4, value); }
+}
+function same(a: Bytes, b: Bytes): boolean {
+    if (len(a) != len(b)) { return false; }
+    let i = 0;
+    while (i + 4 <= len(a)) {
+        if (sys.load(a, i, 4) != sys.load(b, i, 4)) { return false; }
+        i += 4;
+    }
+    while (i < len(a)) {
+        if (a[i] != b[i]) { return false; }
+        i += 1;
+    }
+    return true;
+}
+
+// Text as UTF-8. Text can hold half of a surrogate pair, which has no encoding.
+function fromText(s: string): Bytes {
+    const b = make(encodedSize(s));
+    writeText(b, s);
+    return b;
+}
+function encodedSize(s: string): uint {
+    let size = 0;
+    for (let i = 0; i < len(s); i += 1) {
+        const n = sys.codeUnit(s, i);
+        // Each half of a pair counts for two of its four bytes.
+        size += n < 0x80 ? 1 : n < 0x800 || n >> 11 == 27 ? 2 : 3;
+    }
+    return size;
+}
+function writeText(b: Bytes, s: string): void {
+    let at = 0;
+    let i = 0;
+    while (i < len(s)) {
+        const n = sys.codeUnit(s, i);
+        i += 1;
+        if (n < 0x80) {
+            b[at] = n;
+            at += 1;
+        } else if (n < 0x800) {
+            b[at] = 0xc0 | n >> 6;
+            b[at + 1] = 0x80 | n & 63;
+            at += 2;
+        } else if (n >> 11 != 27) {
+            b[at] = 0xe0 | n >> 12;
+            b[at + 1] = 0x80 | n >> 6 & 63;
+            b[at + 2] = 0x80 | n & 63;
+            at += 3;
+        } else {
+            if (n >= 0xdc00 || i == len(s) || sys.codeUnit(s, i) >> 10 != 55) { fail("half of a surrogate pair in text"); }
+            const all = 0x10000 + (n & 1023) * 1024 + (sys.codeUnit(s, i) & 1023);
+            i += 1;
+            b[at] = 0xf0 | all >> 18;
+            b[at + 1] = 0x80 | all >> 12 & 63;
+            b[at + 2] = 0x80 | all >> 6 & 63;
+            b[at + 3] = 0x80 | all & 63;
+            at += 4;
+        }
+    }
+}
+// The length of the character at an index if its bytes are valid UTF-8, or 0.
+function sizeAt(b: Bytes, at: uint): int {
+    const first = b[at];
+    if (first < 0x80) { return 1; }
+    const size = first < 0xc2 ? 0 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : first < 0xf5 ? 4 : 0;
+    if (size == 0 || at + size > len(b) || b[at + 1] >> 6 != 2) { return 0; }
+    if (size == 2) { return 2; }
+    const second = b[at + 1];
+    if (b[at + 2] >> 6 != 2 || (size == 4 && b[at + 3] >> 6 != 2)) { return 0; }
+    // Too long for its value, half of a surrogate pair, or above the last one.
+    if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0)) { return 0; }
+    if ((first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) { return 0; }
+    return size;
+}
+function codeAt(b: Bytes, at: uint, size: int): uint {
+    if (size == 1) { return b[at]; }
+    if (size == 2) { return (b[at] & 31) << 6 | b[at + 1] & 63; }
+    if (size == 3) { return (b[at] & 15) << 12 | (b[at + 1] & 63) << 6 | b[at + 2] & 63; }
+    return (b[at] & 7) << 18 | (b[at + 1] & 63) << 12 | (b[at + 2] & 63) << 6 | b[at + 3] & 63;
+}
+function toText(b: Bytes): Result<string, string> {
+    let out = "";
+    let at = 0;
+    while (at < len(b)) {
+        const size = sizeAt(b, at);
+        if (size == 0) { return Err("no UTF-8 at byte " + text(at)); }
+        out += sys.character(codeAt(b, at, size));
+        at += size;
+    }
+    return Ok(out);
+}

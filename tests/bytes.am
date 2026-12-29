@@ -1,0 +1,212 @@
+// Bytes, against arithmetic on single bytes. Run on Node and on Linux, where
+// the loops are native code.
+import std.Bytes
+import std.Lists
+import std.Random
+
+record Dice(let seed: int);
+record Held(let data: Bytes, sums: List<int>);
+function roll(d: Dice, sides: int): int {
+    d.seed = Random.next(d.seed);
+    return d.seed % sides;
+}
+// From 0 to 2^bits - 1.
+function rollBits(d: Dice, bits: int): int {
+    let value = 0;
+    for (let i = 0; i < bits; i += 1) { value = value * 2 + (roll(d, 1000) < 500 ? 0 : 1); }
+    return value;
+}
+// The integer that count bytes hold, from their values alone.
+function plain(b: Bytes, at: int, count: int, signed: boolean): int {
+    let value = 0;
+    let scale = 1;
+    for (let i = 0; i < count; i += 1) {
+        let digit: int = b[at + i];
+        if (signed && i == count - 1 && digit > 127) { digit -= 256; }
+        value += digit * scale;
+        if (i < count - 1) { scale *= 256; }
+    }
+    return value;
+}
+
+test integers {
+    const d = Dice(7);
+    const b = Bytes.make(40);
+    for (let round = 0; round < 3000; round += 1) {
+        const at = roll(d, 33);
+        const n = rollBits(d, 53);
+        b.setU8(at, n & 255);
+        assert(b.u8(at) == (n & 255) && b[at] == (n & 255));
+        b.setU16(at, n & 0xffff);
+        assert(b.u16(at) == (n & 0xffff) && plain(b, at, 2, false) == (n & 0xffff));
+        b.setU32(at, n & 0xffffffff);
+        assert(b.u32(at) == (n & 0xffffffff) && plain(b, at, 4, false) == (n & 0xffffffff));
+        b.setU64(at, n);
+        assert(b.u64(at) == n && b.i64(at) == n);
+        b.setI8(at, (n & 255) - 128);
+        assert(b.i8(at) == (n & 255) - 128 && plain(b, at, 1, true) == b.i8(at));
+        b.setI16(at, (n & 0xffff) - 0x8000);
+        assert(b.i16(at) == (n & 0xffff) - 0x8000 && plain(b, at, 2, true) == b.i16(at));
+        b.setI32(at, (n & 0xffffffff) - 0x80000000);
+        assert(b.i32(at) == (n & 0xffffffff) - 0x80000000 && plain(b, at, 4, true) == b.i32(at));
+        b.setI64(at, -n);
+        assert(b.i64(at) == -n);
+        b.setU16be(at, n & 0xffff);
+        assert(b.u16be(at) == (n & 0xffff) && b[at] * 256 + b[at + 1] == (n & 0xffff));
+        b.setU32be(at, n & 0xffffffff);
+        assert(b.u32be(at) == (n & 0xffffffff) && b.u16be(at) * 65536 + b.u16be(at + 2) == (n & 0xffffffff));
+    }
+}
+test limitsOfIntegers {
+    const b = Bytes.make(8);
+    b.setI64(0, 9007199254740991);
+    assert(b.i64(0) == 9007199254740991 && b.u64(0) == 9007199254740991);
+    b.setI64(0, -9007199254740991);
+    assert(b.i64(0) == -9007199254740991 && b.u32(0) == 1);
+    b.setI32(0, -1);
+    assert(b.u32(0) == 4294967295 && b.i16(2) == -1 && b.u8(3) == 255);
+    b.setI8(0, -128);
+    assert(b[0] == 128);
+    // Zero has no sign here.
+    b.setI32(0, -0);
+    assert(1 / (b.i32(0) + 1) == 1 && b.u32(0) == 0);
+}
+test numbers {
+    const d = Dice(11);
+    const b = Bytes.make(24);
+    for (let round = 0; round < 2000; round += 1) {
+        const at = roll(d, 17);
+        const x = (rollBits(d, 40) - 549755813888) / (1 + roll(d, 1000));
+        b.setF64(at, x);
+        assert(b.f64(at) == x);
+        b.setF32(at, x);
+        const near = b.f32(at);
+        assert(abs(near - x) <= abs(x) / 16777216);
+        b.setF32(at, near);
+        assert(b.f32(at) == near);
+    }
+    b.setF64(0, 1);
+    assert(b.u32(0) == 0 && b.u32(4) == 0x3ff00000);
+    b.setF32(1, -2.5);
+    assert(b.u32(1) == 0xc0200000);
+}
+test memory {
+    const d = Dice(3);
+    for (let round = 0; round < 300; round += 1) {
+        const size = roll(d, 60);
+        const b = Bytes.make(size);
+        const copy = List<int>();
+        for (let i = 0; i < size; i += 1) { b[i] = roll(d, 256); push(copy, b[i]); }
+        // Two parts of one memory, which can overlap.
+        const from = roll(d, size + 1);
+        const to = from + roll(d, size - from + 1);
+        const at = roll(d, size - (to - from) + 1);
+        b.copy(at, b.span(from, to));
+        const old = copy.slice(from, to);
+        for (let i = 0; i < len(old); i += 1) { copy[at + i] = old[i]; }
+        for (let i = 0; i < size; i += 1) { assert(b[i] == copy[i]); }
+        const apart = b.copyOf(from, to);
+        assert(apart.same(b.span(from, to)));
+        if (to > from) {
+            const shared = b.span(from, to);
+            shared[0] = 255 - shared[0];
+            assert(b[from] == shared[0] && !apart.same(shared));
+            shared.fill(0, len(shared), 9);
+            assert(b[to - 1] == 9 && b[from] == 9);
+        }
+    }
+    const pixels = Bytes.make(20);
+    pixels.fill32(4, 3, 0x11223344);
+    assert(pixels.u32(0) == 0 && pixels.u32(4) == 0x11223344 && pixels[12] == 0x44 && pixels.u32(16) == 0);
+    assert(len(pixels.grown(21)) == 40 && len(pixels.grown(90)) == 90 && len(Bytes.make(0)) == 0);
+}
+test places {
+    const h = Held(Bytes.of([1, 2, 3]), [0]);
+    h.data[1] += 40;
+    h.data[h.data[0] + 1] = 9;
+    h.data[0] <<= 3;
+    let sum = 0;
+    for (const x of h.data) { sum += x; }
+    assert(sum == 8 + 42 + 9);
+    h.data = Bytes.of([5]);
+    h.data[0] -= 5;
+    assert(h.data[0] == 0 && h.data.len() == 1);
+}
+test utf8 {
+    const samples = ["", "plain", "a\u{e9}\u{7ff}\u{800}\u{20AC}\u{ffff}", "\u{10000}😀\u{10FFFF}x", "\u{0}\u{7f}\u{80}"];
+    const sizes = [0, 5, 14, 13, 4];
+    for (let i = 0; i < len(samples); i += 1) {
+        const b = Bytes.fromText(samples[i]);
+        assert(len(b) == sizes[i]);
+        match (b.toText()) {
+            Ok(s) { assert(s == samples[i]); }
+            Err(why) { fail(why); }
+        }
+    }
+    const bad = [[128], [192, 128], [193, 191], [224, 159, 128], [237, 160, 128], [240, 143, 128, 128],
+        [244, 144, 128, 128], [245, 128, 128, 128], [226, 130], [226, 130, 65], [65, 255], [240, 159, 152]];
+    for (const bytes of bad) {
+        match (Bytes.of(bytes).toText()) {
+            Ok(s) { fail("accepted " + encode(bytes)); }
+            Err(why) { assert(contains(why, "no UTF-8 at byte")); }
+        }
+    }
+}
+
+// Loops on both paths: one that calls an untyped function is not native.
+function plainly(x) { return x; }
+function checksum(b: Bytes, rounds: int): int {
+    let a = 1;
+    let c = 0;
+    for (let k = 0; k < rounds; k += 1) {
+        for (let i = 0; i < len(b); i += 1) {
+            a = (a + b[i]) % 65521;
+            c = (c + a) % 65521;
+        }
+    }
+    return c * 65536 + a;
+}
+function checksumSlowly(b: Bytes, rounds: int): int {
+    let a = 1;
+    let c = 0;
+    for (let k = 0; k < rounds; k += 1) {
+        for (const x of b) {
+            a = (a + x + plainly(0)) % 65521;
+            c = (c + a) % 65521;
+        }
+    }
+    return c * 65536 + a;
+}
+function mixed(b: Bytes, count: int): number {
+    let total = 0.0;
+    for (let i = 0; i < count; i += 1) {
+        const at = i * 7 % (len(b) - 8);
+        b.setI32(at, i * 65537 - 2000000);
+        b.setU16(at + 2, b.u16(at) xor i & 0xffff);
+        b.setF32(at + 4, b.i32(at) / 3);
+        total += b.f32(at + 4) + b.i16(at + 1) - b.i8(at + 7);
+        if (i % 5 == 0) { b.setF64(at, total); total = b.f64(at) / 2; }
+    }
+    return total;
+}
+function mixedSlowly(b: Bytes, count: int): number {
+    let total = 0.0;
+    for (let i = 0; i < count; i += 1) {
+        const at: uint = plainly(i * 7 % (len(b) - 8));
+        b.setI32(at, i * 65537 - 2000000);
+        b.setU16(at + 2, b.u16(at) xor i & 0xffff);
+        b.setF32(at + 4, b.i32(at) / 3);
+        total += b.f32(at + 4) + b.i16(at + 1) - b.i8(at + 7);
+        if (i % 5 == 0) { b.setF64(at, total); total = b.f64(at) / 2; }
+    }
+    return total;
+}
+test nativeLoops {
+    const d = Dice(5);
+    const b = Bytes.make(301);
+    for (let i = 0; i < len(b); i += 1) { b[i] = roll(d, 256); }
+    assert(checksum(b, 4) == checksumSlowly(b, 4));
+    const c = b.copyOf(0, len(b));
+    assert(mixed(b, 5000) == mixedSlowly(c, 5000));
+    assert(b.same(c));
+}

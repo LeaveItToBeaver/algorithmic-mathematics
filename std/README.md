@@ -52,6 +52,23 @@ The older `tryInt`, `tryNumber`, `tryRead`, `tryCreate` and `tryTop` record APIs
 | [Process](Process.am) | `run(file, args)` inherits standard streams and returns `{started, ok, status, error}`. `capture(file, args)` discards stdin and stderr and returns `{ok, status, output, error}` with at most 4 MiB of UTF-8 stdout. Both wait for completion and require an explicit path containing `/`. No shell or PATH lookup. Status −1 denotes launch or capture failure. A signal maps to 128 plus its number on Linux. Choose trusted executables. Bound their run time separately. |
 | [Http](Http.am) | Optional `get(url)` uses `/usr/bin/curl`. `getWith(curlPath, url)` selects another installation. Returns `{ok, status, body, error}` for a UTF-8 HTTP or HTTPS GET. Status 0 means a transport or adapter error. Only 2xx is successful. No automatic redirects. Limit 15 seconds and 4,194,300 body bytes. URL arguments can appear in process listings. Avoid secrets and untrusted destinations. |
 
+## Mathematics
+
+Import [Math](Math.am) and [Bits](Bits.am). Math uses only `+ - * /` and `sqrt`, which every processor rounds the same way, so a program gets the same bits on every backend and a recorded game replays exactly. Results were compared with 60-digit references. `sin`, `cos`, `exp`, `log`, `asin`, `acos`, `atan`, `cbrt` and `pow` stay within 1 unit in the last place, the others within 2.5.
+
+| Module | Calls and behavior |
+| --- | --- |
+| Math | `PI`, `TAU`, `E`, `SQRT2`, `LN2`, `LN10`, `EPSILON`, `LARGEST` and `SMALLEST` |
+| Math | `sin`, `cos`, `tan` take radians of any size. `asin(x)` and `acos(x)` require −1 to 1. `atan(x)`. `atan2(y, x)` is the angle of a point, from −π to π and 0 for the origin. `sinh`, `cosh`, `tanh` |
+| Math | `exp(x)`, `log(x)`, `log2(x)` and `log10(x)` require a positive x. The last two are exact for powers of 2 and 10. `pow(x, y)` requires a positive x unless y is whole, and keeps whole powers up to 64 exact when the result fits. `cbrt(x)`, `hypot(x, y)`, `scale(x, k)` is x · 2^k |
+| Math | `round(x)` sends halves away from zero. `trunc`, `ceil`, `fract`, `sign`. `wrap(x, size)` moves x into 0 to size. `floor`, `abs`, `min`, `max` and `sqrt` are builtins |
+| Math | `clamp(x, low, high)`, `lerp(a, b, t)`, `inverseLerp(a, b, x)`, `remap(x, a, b, c, d)`, `smoothstep(a, b, x)`, `approach(x, target, step)`, `near(a, b, tolerance)`, `degrees`, `radians`, `turn(a, b)` for the shortest way between two angles, `gcd(a, b)` |
+| Bits | `multiply(a, b)`, `add(a, b)`, `rotateLeft(x, n)` and `rotateRight(x, n)` wrap at 32 bits |
+| Bits | `count(x)`, `trailingZeros(x)`, `width(x)`, `isPower(x)`, `nextPower(x)` for nonnegative ints up to 53 bits |
+| Bits | `mix(x)` scrambles 32 bits. `hash(seed, x)` adds an int to a running hash. Neither is safe for passwords |
+
+A number is always finite. A result outside the range, such as `Math.exp(710)`, fails.
+
 ## Strings, dates and numbers
 
 | Module | Calls and behavior |
@@ -67,15 +84,62 @@ The older `tryInt`, `tryNumber`, `tryRead`, `tryCreate` and `tryTop` record APIs
 
 Use literals, starting `^`, ending `$`, dot (one scalar except CR/LF), `*`, `+`, `?`, bracket sets, negation and ASCII ranges. Use `\\d`, `\\w`, `\\s` in AMLang string literals for ASCII digits, word characters or whitespace. Escaped metacharacters and `\\n`, `\\r`, `\\t` are supported. There are no groups, alternation, backreferences, counted repetitions or lookarounds. The matcher keeps two rows of reachable positions. Limits in UTF-16 units are 262,144 per input, 1,024 per pattern and 2,000,000 for the length product.
 
-## Geometry and color
+## Lists, tables and queues
 
-`import std.Geometry as G` provides immutable `G.Vec2(x, y)`, `G.Vec3(x, y, z)` and `G.Rect(left, top, right, bottom)` records. Components round to finite `f32` values at construction. `G.add2` and `G.add3` return new vectors. `G.dot2` and `G.dot3` return `f64`. `G.containsPoint(rect, point)` accepts a `Vec2` and includes the left and top edges, excluding the right and bottom. Empty or reversed bounds contain no points.
+These work for any type of element, on both targets. In a file with the import, call them as methods: `xs.sortBy(x => x.speed)`. `None` stands for nothing found.
+
+| Module | Calls and behavior |
+| --- | --- |
+| [Lists](Lists.am) | `filled(count, value)`, `copy(xs)`, `equal(a, b)`, `map(xs, f)`, `filter(xs, test)`, `fold(xs, start, step)`, `toSorted(xs, before)` make something new. |
+| Lists | `insert(xs, i, x)`, `remove(xs, i)`, `swapRemove(xs, i)`, `swap(xs, i, j)`, `reverse(xs)`, `extend(xs, more)`, `truncate(xs, size)`, `clear(xs)`, `sort(xs, before)` and `sortBy(xs, key)` change `xs`. Sorting keeps the order of equal elements and takes about n log n comparisons. `swapRemove` puts the last element into the gap, so it is as fast for a long list as for a short one. |
+| Lists | `first(xs)`, `last(xs)`, `find(xs, test)`, `least(xs, key)` and `greatest(xs, key)` return an `Option`. `indexOf(xs, x)` and `findIndex(xs, test)` return −1 for nothing. `any`, `all`, `count(xs, test)`. `insertionPoint(xs, x, before)` searches a sorted list by halves. |
+| [HashMap](HashMap.am) | `create<K, V>()`, `set(m, key, value)`, `get(m, key)`, `getOr(m, key, other)`, `has`, `remove`, `size`, `clear`. A key is a scalar, text, or a struct or enum made of those. `m.keys` and `m.values` are lists in the order of insertion, except that `remove` moves the last entry into the gap. So a loop over them is fast and visits entries in the same order in every run. `indexOf(m, key)` is the position in both. |
+| [HashSet](HashSet.am) | `create<T>()`, `from(xs)`, `add(s, x)` and `remove(s, x)`, which report a change, `has`, `size`, `clear`, `items(s)` |
+| [Queue](Queue.am) | `create<T>()`, `add(q, x)`, `take(q)`, `addFirst`, `takeLast`, `first`, `last`, `at(q, i)`, `size`, `clear`. Both ends are fast. Taking from an empty queue fails. |
+| [Heap](Heap.am) | `create(before)`, `add(h, x)`, `take(h)`, `first(h)`, `size`, `clear`. Always gives the element that comes before all others. |
+| [Pool](Pool.am) | `create<T>()`, `add(p, x)` returns a `Handle`, `remove(p, h)`, `alive(p, h)`, `get(p, h)`, `at(p, h)`, `handleAt(p, i)`, `size`, `clear`. For things that come and go. A handle to something removed stays dead, also after its place is used again. `p.items` has no gaps. Change an item with `p.items[p.at(h)].hp -= 1`. |
+| [Grid](Grid.am) | `create(width, height, value)`, `at(g, x, y)`, `set(g, x, y, value)`, `inside(g, x, y)`, `indexAt(g, x, y)`, `fill(g, value)`, `g.cells` row by row |
+
+`Option<T>` is in [Prelude.am](Prelude.am), which every program has without an import. The other functions there are for the compiler.
+
+## Vectors and geometry
+
+Each module has one struct of the same name. Write `import std.Vec2` and `use Vec2.Vec2`, then `(a + b * 0.5).length()`. All of them are plain numbers after compiling.
+
+| Module | Calls and behavior |
+| --- | --- |
+| [Vec2](Vec2.am) and [Vec3](Vec3.am) | `+`, `-`, `* number`, `/ number`, `dot`, `cross`, `length`, `lengthSquared`, `distance`, `distanceSquared`, `normalized`, `limited(a, size)`, `lerp(a, b, t)`, `project(a, b)`, `reflect(a, normal)`, `times`, `least`, `greatest`, `near(a, b, tolerance)`, `of(k)`. Constants `ZERO` and `ONE`, `RIGHT` and `UP` in two dimensions, `X`, `Y` and `Z` in three. |
+| Vec2 | `rotated(a, angle)`, `angle(a)`, `fromAngle(angle)`, `perpendicular(a)`, `floored(a)` |
+| [Vec4](Vec4.am) | `+`, `-`, `*`, `of(v, w)`, `xyz(a)`, `dot`, `lerp`, `near` |
+| [Quat](Quat.am) | Rotations. `around(axis, angle)`, `euler(yaw, pitch, roll)`, `rotate(q, v)`, `a * b` turns by b first, `conjugate`, `normalized`, `slerp(a, b, t)`, `IDENTITY` |
+| [Mat4](Mat4.am) | `translation`, `scaling`, `rotation`, `compose(position, turn, scale)`, `a * b` does b first, `point(m, p)`, `direction(m, d)`, `apply(m, v)`, `transposed`, `inverse`, which is `None` for a flat matrix, `lookAt(eye, target, up)`, `perspective(fov, aspect, close, far)`, `orthographic`. y is up, the camera looks along −z and depth goes from 0 to 1. |
+| [Rect](Rect.am) | `Rect(x, y, width, height)`, `between(a, b)`, `around(center, w, h)`, `holds(r, p)`, `overlaps(a, b)`, `intersection`, `union`, `moved`, `grown`, `center`, `right`, `bottom`, `area` |
+
+### Geometry and color
+
+`import std.Geometry as G` provides immutable `G.Vec2(x, y)`, `G.Vec3(x, y, z)` and `G.Rect(left, top, right, bottom)` records for data in binary32. Components round to finite `f32` values at construction. `G.add2` and `G.add3` return new vectors. `G.dot2` and `G.dot3` return `f64`. `G.containsPoint(rect, point)` accepts a `Vec2` and includes the left and top edges, excluding the right and bottom. Empty or reversed bounds contain no points. For calculations use the modules above. They are values, have operators and keep the precision of `number`.
 
 `import std.Color` provides `Color.Rgba(r, g, b, a)` with four checked `u8` channels. `Color.pack(pixel)` returns a `u32` with red in the highest byte and alpha in the lowest. `Color.unpack(word)` reverses this operation. For example, `Color.pack(Color.Rgba(18, 52, 86, 120))` yields `305419896`. See the [palette example](../examples/palette.am).
 
+## Bytes and files
+
+`Bytes` is a fixed amount of memory for files, pixels, sound and network messages. It is a type of its own that needs no import. `import std.Bytes` brings what follows.
+
+| Module | Calls and behavior |
+| --- | --- |
+| [Bytes](Bytes.am) | `make(size)` gives zeros, `of([1, 255])` the given bytes. `b[i]` reads a byte, `b[i] = value` and `b[i] += 1` write one from 0 to 255, `len(b)` is the size and `for (const x of b)` visits every byte. |
+| Bytes | `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `f32` and `f64`, as in `b.u32(at)`, read a number at any index, lowest byte first. `setU8` to `setF64`, as in `b.setU32(at, value)`, write one. `u16be`, `u32be`, `setU16be` and `setU32be` have the highest byte first. Every call checks the bounds and that the value fits. `u64` and `i64` give an `int` and fail for a number outside its range. |
+| Bytes | `span(b, from, to)` is a view of the same memory. `copyOf(b, from, to)`, `copy(b, at, from)`, `grown(b, size)`, `fill(b, from, to, value)`, `fill32(b, at, count, value)` and `same(a, b)` do what their names say. |
+| Bytes | `fromText(s)` encodes UTF-8. `toText(b)` returns a `Result` and refuses bytes that are no UTF-8. |
+| [Fs](Fs.am) | `openBytes(path)` and `writeBytes(path, data)`, `writeText(path, text)`, `rename(from, to)`, `remove(path)`, `makeFolder(path)`, `removeFolder(path)`. All return a `Result` with a reason such as `cannot open x: no such file or folder`. Writing replaces a file only once the new content is complete. |
+| [System](System.am) | Linux system calls for programs that need more than files: `open`, `close`, `receive`, `send`, `readAll`, `writeAll`, `connect(path)` to a Unix socket and `poll(file, milliseconds)`. A result below zero is an error code and `reason(code)` explains it. On Node only the calls for files work. |
+
+Reads and writes of `Bytes` run in native loops on Linux.
+
+
 ## Collections and algorithms
 
-Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. Typed arrays can nest, as in `Array<Array<int>>`. Generic lookups and slices accept [data records](../docs/compiler.md#records-in-collections), including `Array<Body>`. Snapshot slots are immutable. A body with `let` scalar fields retains its identity and shares updates.
+Integer and string builders, string maps and string sets are mutable handles. Aliases share edits. Conversion to a typed array creates an immutable snapshot. Later writes leave that snapshot unchanged. Typed arrays can nest, as in `Array<Array<int>>`, and hold any [data](../docs/compiler.md#data-in-arrays), such as `Array<Body>`. A body with `let` scalar fields keeps its identity and shares updates. Use a [`List<T>`](../docs/compiler.md#lists) for anything else and for whatever changes.
 
 | Module | Calls and behavior |
 | --- | --- |
@@ -83,7 +147,8 @@ Integer and string builders, string maps and string sets are mutable handles. Al
 | [Arrays](Arrays.am) | `strings()`, `appendString(b, s)`, `toStrings(b)` and the corresponding `ints()`, `appendInt(b, n)`, `toInts(b)`. `intAt(b, i)` and `setInt(b, i, n)` check the existing bounds. `range(start, end)` counts up, excluding the end. `reversed(items)` returns reversed integers. `slice(xs, start, end)` preserves typed snapshots. |
 | Arrays | `filled(count, value)` creates an `IntBuffer` with that many copies of a checked integer. `len(b)`, `b[i]`, `b[i] = value` and compound updates like `b[i] += delta` work on buffer variables and on read-only buffer fields of a variable, such as `bodies.x[i] = 0`. A `let` field must be bound to a local first. Indexed writes require an existing slot. `swap(b, i, j)` exchanges two elements. It checks both indices before either write and moves the stored values unchanged, including negative zero. |
 | Arrays | `chunks(values, width)` splits an integer snapshot into consecutive rows of that width, such as `Array<Array<int>>` pairs. The width must be positive and divide the length. Each row is its own immutable snapshot. |
-| [Map](Map.am) | `create()`, `set(m, key, value)`, `get(m, key, fallback)`, `has(m, key)`, `size(m)`, `remove(m, key)` and `keys(m)`. Keys and values are strings. Empty values remain distinct from missing keys. Keys are sorted by UTF-16 code units. |
+| [Map](Map.am) | For text only. [HashMap](HashMap.am) takes any key and keeps the order of insertion. |
+| Map | `create()`, `set(m, key, value)`, `get(m, key, fallback)`, `has(m, key)`, `size(m)`, `remove(m, key)` and `keys(m)`. Keys and values are strings. Empty values remain distinct from missing keys. Keys are sorted by UTF-16 code units. |
 | [Set](Set.am) | `create()`, `add(s, value)`, `remove(s, value)`, `size(s)`, `has(s, value)` and `values(s)`. Add and remove report a change. `unique(items)` returns sorted unique strings. |
 | [Stats](Stats.am) and [Search](Search.am) | `Stats.sum(xs)`, `Stats.maximum(xs)`, `Stats.countEqual(xs, n)` and `Search.indexOf(xs, n)` accept integer snapshots. Maximum needs a nonempty array. Search returns the first index or −1. |
 | [Ranking](Ranking.am) | `position(scores, item)` gives the zero-based rank of a valid index. `top(scores, count)` returns the best original indices, highest score first, with stable input order on ties. Count must be between zero and the array length. `tryTop` returns `{ok, indices, error}` for callers that want to recover from an invalid count. |

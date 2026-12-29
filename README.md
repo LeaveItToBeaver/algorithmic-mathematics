@@ -21,9 +21,9 @@ Current development version **[0.4.0-dev](VERSION)**
 node examples/leaderboard.cjs ./ranking.cjs 2 < examples/feed.ndjson
 ```
 
-The [frames example](examples/frames.am) reads `Array<Frame<Event>>`, matches movement and sample payloads, and prints `{"x":5.5,"y":1.25}`. [Records in collections](docs/compiler.md#records-in-collections) work with ordinary generic functions, `Option` and `Result`. For a retained window of input, see [buffer transfers and slices](std/README.md#buffer-transfers-and-slices).
+The [frames example](examples/frames.am) reads `Array<Frame<Event>>`, matches movement and sample payloads, and prints `{"x":5.5,"y":1.25}`. [Data in arrays](docs/compiler.md#data-in-arrays) works with ordinary generic functions, `Option` and `Result`. For a retained window of input, see [buffer transfers and slices](std/README.md#buffer-transfers-and-slices).
 
-[Replay game input](examples/replay.am) with `Array<(u64, Action)>`. The program prints `tick 9007199254740994 Wait` followed by `[1,1]`. The `verify` command [checks the midpoint](docs/adaptive.md#checking-wide-integers) on 21 valid tick pairs. See [enums and tuples](docs/compiler.md#enums-and-tuples), [generic functions](docs/compiler.md#generic-functions) and [64-bit arithmetic](docs/compiler.md#exact-64-bit-integers).
+[Replay game input](examples/replay.am) with `Array<(u64, Action)>`. The program prints `tick 9007199254740994 Wait` followed by `[1,1]`. The `verify` command [checks the midpoint](docs/adaptive.md#checking-wide-integers) on 21 valid tick pairs. See [enums](docs/compiler.md#enums-and-match), [tuples](docs/compiler.md#tuples), [generic functions](docs/compiler.md#generic-functions-and-types) and [64-bit arithmetic](docs/compiler.md#exact-64-bit-integers).
 
 [Render a terminal palette](examples/palette.am) with checked byte values, Unicode characters and `Option<char>`. The example prints `░▒▓██▓▒░`. See [numeric types](docs/compiler.md#types-and-safety-boundaries) and [geometry and color](std/README.md#geometry-and-color) for more examples.
 

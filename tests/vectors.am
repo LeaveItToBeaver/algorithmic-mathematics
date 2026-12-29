@@ -1,0 +1,130 @@
+// Vectors, rotations and matrices against identities that hold for all of
+// them, with random values. Run on Node and on Linux.
+import std.Lists
+import std.Mat4
+import std.Math
+import std.Quat
+import std.Random
+import std.Rect
+import std.Vec2
+import std.Vec3
+import std.Vec4
+use Mat4.Mat4
+use Quat.Quat
+use Rect.Rect
+use Vec2.Vec2
+use Vec3.Vec3
+use Vec4.Vec4
+
+record Dice(let seed: int);
+function roll(d: Dice): number {
+    d.seed = Random.next(d.seed);
+    return d.seed % 2000 / 100 - 10;
+}
+function any2(d: Dice): Vec2 { return Vec2(roll(d), roll(d)); }
+function any3(d: Dice): Vec3 { return Vec3(roll(d), roll(d), roll(d)); }
+function turn(d: Dice): Quat { return Quat.around(any3(d).normalized(), roll(d)); }
+
+test plane {
+    assert(Vec2(3, 4).length() == 5 && Vec2(3, 4).distance(Vec2(0, 0)) == 5 && Vec2(1, 2) * 2 == Vec2(2, 4) && 2 * Vec2(1, 2) == Vec2(2, 4));
+    assert(-Vec2(1, -2) == Vec2(-1, 2) && Vec2(1, 2) / 2 == Vec2(0.5, 1) && Vec2.ZERO.normalized() == Vec2.ZERO);
+    assert(Vec2(3, 4).limited(1).near(Vec2(0.6, 0.8), 1e-15) && Vec2(0.3, 0.4).limited(1) == Vec2(0.3, 0.4));
+    assert(Vec2(1, -1).reflect(Vec2.UP) == Vec2(1, 1) && Vec2(3, 4).project(Vec2(2, 0)) == Vec2(3, 0) && Vec2(1.5, -1.5).floored() == Vec2(1, -2));
+    assert(Vec2.of(2).times(Vec2(3, 4)) == Vec2(6, 8) && Vec2(1, 5).least(Vec2(2, 4)) == Vec2(1, 4) && Vec2(1, 5).greatest(Vec2(2, 4)) == Vec2(2, 5));
+    const d = Dice(1);
+    for (let i = 0; i < 200; i += 1) {
+        const a = any2(d);
+        const b = any2(d);
+        const by = roll(d);
+        assert(abs(a.rotated(by).length() - a.length()) < 1e-12 && abs(a.rotated(by).cross(b.rotated(by)) - a.cross(b)) < 1e-11);
+        assert(a.rotated(Math.PI / 2).near(a.perpendicular(), 1e-14) && a.dot(a.perpendicular()) == 0);
+        assert((Vec2.fromAngle(a.angle()) * a.length()).near(a, 1e-14) && a.lerp(b, 0) == a && a.lerp(b, 1).near(b, 1e-14));
+        assert(abs(a.dot(b) * a.dot(b) + a.cross(b) * a.cross(b) - a.lengthSquared() * b.lengthSquared()) < 1e-8);
+    }
+}
+test space {
+    assert(Vec3.X.cross(Vec3.Y) == Vec3.Z && Vec3(2, 3, 6).length() == 7 && Vec3.ONE.dot(Vec3(1, 2, 3)) == 6);
+    const d = Dice(2);
+    for (let i = 0; i < 200; i += 1) {
+        const a = any3(d);
+        const b = any3(d);
+        const c = a.cross(b);
+        assert(abs(c.dot(a)) < 1e-10 && abs(c.dot(b)) < 1e-10 && (c + b.cross(a)).near(Vec3.ZERO, 0));
+        assert(abs(a.normalized().length() - 1) < 1e-15 && a.distance(b) == (a - b).length() && a.limited(3).length() <= 3.000000001);
+        assert((a - a.project(b)).dot(b) < 1e-10 && a.reflect(b.normalized()).reflect(b.normalized()).near(a, 1e-13));
+    }
+}
+test rotations {
+    assert(Quat.around(Vec3.Z, Math.PI / 2).rotate(Vec3.X).near(Vec3.Y, 1e-15) && Quat.IDENTITY.rotate(Vec3(1, 2, 3)) == Vec3(1, 2, 3));
+    assert(Quat.euler(Math.PI / 2, 0, 0).rotate(-Vec3.Z).near(-Vec3.X, 1e-15) && Quat.euler(0, Math.PI / 2, 0).rotate(-Vec3.Z).near(Vec3.Y, 1e-15));
+    const d = Dice(3);
+    for (let i = 0; i < 200; i += 1) {
+        const p = turn(d);
+        const q = turn(d);
+        const v = any3(d);
+        assert((p * q).rotate(v).near(p.rotate(q.rotate(v)), 1e-12) && q.conjugate().rotate(q.rotate(v)).near(v, 1e-13));
+        assert(abs(q.rotate(v).length() - v.length()) < 1e-13 && p.slerp(q, 0).near(p, 1e-15) && p.slerp(q, 1).near(q, 1e-15));
+        // Half way is as far from both ends.
+        const half = p.slerp(q, 0.5);
+        assert(abs(abs(half.dot(p)) - abs(half.dot(q))) < 1e-14 && abs(half.dot(half) - 1) < 1e-14);
+        const near = p.slerp(q, 1e-5);
+        assert(near.near(p, 1e-9) && !near.near(p, 0) || p.near(q, 1e-9));
+    }
+}
+test matrices {
+    assert(Mat4.IDENTITY * Mat4.IDENTITY == Mat4.IDENTITY && Mat4.translation(Vec3(1, 2, 3)).point(Vec3.ONE) == Vec3(2, 3, 4));
+    assert(Mat4.translation(Vec3(1, 2, 3)).direction(Vec3.ONE) == Vec3.ONE && Mat4.scaling(Vec3(1, 2, 3)).point(Vec3.ONE) == Vec3(1, 2, 3));
+    assert(Mat4.inverse(Mat4.scaling(Vec3(1, 0, 1))) == Option.None);
+    const d = Dice(4);
+    for (let i = 0; i < 200; i += 1) {
+        const at = any3(d);
+        const q = turn(d);
+        const size = Vec3(abs(roll(d)) + 1, abs(roll(d)) + 1, abs(roll(d)) + 1);
+        const m = Mat4.compose(at, q, size);
+        const v = any3(d);
+        assert(m.point(v).near(q.rotate(v.times(size)) + at, 1e-11));
+        assert((Mat4.translation(at) * Mat4.rotation(q) * Mat4.scaling(size)).near(m, 1e-13));
+        const other = Mat4.compose(any3(d), turn(d), Vec3.ONE);
+        assert((m * other).point(v).near(m.point(other.point(v)), 1e-10) && (m * other).transposed().near(other.transposed() * m.transposed(), 1e-12));
+        match (Mat4.inverse(m * other)) {
+            Some(back) { assert((back * (m * other)).near(Mat4.IDENTITY, 1e-10)); }
+            None { assert(false); }
+        }
+    }
+}
+test cameras {
+    const view = Mat4.lookAt(Vec3(1, 2, 3), Vec3(1, 2, -5), Vec3.Y);
+    assert(view.point(Vec3(1, 2, 3)).near(Vec3.ZERO, 1e-15) && view.point(Vec3(2, 3, -1)).near(Vec3(1, 1, -4), 1e-15));
+    const p = Mat4.perspective(Math.PI / 2, 2, 1, 10);
+    const close = p.apply(Vec4(0, 0, -1, 1));
+    const far = p.apply(Vec4(0, 0, -10, 1));
+    const corner = p.apply(Vec4(4, 2, -2, 1));
+    assert(abs(close.z / close.w) < 1e-15 && abs(far.z / far.w - 1) < 1e-15);
+    assert(abs(corner.x / corner.w - 1) < 1e-14 && abs(corner.y / corner.w - 1) < 1e-14);
+    const o = Mat4.orthographic(0, 640, 480, 0, 0, 1);
+    assert(o.point(Vec3.ZERO).near(Vec3(-1, 1, 0), 1e-15) && o.point(Vec3(640, 480, -1)).near(Vec3(1, -1, 1), 1e-15));
+}
+test rectangles {
+    const r = Rect(1, 2, 3, 4);
+    assert(r.right() == 4 && r.bottom() == 6 && r.center() == Vec2(2.5, 4) && r.area() == 12 && Rect.around(r.center(), 3, 4) == r);
+    assert(r.holds(Vec2(1, 2)) && !r.holds(Vec2(4, 2)) && !r.holds(Vec2(1, 6)) && r.holds(Vec2(3.9, 5.9)) && Rect.between(Vec2(4, 2), Vec2(1, 6)) == r);
+    assert(!r.overlaps(Rect(4, 2, 1, 1)) && r.overlaps(Rect(3.9, 5.9, 9, 9)) && r.grown(1) == Rect(0, 1, 5, 6) && r.moved(Vec2(1, 1)) == Rect(2, 3, 3, 4));
+    assert(r.intersection(Rect(2, 0, 9, 3)) == Option.Some(Rect(2, 2, 2, 1)) && r.intersection(Rect(9, 9, 1, 1)) == Option.None);
+    assert(r.union(Rect(9, 9, 1, 1)) == Rect(1, 2, 9, 8));
+}
+test listsOfVectors {
+    const d = Dice(5);
+    const points = List<Vec3>();
+    let sum = Vec3.ZERO;
+    for (let i = 0; i < 500; i += 1) {
+        push(points, any3(d));
+        sum += points[i];
+    }
+    const m = Mat4.compose(Vec3(1, 2, 3), turn(d), Vec3.of(2));
+    let after = Vec3.ZERO;
+    for (let i = 0; i < len(points); i += 1) {
+        points[i] = m.point(points[i]);
+        after += points[i];
+    }
+    assert(after.near(m.direction(sum) + Vec3(500, 1000, 1500), 1e-8));
+}

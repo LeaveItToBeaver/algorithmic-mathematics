@@ -12,6 +12,11 @@ function xLoopUnit(c, plan, e, slow) {
             push(c.lines, "8d880028ffff81f9ff030000"); // lea ecx,[rax-0xd800] / cmp ecx,0x3ff
             xJump(c, "0f86", slow); // unsigned <=
         }
+    } else if (matchesNode(e, "host", "character")) {
+        xLoopInteger(c, plan, e.args[0], slow, false);
+        push(c.lines, "483d"); // cmp rax,0xd800 (from there on a character has two units, or none)
+        push(c.lines, "#55296");
+        xJump(c, "0f83", slow);
     } else if (e.kind == "var") { xGet(c, plan, e.value); }
     else if (e.kind == "letIn") {
         xLoopLet(c, plan, e, slow);

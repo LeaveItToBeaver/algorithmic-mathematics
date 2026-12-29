@@ -1,0 +1,63 @@
+module Vec2
+import std.Math
+export Vec2, ZERO, ONE, RIGHT, UP, of, dot, cross, length, lengthSquared, distance, distanceSquared
+export normalized, limited, perpendicular, rotated, angle, fromAngle, lerp, project, reflect, times, least, greatest, floored, near
+
+// A point or a direction in the plane. After use Vec2.Vec2, write
+// Vec2(3, 4).length() and a + b * 0.5. Angles are in radians and turn from
+// the x axis towards the y axis.
+struct Vec2(x: number, y: number);
+const ZERO = Vec2(0, 0);
+const ONE = Vec2(1, 1);
+const RIGHT = Vec2(1, 0);
+const UP = Vec2(0, 1);
+
+operator +(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x + b.x, a.y + b.y); }
+operator -(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x - b.x, a.y - b.y); }
+operator -(a: Vec2): Vec2 { return Vec2(-a.x, -a.y); }
+operator *(a: Vec2, k: number): Vec2 { return Vec2(a.x * k, a.y * k); }
+operator *(k: number, a: Vec2): Vec2 { return Vec2(a.x * k, a.y * k); }
+operator /(a: Vec2, k: number): Vec2 { return Vec2(a.x / k, a.y / k); }
+
+// The same number for both.
+function of(k: number): Vec2 { return Vec2(k, k); }
+function dot(a: Vec2, b: Vec2): number { return a.x * b.x + a.y * b.y; }
+// Positive if b lies to the side of a that perpendicular(a) points to.
+function cross(a: Vec2, b: Vec2): number { return a.x * b.y - a.y * b.x; }
+function lengthSquared(a: Vec2): number { return a.x * a.x + a.y * a.y; }
+function length(a: Vec2): number { return sqrt(a.x * a.x + a.y * a.y); }
+function distanceSquared(a: Vec2, b: Vec2): number { return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y); }
+function distance(a: Vec2, b: Vec2): number { return sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); }
+// Length 1 in the same direction. Zero stays zero.
+function normalized(a: Vec2): Vec2 {
+    const size = sqrt(a.x * a.x + a.y * a.y);
+    if (size == 0) { return a; }
+    return Vec2(a.x / size, a.y / size);
+}
+// No longer than size.
+function limited(a: Vec2, size: number): Vec2 {
+    const now = sqrt(a.x * a.x + a.y * a.y);
+    if (now <= size) { return a; }
+    return a * (size / now);
+}
+function perpendicular(a: Vec2): Vec2 { return Vec2(-a.y, a.x); }
+function rotated(a: Vec2, angle: number): Vec2 {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    return Vec2(a.x * c - a.y * s, a.x * s + a.y * c);
+}
+function angle(a: Vec2): number { return Math.atan2(a.y, a.x); }
+function fromAngle(angle: number): Vec2 { return Vec2(Math.cos(angle), Math.sin(angle)); }
+function lerp(a: Vec2, b: Vec2, t: number): Vec2 { return Vec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); }
+// The part of a along b, which must not be zero.
+function project(a: Vec2, b: Vec2): Vec2 { return b * (dot(a, b) / lengthSquared(b)); }
+// a after it bounces off a surface with this normal of length 1.
+function reflect(a: Vec2, normal: Vec2): Vec2 { return a - normal * (2 * dot(a, normal)); }
+// These work on x and y separately.
+function times(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x * b.x, a.y * b.y); }
+function least(a: Vec2, b: Vec2): Vec2 { return Vec2(min(a.x, b.x), min(a.y, b.y)); }
+function greatest(a: Vec2, b: Vec2): Vec2 { return Vec2(max(a.x, b.x), max(a.y, b.y)); }
+function floored(a: Vec2): Vec2 { return Vec2(floor(a.x), floor(a.y)); }
+function near(a: Vec2, b: Vec2, tolerance: number): boolean {
+    return abs(a.x - b.x) <= tolerance && abs(a.y - b.y) <= tolerance;
+}

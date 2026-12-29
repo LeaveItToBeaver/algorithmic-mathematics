@@ -196,9 +196,7 @@ for (const [label, src, pattern, lib] of [
     ["bad indexed type", 'import std.Arrays function main(){const a=Arrays.ints();a[0]="str";}', /expected int/],
     ["bad index type", 'import std.Arrays function main(){const a=Arrays.ints();print(a["str"]);}', /expected uint/],
     ["private qualified call", "import Lib function main(){Lib.hidden();}", /unknown function Lib.hidden/, "function hidden(){}"],
-    ["private record leak", "import Lib function main(){}", /cannot export a local record/, "export make record Result(n:int);function make():Result{return Result(1);}"],
-    ["mutable export", "import Lib function main(){}", /immutable scalar/, "export Result record Result(let n:int);"],
-    ["opaque mutable field", "import Lib function main(){}", /immutable scalar/, "export Result record Result(m:StringMap);"],
+    ["private record leak", "import Lib function main(){}", /cannot export make without the local record/, "export make record Result(n:int);function make():Result{return Result(1);}"],
     ["same spelling in another module", "import Lib record Result(n:int);function main(){const r:Result=Lib.Result(1);}", /expected Result/, "export Result record Result(n:int);"],
     ["read-only compound write", "import Lib function main(){const r=Lib.Result(1);r.n+=1;}", /read-only field/, "export Result record Result(n:int);"],
     ["no global system hooks", "function main(){sys.stdin();}", /unknown function sys.stdin/],
@@ -595,7 +593,7 @@ test("generic calls specialize in their declaring module and reuse recursive ins
     ok(run(dir,["check","app.am","--strict"]));
     assert.equal(ok(run(dir,["run","app.am"])), "10\n");
     const ir=JSON.parse(ok(run(dir,["ir","app.am"])));
-    const keep=ir.functions.filter(f=> f.name.endsWith("$Tools$keep") && f.kind==="function");
+    const keep=ir.functions.filter(f=> f.name.startsWith("Tools$keep$0") && f.kind==="function");
     assert.equal(keep.length,2);
     assert.deepEqual(new Set(keep.map(f=>f.ty)),new Set(["String","Z"]));
 }));
@@ -660,9 +658,10 @@ for (const [label,body,pattern] of [
     ["typed destructured write",'function main(){let (x,y)=(0,1);x="wrong";}',/expected int/],
     ["tuple arity","function main(){const p:(int,int)=(1,2,3);}",/wrong tuple arity/],
     ["tuple item",'function main(){const p:(int,bool)=(1,"true");}',/expected boolean/],
-    ["invalid generic body","function f<T>(x:T):T{return 0;} function main(){}",/expected T, got int/],
-    ["generic arithmetic","function f<T>(x:T):T{return x+1;} function main(){}",/expected number/],
+    ["invalid generic body","function f<T>(x:T):T{return 0;} function main(){f(true);}",/expected boolean, got int \(in f<boolean>\)/],
+    ["generic arithmetic","function f<T>(x:T):T{return x+1;} function main(){f(true);}",/expected number, got boolean \(in f<boolean>\)/],
     ["repeated parameter","function f<T,T>(x:T):T{return x;} function main(){}",/duplicate or reserved/],
+    ["tuple without a type","function alias(v){push(v,3);} function main(){alias((1,2));}",/alias\.v has no type, and a value of type \(int, int\) needs one/],
     ["inference conflict",'function f<T>(x:T,y:T):T{return x;} function main(){f(1,"1");}',/conflicting types/],
     ["unknown type","function f<T>(x:T):T{return x;} function main(){f<Bad>(1);}",/type argument/],
     ["extra type","function f<T>(x:T):T{return x;} function main(){f<int,int>(1);}",/wrong number of type/],
@@ -679,7 +678,6 @@ for (const [label,body,pattern] of [
 for (const [label,body,pattern] of [
     ["tuple narrowing","const t:(byte,int)=(256,1);",/expected u8/],
     ["generic narrowing","identity<u8>(300);",/expected u8/],
-    ["tuple alias mutation","alias((1,2));",/cannot mutate/],
     ["unsigned addition","print(18446744073709551615u64+1);",/u64 overflow/],
     ["unsigned subtraction","print(0u64-1);",/u64 overflow/],
     ["unsigned multiplication","const m=18446744073709551615u64;print(m*m);",/u64 overflow/],
@@ -804,11 +802,11 @@ test("Option matches forward calls once, forwards across modules and preserves f
 for (const [label,body,pattern] of [
     ["discard", "function main(){get();}", /handle get with match/],
     ["erasure", "function main(){const x:Any=get();}", /handle get with match/],
-    ["missing None", "function main(){match(get()){Some(x){}}}", /expected 'None'/],
-    ["duplicate None", "function main(){match(get()){None{}None{}}}", /expected 'Some'/],
-    ["payload for None", "function main(){match(get()){Some(x){}None(e){}}}", /expected '\{'/],
-    ["Result arms", "function main(){match(get()){Ok(x){}Err(e){}}}", /expected 'Some'/],
-    ["wrong payload", 'function f():Option<u8>{return Some("a");} function main(){}', /Some expected u8/],
+    ["missing None", "function main(){match(get()){Some(x){}}}", /missing match arm None/],
+    ["duplicate None", "function main(){match(get()){None{}None{}}}", /duplicate match arm None/],
+    ["payload for None", "function main(){match(get()){Some(x){}None(e){}}}", /None expects 0 payload values, got 1/],
+    ["Result arms", "function main(){match(get()){Ok(x){}Err(e){}}}", /unknown enum member Option<u8>\.Ok/],
+    ["wrong payload", 'function f():Option<u8>{return Some("a");} function main(){}', /Some\.value expected u8/],
     ["untyped payload", "function f():Option<Array>{return None;}function main(){}", /Option payload/],
     ["widened forwarding", "function f():Option<int>{return get();} function main(){}", /forwarded Option types/],
     ["wrong family", "function f():Result<u8,bool>{return get();} function main(){}", /forwarded Result types/],
@@ -1266,7 +1264,7 @@ test("frame playback retains moved data across functions, matches and slices",()
     assert.match(ok(run(dir,["test",file])),/PASS retainedFrame/);
     assert.equal(ok(run(dir,["run",file])),'{"x":5.5,"y":1.25}\n');
     const report=ok(run(dir,["loops",file]));
-    assert.doesNotMatch(report,/Enum:|\$enum\d+|Rec:/);
+    assert.doesNotMatch(report,/\$\d|t\$\$/);
 }));
 
 test("records, payloads and a type parameter named R work across parts and aliases", () => fixture({
@@ -1322,7 +1320,7 @@ test("records, payloads and a type parameter named R work across parts and alias
     ok(run(dir,["check","app.am","--strict"]));
     assert.equal(ok(run(dir,["run","app.am"])),`read\n13\n{"tag":"Batch","values":[[["9007199254740993","🦫"]]]}\n`);
     const ir=JSON.parse(ok(run(dir,["ir","app.am"])));
-    assert.equal(ir.functions.filter(f=>f.kind==="record" && f.name.endsWith("$Domain$Pair")).length,2);
+    assert.equal(ir.functions.filter(f=>f.kind==="record" && f.name.startsWith("Domain$Pair$0")).length,2);
 }));
 
 test("drain resets every alias, preserves signed zero and re-enters loops after storage moves",()=>fixture({
@@ -1396,10 +1394,10 @@ test("64-bit extrema and abs preserve exact type, order and one evaluation",()=>
 for (const [label,body,pattern] of [
     ["missing arguments","record Box<T>(v:T); function f(x:Box){}",/missing type arguments/],
     ["wrong arity","record Box<T>(v:T); function f(x:Box<int,int>){}",/wrong number/],
-    ["mutable template","record Box<T>(let v:T);",/immutable data/],
+    ["mutable template","record Box<T>(let v:T); function f(xs:Array<Box<Array<int>>>){}",/data record/],
     ["bound type","record Box<T>(v:T); function f(){const x:Box<int>=Box(true);}",/expected Box<int>/],
     ["element mismatch","record A(x:int);record B(x:int);function f(){const xs:Array<A>=[B(1)];}",/expected A/],
-    ["dynamic field","record Bad(v);function f():Option<Bad>{return None;}",/data record/],
+    ["dynamic field","record Bad(v);function f():Option<Array<Bad>>{return None;}",/data record/],
     ["mutable back edge","record Bad(let xs:Array<Bad>);",/data record/],
     ["private record","export f record A(x:int);function f():Option<A>{return None;}",/cannot export/],
     ["private generic","export f record A<T>(x:T);function f():Array<A<int>>{return [];}",/cannot export/],
@@ -1418,7 +1416,7 @@ for(const [label,body,pattern] of [
     ["abs minimum","print(abs(-9223372036854775808i64));",/i64 overflow/],
     ["empty moved buffer","const b=Arrays.filled(1,9);const c=b;Arrays.drainInts(c);print(b[0]);",/index out of bounds/],
     ["narrow payload","print(Event.Byte(256));",/expected u8/],
-    ["erased record","const xs=list(Box(true));const y:Array<Box<int>>=xs;",/expected Rec:Box/]
+    ["erased record","const xs=list(Box(true));const y:Array<Box<int>>=xs;",/expected Box/]
 ]) test("data runtime rejects "+label,()=>fixture({app:"import std.Arrays enum Event{Byte(u8)} record Box<T>(value:T); function main(){"+body+"}"},dir=>reject(run(dir,["run","app.am"]),pattern)));
 
 test("enum arrays preserve tag order and identity through indexing, for, slicing and a cold branch",()=>fixture({

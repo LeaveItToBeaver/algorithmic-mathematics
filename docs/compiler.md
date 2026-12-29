@@ -66,8 +66,185 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 
 - Define `function main() { ... }` as the entry point. Use `const` for a fixed binding and `let` for a variable you need to reassign. Initialize both when declaring them. Active bindings cannot be shadowed.
 - Write `if (condition) { ... } else { ... }`, `while (condition) { ... }`, and `for (const item of items) { ... }`. End simple statements with semicolons. Return values explicitly. Calls support recursion and forward references.
-- Conditions must be booleans. Logical operators short-circuit. Both `==` and `===` compare without coercion. Use `=` to assign. Local variables support `+=`, `-=`, `*=`, `/=` and `%=`. Use `^` for right-associative powers and `%` for remainder.
-- Source identifiers are ASCII. Strings support Unicode and the escapes `\n`, `\t`, `\r`, `\"` and `\\`. Indices, lengths and source columns count UTF-16 code units. A string loop iterates code points. Use `//` or nested `/* ... */` comments.
+- Count with `for (let i = 0; i < n; i += 1) { ... }`. The first part declares one or more variables that live in the loop, as in `let i = 0, j = 9`. The last part is one or more assignments separated by commas.
+- `while (true)` without a `break` never ends, so a function can end with one that returns from inside.
+- `break` leaves the innermost loop. `continue` starts its next pass, after the steps of a counting loop. A statement after either one is an error, because it could never run.
+- `{ ... }` on its own is a block with its own names. `let` and `const` can declare several names, separated by commas.
+- Conditions must be booleans. Logical operators short-circuit. Both `==` and `===` compare without coercion. `test ? yes : no` evaluates one side, and both sides need one type. Use `=` to assign.
+- Local variables support `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `<<=` and `>>=`. Use `^` for right-associative powers and `%` for remainder.
+- Source identifiers are ASCII. Strings support Unicode and the escapes `\n`, `\t`, `\r`, `\"`, `\\` and `\u{1F600}` for a character by its number. Indices, lengths and source columns count UTF-16 code units. A string loop iterates code points. Use `//` or nested `/* ... */` comments.
+- Backquotes make text with values in it: `` `score ${points * 2} for ${name}` ``. Each `${...}` holds an expression, which `text` turns into characters. Such text can span lines. Write `` \` `` and `\$` for the characters themselves.
+
+### Bits and literals
+
+- Write numbers as `1_000_000`, `0xff`, `0b1010`, `2.5` or `1e-3`. A literal without a point or an exponent is an `int`.
+- `a & b`, `a | b`, `a xor b` and `~a` work on every `int`, not only on 32 bits. Negative numbers act as two's complement with as many leading ones as needed, so `-1 & 0xff` is 255.
+- `a << n` multiplies by 2^n and fails if the result leaves the range of `int`. `a >> n` divides by 2^n and rounds down. The count must be 0 to 63. Mask before a shift to drop high bits, as in `(x & 0xffff) << 16`.
+- From loosest to tightest: `? :`, `||`, `&&`, `== !=`, `< <= > >=`, `|`, `xor`, `&`, `<< >>`, `+ -`, `* / %`, unary `- ! ~`, `^`. Unlike in C, a comparison is looser than a mask, so `flags & 1 == 0` tests the bit.
+
+### Constants outside functions
+
+```am
+const WIDTH = 640;
+const HEIGHT: uint = WIDTH / 2 + 40;
+const TITLE = "Lantern Run";
+const PRIMES: Array<int> = [2, 3, 5, 7];
+```
+
+A constant holds a scalar or a typed array. Its value can use other constants, including later ones, and the calls allowed in [algorithms](adaptive.md#define-the-domain). Constants that depend on each other in a circle are an error. A scalar is copied to where it is used, so a named number costs nothing in a native loop. An array is built once, when something first reads it. List a constant after `export` to share it. Importers write `Config.WIDTH`, or `WIDTH` after `use Config.WIDTH`.
+
+### Enums and match
+
+```am
+import std.Math
+
+enum Direction { North, East, South, West }
+enum Shape { Circle(r: number), Rect(number, number), Empty }
+
+function area(s: Shape): number {
+    match (s) {
+        Circle(r) { return Math.PI * r * r; }
+        Rect(w, h) { return w * h; }
+        Empty { return 0; }
+    }
+}
+function sideways(d: Direction): boolean {
+    return match (d) { East, West => true, else => false };
+}
+```
+
+- Make a value with `Direction.North` or `Shape.Circle(2)`. The data of a variant can have names, as in `Circle`, or only types, as in `Rect`. A case names a variant and gives its data names of its own. `_` skips one. Several variants can share a case that binds no names. A case can also say which enum it means, as in `Direction.North`.
+- Every variant needs a case, or there is an `else` at the end. Leaving one out is a compile error, so adding a variant shows every place that has to change.
+- As a statement, `match` has blocks. As an expression, it has `=>` and one value per case, separated by commas.
+- `match` also compares an `int`, `string`, `boolean` or `number` with literals and named constants. It then needs an `else`.
+- An enum without data is an integer at run time and stays in native loops. It has `d.index`, `Direction.count`, `Direction.all` and `text(d)`, which gives the name, and `==` compares it. An enum with data is immutable. `==` compares what is inside, and `match` opens it.
+- `encode` writes a variant without data as its name, `Circle(2)` as `{"Circle":{"r":2}}` and `Rect(2, 3)`, whose data has no names, as `{"tag":"Rect","values":[2,3]}`.
+
+### Generic functions and types
+
+```am
+record Pair<A, B>(first: A, second: B);
+enum Tree<T> { Leaf(value: T), Node(left: Tree<T>, right: Tree<T>) }
+
+function swap<A, B>(p: Pair<A, B>): Pair<B, A> { return Pair(p.second, p.first); }
+function find(names: Array<string>, id: string): Option<int> {
+    for (let i = 0; i < len(names); i += 1) { if (names[i] == id) { return Option.Some(i); } }
+    return Option.None;
+}
+```
+
+- In `a == Option.None` the left side says which `Option` is meant.
+- The compiler works out the types from the arguments, then from the type that is wanted. Write them where neither says enough: `Pair<int, string>(1, "a")`, `first<int>(xs)`, `Option<int>.None`.
+- Each set of types gets a copy that is compiled for exactly those types, so generic code costs nothing at run time. A mistake inside such a function shows up when it is used, and the message names the types.
+- `Option<T>` is there in every program, with `Some(value)` and `None`. There is no null. A program can declare an `Option` of its own instead.
+- `Some(3)` and `None` are short for the variants of `Option`. A variant of any other enum needs its name in front.
+- A generic function works in the module that declares it, with the imports and private functions of that module, wherever it is called. `R` can name a type parameter or a record. Write `number` or `f64` for a number.
+- Functions, records and enums can be generic. Algorithms cannot, and exports to JavaScript leave generic declarations out.
+
+### Default values, names and patterns
+
+```am
+record Player(name: string, let at: Vec2 = Vec2(0, 0), hp: int = 10);
+function spawn(kind: string, at: Vec2 = Vec2(0, 0), count: int = 1): void { ... }
+
+spawn("bat", count: 3);
+const Vec2(x, y) = player.at;
+for (const Vec2(px, py) of path) { ... }
+```
+
+- A parameter or field can have a default. It follows the rules of [constants](#constants-outside-functions), is worked out for each call and can be a list, which is then a new one every time.
+- An argument can have the name of its parameter. Named arguments come last and in the order of the parameters, so arguments are always evaluated as they are written. Any parameter with a default can be left out.
+- `const Vec2(x, y) = value;` gives the fields of a struct or record names of their own. `_` skips one. It works with `let` and in `for (const ... of ...)`.
+
+### Structs
+
+```am
+struct Vec2(x: number, y: number);
+record Body(let at: Vec2, let speed: Vec2, name: string);
+
+operator +(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x + b.x, a.y + b.y); }
+operator *(a: Vec2, k: number): Vec2 { return Vec2(a.x * k, a.y * k); }
+
+function step(bodies: List<Body>, dt: number): void {
+    for (const b of bodies) {
+        b.at += b.speed * dt;
+        if (b.at.y < 0) { b.at.y = 0; b.speed.y = -b.speed.y; }
+    }
+}
+```
+
+- A `struct` is a value, like a number. An assignment, an argument and a field each hold a copy, so changing one never changes another. A `record` is an object that several names can share.
+- Change a field of any struct that you could assign as a whole: a `let` variable, a `let` field or an element of a `List`. `bodies[i].at.x += 1` works at any depth, and evaluates `bodies` and `i` once. Changing a field of a copy, as in `f().x = 1`, is an error.
+- `==` compares two structs field by field. It is an error if a field is a list. An ordinary record equals only itself. Two records of a generic type that cannot change, such as `Pair<int, string>`, are equal if their fields are.
+- `text(v)` and `print(v)` show `Vec2(x: 1, y: 2)`. `encode(v)` gives JSON. Both also work for lists, enums and records.
+- `operator` gives `+`, `-`, `*`, `/`, `%` or a leading `-` a meaning for a struct, record or enum of the same file. Different operand types can have different operators. The choice is made while compiling.
+- A struct cannot contain itself. Use a record for a tree.
+- The compiler takes a struct apart into its fields, which become variables. So a struct costs nothing over separate numbers, and a loop that uses one still runs natively.
+
+### Tuples
+
+```am
+function move(p: (int, int), by: int): (int, int) {
+    const (x, y) = p;
+    return (x + by, y);
+}
+function main() {
+    let best = (0, "nobody");
+    for (const (points, name) of [(3, "Ada"), (7, "Bo")]) {
+        if (points > best[0]) { best = (points, name); }
+    }
+    print(best);                       // [7,"Bo"]
+    assert(move((0, 3), 1) == (1, 3));
+}
+```
+
+- A tuple is a struct without names. `(int, string)` is its type, `t[0]` its first item, and everything about [structs](#structs) holds for it too: it is copied, compared by contents and costs nothing over separate values. The index must be a literal, because each item has a type of its own.
+- `const (x, y) = p;` evaluates `p` once and names every item. `_` skips one. With `let` the names can change, which leaves the tuple as it was.
+- Each item needs a type of its own, so an array needs its type first. `text` and `encode` both show a tuple as a JSON array.
+
+### Lists
+
+```am
+struct Vec2(x: number, y: number);
+
+function main() {
+    const path: List<Vec2> = [];
+    push(path, Vec2(3, 4));
+    push(path, Vec2(0, 1));
+    path[0].x += 10;
+    print(pop(path));                  // Vec2(x: 0, y: 1)
+    for (const p of path) { print(p); } // Vec2(x: 13, y: 4)
+}
+```
+
+- `List<T>` is a list that can grow and change, with elements of one type: scalars, text, structs, records, enums, functions or other lists. Two names for a list share it. Write `slice(xs, 0, len(xs))` for a copy.
+- `[a, b]` is a `List<T>` where one is wanted, and also when its elements are structs, tuples, records, enums or functions. Write the type for a list of scalars, as in `const xs: List<int> = [1, 2];`, because `[1, 2]` alone is a dynamic `Array`. `List<T>()` makes an empty one.
+- Where an `Array<T>` is expected, a `List<T>` is copied into one. Later changes of the list do not reach the copy. This takes time for each element, so do it outside of loops.
+- `push(xs, x)`, `pop(xs)`, `xs[i]`, `xs[i] = x`, `len`, `slice`, `contains`, `join` for text, and `for`, which also visits what its body adds. An index that does not exist fails.
+- An `IntBuffer` is another name for `List<int>`, so everything in [Arrays](../std/README.md#collections-and-algorithms) works on it.
+- A list of structs keeps each field in a list of its own. Reading `path[i].x` never touches `y`, and numbers lie next to each other in memory. Lists of `number`, `int`, `boolean` and plain enums, and of structs made of those, run in native loops, including `push`.
+- A list that would contain itself fails with `cyclic reference`, as with [records](#sharing-and-lifetime).
+
+### Functions as values
+
+```am
+function twice(f: (int) => int, x: int): int { return f(f(x)); }
+function adder(k: int): (int) => int { return x => x + k; }
+const double = (x: int) => x * 2;
+
+function main() {
+    print(twice(adder(3), 1));       // 7
+    print(twice(double, 1));         // 4
+    print(twice(x => x - 1, 1));     // -1
+}
+```
+
+- `(int, string) => boolean` is a type like any other. A parameter in it can have a name, as in `(n: int) => int`. Write `=> void` for a function without a result.
+- Write a function in place as `x => value`, `(a, b) => value` or `(a: int) => { ... }`. Types come from where it is used. If nothing says what a parameter is, give it a type.
+- A function value can use the constants and parameters around it and keeps a copy of each. It cannot use a `let`, because it might run after the variable changed. Copy it into a `const` first, or share a buffer.
+- Record fields, enum data and constants can hold functions. Call them with `button.press(1)` or `double(4)`.
+- `value.name(args)` calls a function in a field, or else `name(value, args)`. The module of the value's type comes first, then the functions this file can call. So `p.length()` works for `length(p: Point)`, and `xs.len()` is `len(xs)`. In a file that imports `std.Lists` or `std.Text`, their functions are methods of lists and strings: `xs.sortBy(x => -x)`, `name.trim()`.
+- The compiler knows every function a value can be. If there is only one, it is called directly. Otherwise a small function picks it by number, which is also native code when the types allow it.
 
 ### Types and safety boundaries
 
@@ -83,23 +260,28 @@ The function accepts an `Item` with a positive quantity. Prices and quantities a
 | `number` (`f64`), `f32` | Finite binary64 or a value rounded to finite binary32 at each typed boundary |
 | `boolean` (`bool`), `string` | Boolean and text values |
 | `char` | A string containing exactly one Unicode scalar value |
-| `enum State { Ready, Done }` | Named set of distinct choices |
-| `(int, string)` | Immutable tuple with one integer and one string |
-| `Array<T>` | Immutable snapshot of scalars, enums, tuples or further typed arrays |
+| `Array<T>` | Immutable snapshot of [data](#data-in-arrays), including further typed arrays as in `Array<Array<int>>` |
 | `Array` | Mutable list with dynamically typed elements and checked indexing |
-| `IntBuffer` | Mutable sequence of checked integers. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
-| `Option<T>` | A function can return a value or indicate absence. Match both cases or forward it. |
+| `List<T>` | [List](#lists) that can change, with elements of one type |
+| `IntBuffer` | The same as `List<int>`. Aliases share writes. Use `Arrays.toInts` to take an independent snapshot. |
+| `struct Vec2(x: number, y: number);` | [Value](#structs) with named fields that are copied |
+| `(int, string)` | [Tuple](#tuples), a value with an item of each type |
 | `Result<T, E>` | A fallible function return. Match both outcomes or forward it. |
 | `void` | No return value |
 | `record Point(x: int, y: int);` | Named record with two read-only fields |
+| `enum Tile { Grass, Water(depth: int) }` | One of the listed [variants](#enums-and-match) |
+| `Option<T>` | A value that may be missing |
+| `(int, int) => int` | A [function value](#functions-as-values) |
 
 The compiler infers local types from initializers when possible. Unannotated parameters and returns are dynamic. A typed function returning a value must return on every path. Known type conflicts, invalid calls, immutable assignments and unknown names are compile errors. Checks that depend on a runtime value, including numeric ranges, can fail at runtime. For example, use `let ratio: number = 0;` if you plan to assign fractions. An integer literal by itself infers `int`.
+
+Dynamic values are for scalars, text, buffers, typed arrays of those and records that hold nothing else. Only the compiler knows that a value is an enum, struct, tuple, function or `List`, so none of them can go where no type is written, such as an unannotated parameter or an `Array` of mixed values. The error names the place: `f.x has no type, and a value of type Vec2 needs one`. `text`, `print`, `encode`, `len` and `==` take every type.
 
 Ordinary integer literals and integer addition, subtraction, multiplication and remainder through 32 bits use checked safe-integer results. The dynamic path also checks these operations when both runtime operands are integers. Outside 64-bit integer expressions, division, powers and floating-point operations use binary64 arithmetic on Node. A typed integer boundary checks the final value. Intermediate precision can be lost with floating-point arithmetic.
 
 The widths constrain values on Node and the standalone Linux SDK. A parameter, field, assignment, typed array element, payload or return checks its declared type. For example, with `let red: u8 = 255;` the expression `red + 1` produces the `int` value 256, and `red += 1;` fails the write. Values never wrap or clamp. The Node `check` command also detects some constant range errors. Dynamic inputs still go through the runtime guards.
 
-`f32` rounds when stored or passed across a declared boundary. Expressions use binary64 in between. For example, `const x: f32 = 16777217;` stores 16777216. Rounding to infinity fails. These types make no promise about storage layout or packed buffers. The names `bool`, `byte` and `f64` are aliases of `boolean`, `u8` and `number`. New scalar names and aliases are reserved for types.
+`f32` rounds when stored or passed across a declared boundary. Expressions use binary64 in between. For example, `const x: f32 = 16777217;` stores 16777216. Rounding to infinity fails. These types make no promise about storage layout. For a layout of your own, use [Bytes](../std/README.md#bytes-and-files). The names `bool`, `byte` and `f64` are aliases of `boolean`, `u8` and `number`. New scalar names and aliases are reserved for types.
 
 Use double quotes for `char`. Both `"é"` and `"🦫"` fit. A letter followed by a separate combining mark has two scalars. An empty string, a lone surrogate or a multi-scalar sequence fails the check. A `char` can be compared with a string, concatenated or passed to a string parameter. String length and indexing still use UTF-16 code units.
 
@@ -130,34 +312,7 @@ function main() {
 - Arithmetic and comparisons can promote an ordinary integer to the other operand's width after checking its range. To mix `i64` and `u64`, first bind one operand to a common type. Conversions to narrower integer types, including `int` and `uint`, check the range. Floating-point arithmetic and powers require a separate conversion through the safe range.
 - `text` and `print` show decimal digits. `encode` writes 64-bit values as JSON strings to preserve precision. See [the Node library boundary](targets.md#node) and [verification domains](adaptive.md#checking-wide-integers).
 
-### Enums and tuples
-
-Use an enum for a closed set of choices. A tuple has a fixed number of read-only slots with independent types. The [replay example](../examples/replay.am) records a tick and an action together.
-
-```am
-enum Direction { Left, Right }
-
-function move(p: (int, int), direction: Direction): (int, int) {
-    const (x, y) = p;
-    match (direction) {
-        Direction.Left  { return (x - 1, y); }
-        Direction.Right { return (x + 1, y); }
-    }
-}
-
-function main() {
-    const next = move((0, 3), Direction.Right);
-    assert(next == (1, 3));
-    print(next[0]);
-}
-```
-
-- Use `Action.Jump` or an imported name such as `Controls.Action.Jump` for a tag without a payload. A tag can also carry one or more checked values, as in `Event.Move(1, 2)`. Distinct declarations remain distinct even when they use the same tags. A `match` evaluates its subject once and requires each tag exactly once. Export the enum alongside functions that expose it.
-- A tuple has at least two items. Items may be scalars, enum members, typed snapshots or other tuples. Bind an array to its concrete type before putting it into a tuple. Index a tuple with a zero-based integer literal. The compiler rejects invalid indexes, mismatched shapes and attempts to change a tuple.
-- `const (x, y) = point();` evaluates `point` once. A `let` declaration makes the unpacked bindings writable. Changing them leaves the tuple intact. Tuples of the same type compare by contents, including nested snapshots.
-- `Array<(u64, Action)>`, `Option<(int, char)>` and `Result<Action, string>` are valid. Enum values encode as their member names and tuples as JSON arrays.
-
-### Records in collections
+### Data in arrays
 
 ```am
 import std.Arrays
@@ -171,8 +326,8 @@ function step(bodies: Array<Body>, frame: Frame<Event>): Option<Body> {
         None { return None; }
         Some(body) {
             match (frame.event) {
-                Event.Wait {}
-                Event.Move(dx, dy) { body.x += dx; body.y += dy; }
+                Wait {}
+                Move(dx, dy) { body.x += dx; body.y += dy; }
             }
             return Some(body);
         }
@@ -180,34 +335,9 @@ function step(bodies: Array<Body>, frame: Frame<Event>): Option<Body> {
 }
 ```
 
-`Frame(42u64, Event.Move(2, 3))` infers `Frame<Event>`. To state the argument explicitly, use `Frame<Event>(42, Event.Wait)`. Each generic record has read-only fields. The compiler checks them in the declaring module and emits one constructor per concrete type list, even across multiple import aliases. An ordinary record can have `let` scalar fields. A typed collection fixes its slots but retains references to ordinary records. In the example, `body` and `bodies[0]` see the same writes. Bind an element to a local before assigning a field.
-
-Data arguments include concrete scalars, typed arrays, tuples, enums, generic record instances and ordinary records whose fields are data arguments. A mutable field of a record used this way must be scalar. This prevents adding a reference back into the collection. Untyped fields, dynamic lists and mutable handles are excluded. Ordinary records compare by identity. Two instances of the same generic record compare their fields by value, using ordinary record identity for such fields.
-
-A payload pattern needs exactly one read-only name per value. Names are local to that arm. Match arms may appear in any order. Each tag must appear once. The compiler checks payload types on construction and evaluates the subject once. Two values of the same enum compare by tag and payload. Encoding a tag by itself produces its name. Encoding `Event.Move(2, 3)` produces `{"tag":"Move","values":[2,3]}`. See [frame playback](../examples/frames.am) for retained data and optional lookups.
-
-## Generic functions
-
-An ordinary function can declare one or more type parameters. The compiler checks the body with abstract types, infers or reads concrete arguments at each call, and compiles one instance per distinct signature. A recursive call reuses an existing instance. Resolution uses the declaring module's imports and private functions.
-
-```am
-import std.Arrays
-
-function swap<A, B>(p: (A, B)): (B, A) { return (p[1], p[0]); }
-
-function main() {
-    const pair = swap((42, "score"));
-    assert(pair[0] == "score");
-    match (Arrays.first<u64>([])) {
-        Some(tick) { print(tick); }
-        None { print("empty"); }
-    }
-}
-```
-
-Inference follows parameter types through arrays and tuples. Repeated occurrences of a type parameter must agree. Use explicit type arguments for empty arrays, ambiguous calls or checked narrowing. For example, `Arrays.first<byte>([255])` succeeds, and the same call with 256 fails a range check.
-
-Arguments may be any of the [data arguments](#records-in-collections) above. `R` can name a type parameter or a record. Use `number` or `f64` to refer unambiguously to binary64. A generic body must work without assuming an arithmetic capability for an unknown type. The implementation supports ordinary functions, including `Option` and `Result` returns. Constraints, generic algorithms and generic entry points remain future work. To bound expanding recursion, a compilation allows up to 512 instances and limits the size of an individual specialization key.
+- An `Array<T>` holds data: scalars, structs, tuples, enums, other typed arrays, and records whose fields are data. A field of such a record that can change must be a scalar, so that nothing in an array can lead back to it. Lists, buffers, functions and untyped fields are not data.
+- The array itself never changes. It keeps references to records, so `body` and `bodies[0]` above see the same writes. Structs, tuples and enums are values and stay as they were.
+- The [frame example](../examples/frames.am) keeps such data after its builder is reused. The [replay example](../examples/replay.am) records `(u64, Action)` events.
 
 ### Handling a failure
 
@@ -234,7 +364,7 @@ function main(): void {
 }
 ```
 
-- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. Both payloads must be [data arguments](#records-in-collections). Ordinary numeric conversions and runtime range checks apply.
+- Use `return Ok(value);`, `return Err(reason);` or forward a call with the same two types, as in `return quantity(s);`. A payload can be of any concrete type, including records, structs and enums. Ordinary numeric conversions and runtime range checks apply.
 - `match` evaluates a direct call once. Each arm binds one read-only payload in its own scope. Both arms are required exactly once in either order. You can choose an empty arm to explicitly discard that outcome. Both must return for the statement to guarantee a return.
 - The type is restricted to ordinary non-entry function returns. You cannot assign it to a variable, pass it to another call, erase it through `Any`, or use it in an algorithm or an `ensures` clause. Handle the result first. Plain records named `Result` remain valid. The statement keyword `match` and the return constructors `Ok` and `Err` have special meaning in these positions.
 - A result represents an expected failure. Contract violations, failed checks and `fail` still stop the program. See [host behavior](targets.md#node) and the [standard library](../std/README.md).
@@ -257,7 +387,7 @@ function main() {
 }
 ```
 
-`match` evaluates the call once. Both arms are required, in either order. `None` takes no parentheses or binding. `Some(false)` and `Some(0)` carry values. Like `Result`, `Option` is restricted to ordinary non-entry function returns with [data argument](#records-in-collections) payloads. A caller can also forward a call with the same return type. You cannot hide an unhandled call in `Any`. A plain record named `Option` remains legal.
+`Option` is an ordinary generic [enum](#enums-and-match) that every program has. `Some(false)` and `Some(0)` carry values. It can be a variable, a field, an element or a payload, and `==` compares it. A call that returns one must be used, so a program cannot overlook that something was missing. A program can declare a type named `Option` of its own. An entry point or an algorithm cannot return one.
 
 ### Sharing and lifetime
 
@@ -284,7 +414,7 @@ function main() {
 }
 ```
 
-An `IntBuffer` variable supports indexed reads, `=`, `+=`, `-=`, `*=`, `/=` and `%=`. A compound assignment evaluates the index once, reads the old element, then evaluates the right side and checks the result. The index must be a nonnegative integer below the length. Writing at the end fails. Use `Arrays.appendInt` to grow the buffer. A read-only buffer field of a variable accepts the same writes, as in `bodies.vx[i] = 0` or `run.lights[id] += 1`. A `let` field could be replaced by a call in the index or value while the statement runs, so bind it to a local variable first. Longer paths such as `a.b.c[i]` need a local binding too. A `const` binding keeps the same buffer identity while its elements can change. Typed array snapshots remain read-only.
+An `IntBuffer` variable supports indexed reads, `=`, `+=`, `-=`, `*=`, `/=` and `%=`. A compound assignment evaluates the index once, reads the old element, then evaluates the right side and checks the result. The index must be a nonnegative integer below the length. Writing at the end fails. Use `Arrays.appendInt` to grow the buffer. A read-only buffer field of a variable accepts the same writes, as in `bodies.vx[i] = 0` or `run.lights[id] += 1`. A longer path such as `a.b.c[i]` works too. If a call in the index or value replaces a `let` field on the way, the statement still changes the buffer it started with. A `const` binding keeps the same buffer identity while its elements can change. Typed array snapshots remain read-only.
 
 The Node and Linux backends share [loop eligibility checks](../compiler/analysis/IntegerLoops.am). Node can resolve a stable buffer's storage once per loop. It then settles the sign, the safe range and the bounds of an index such as `b[i + 1]` with one comparison, and works out which check failed only after a failure. Linux can keep intermediate integers in machine slots. The [Linux guide](native.md#checked-integer-loops) explains how failures preserve the ordinary loop's behavior. `am loops source.am` reports which loops qualify and the first reason each other loop does not. It visits the reference and each variant. Run `./am loops std/Spatial.am` to inspect both distance scans.
 
@@ -313,7 +443,7 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 | Input and output | `arg(index)` returns an argument or the empty string, `read(path)` reads UTF-8, `print(value)`, `fail(message)` |
 | Strings | `text(value)`, `quote(string)`, `join(list, separator)` |
 | Lists and strings | `len(xs)`, `slice(xs, start, end)`, `contains(xs, value)`, zero-based `xs[i]` |
-| Lists | `list(...values)`, `push(items, value)`, `pop(items)` |
+| Lists | `push(items, value)`, `pop(items)`. `list(...values)` makes a dynamic list without a type |
 | Math | `abs`, `sqrt`, `floor`, `min`, `max`, constants `pi`, `inf`, `NaN` |
 | Paths | `sibling(path, filename)` resolves a file beside a source file |
 
@@ -321,7 +451,9 @@ The compiler also accepts earlier `@Name(args) := expression` definitions, recur
 
 Write `import std.Stats` and call `Stats.sum(xs)` directly, or add `use Stats.sum, Stats.maximum, Stats.countEqual` for unqualified calls. The [search module](../std/Search.am) exports `indexOf`. Standard modules are resolved next to the driver, independently of the caller's working directory. See [stats.am](../examples/stats.am). The [adaptive guide](adaptive.md) covers `half`, `sorted`, `isSorted`, `lowerBound` and [automatic lookup indexes](adaptive.md#when-a-loop-becomes-an-index).
 
-A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Public records require read-only data fields. Export any local records used by the public interface, including those nested inside collections and payloads. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. Mutable handles cannot be fields of public records. See the original [five-file example](../examples/notation/Main.am).
+`import Motion` reads `Motion.am` in the folder of the importing file. `import game.world.Map` reads `game/world/Map.am` starting from the folder of the program, wherever the import is written, and names it `Map`. That file starts with `module game.world.Map`.
+
+A sibling file named `Stats.am` can start with `module Stats` and `export Mean` before defining `Mean`. In the caller write `import Stats as S` then `use S.Mean` before the first definition. Call `Mean(xs)` directly. Import aliases are optional. The compiler rejects cycles, duplicate symbols and references to private functions. To pass a named record across a module boundary, explicitly export the record and the function. Enums, constants and generic declarations are exported the same way. Annotate with `Alias.RecordName` or import the type with `use`. The original module determines type identity across aliases. An exported constructor checks its arguments. A program built as a JavaScript library has [stricter rules](targets.md#node) for what it exports. See the original [five-file example](../examples/notation/Main.am).
 
 ### Splitting a module across files
 
@@ -362,21 +494,30 @@ Start at [compiler.am](../compiler/compiler.am) for the source list, output mode
 | Builtins and private standard-library signatures | [Builtins.am](../compiler/frontend/Builtins.am), [System.am](../compiler/frontend/System.am) |
 | Shared strict type checks and module interfaces | [Strict.am](../compiler/analysis/Strict.am), [Interfaces.am](../compiler/frontend/Interfaces.am) |
 | Public modules and host primitives | [std](../std/README.md), [system.cjs](../runtime/node/system.cjs), [system.hpp](../runtime/linux/system.hpp), [collections.hpp](../runtime/linux/collections.hpp), [process.hpp](../runtime/linux/process.hpp) |
+| Number literals, text with values, constants outside functions | [Literals.am](../compiler/frontend/Literals.am), [Constants.am](../compiler/frontend/Constants.am) |
+| Type names, function types and the table of declared types | [TypeTable.am](../compiler/frontend/TypeTable.am) |
+| Enums and match | [Enums.am](../compiler/frontend/Enums.am) |
+| Generic declarations and working out their types | [Generics.am](../compiler/frontend/Generics.am) |
+| Calls, methods and inference for arguments | [Calls.am](../compiler/frontend/Calls.am) |
+| Functions as values | [Closures.am](../compiler/frontend/Closures.am) |
+| Which generic copies and function values a program uses | [Gather.am](../compiler/lowering/Gather.am) |
+| Default values, named arguments and patterns | [Arguments.am](../compiler/frontend/Arguments.am) |
+| `==` and hashes by type | [Equality.am](../compiler/frontend/Equality.am) |
+| Structs, lists and their builtins, text and JSON by type | [Lists.am](../compiler/frontend/Lists.am), [Prelude.am](../std/Prelude.am) |
+| Operators on declared types | [Operators.am](../compiler/frontend/Operators.am) |
+| Rewriting everything above for the backends | [LowerProgram.am](../compiler/lowering/LowerProgram.am), then [Lower.am](../compiler/lowering/Lower.am) for statements, [Shapes.am](../compiler/lowering/Shapes.am) for the fields of a struct, [LowerLists.am](../compiler/lowering/LowerLists.am), [LowerCalls.am](../compiler/lowering/LowerCalls.am), [LowerEnums.am](../compiler/lowering/LowerEnums.am), and [Records.am](../compiler/lowering/Records.am) for records as parameters |
 | Bindings, type conversions, operator rules and field types | [Types.am](../compiler/frontend/Types.am) |
-| Operator precedence, calls and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
-| Enum declarations and exhaustive matching | [Enums.am](../compiler/frontend/Enums.am) |
-| Tuple types, literals and destructuring | [Tuples.am](../compiler/frontend/Tuples.am) |
-| Record identities, fields and concrete generic constructors | [Records.am](../compiler/frontend/Records.am) |
-| Type parameters, inference and specialization | [Generics.am](../compiler/frontend/Generics.am) |
+| Operator precedence, names and indexing | [Expressions.am](../compiler/frontend/Expressions.am) |
+| Tuple types, literals and patterns | [Tuples.am](../compiler/frontend/Tuples.am) |
 | Exact 64-bit literals and operators | [Wide.am](../compiler/frontend/Wide.am) |
 | Tagged returns and exhaustive matching | [Results.am](../compiler/frontend/Results.am) |
 | Control flow, assignments and return paths | [Statements.am](../compiler/frontend/Statements.am) |
 | Signatures, records, contracts and variants | [Declarations.am](../compiler/frontend/Declarations.am) |
 | Import resolution and the two passes across source files | [Modules.am](../compiler/frontend/Modules.am) |
-| Native loops and functions | [IntegerLoops.am](../compiler/analysis/IntegerLoops.am), [NativeExpressions.am](../compiler/analysis/NativeExpressions.am), [NativeFunctions.am](../compiler/analysis/NativeFunctions.am), [NativeText.am](../compiler/analysis/NativeText.am), [X64Native.am](../compiler/backend/x64/X64Native.am), [X64Reals.am](../compiler/backend/x64/X64Reals.am), [X64Conditions.am](../compiler/backend/x64/X64Conditions.am), [X64Registers.am](../compiler/backend/x64/X64Registers.am), [X64Integers.am](../compiler/backend/x64/X64Integers.am), [X64Buffers.am](../compiler/backend/x64/X64Buffers.am), [X64Text.am](../compiler/backend/x64/X64Text.am), [X64Regions.am](../compiler/backend/x64/X64Regions.am) |
+| Native loops and functions | [IntegerLoops.am](../compiler/analysis/IntegerLoops.am), [NativeExpressions.am](../compiler/analysis/NativeExpressions.am), [NativeFunctions.am](../compiler/analysis/NativeFunctions.am), [NativeText.am](../compiler/analysis/NativeText.am), [X64Native.am](../compiler/backend/x64/X64Native.am), [X64Reals.am](../compiler/backend/x64/X64Reals.am), [X64Conditions.am](../compiler/backend/x64/X64Conditions.am), [X64Registers.am](../compiler/backend/x64/X64Registers.am), [X64Integers.am](../compiler/backend/x64/X64Integers.am), [X64Buffers.am](../compiler/backend/x64/X64Buffers.am), [X64Text.am](../compiler/backend/x64/X64Text.am), [X64Bytes.am](../compiler/backend/x64/X64Bytes.am), [X64Regions.am](../compiler/backend/x64/X64Regions.am) |
 | `am loops` report | [LoopReport.am](../compiler/analysis/LoopReport.am) |
 | Recognition of optimizable search loops | [Scans.am](../compiler/analysis/Scans.am) |
-| JavaScript generation | [JsExpressions.am](../compiler/backend/js/JsExpressions.am), [JsStatements.am](../compiler/backend/js/JsStatements.am), [JsFunctions.am](../compiler/backend/js/JsFunctions.am) |
+| JavaScript generation | [JsExpressions.am](../compiler/backend/js/JsExpressions.am), [JsStatements.am](../compiler/backend/js/JsStatements.am), [JsFunctions.am](../compiler/backend/js/JsFunctions.am), and [JsLibrary.am](../compiler/backend/js/JsLibrary.am) for what a library shares |
 | Native AMD64 generation | [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am), [X64Functions.am](../compiler/backend/x64/X64Functions.am) |
 | Static runtime, linker and SDK | [Linux guide](native.md) |
 | Native Rust generation and foreign interfaces | [native.cjs](../tools/native.cjs), [python.cjs](../tools/python.cjs) |
@@ -402,10 +543,10 @@ A compiler rebuild reuses the SDK's native runtime and linker. Rebuilding those 
 
 ### Changing the compiler
 
-Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep the root and its parts in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
+Add support for new syntax first, and rebuild before using the syntax in the compiler. To retain a clean Rust bootstrap, keep the root and its parts in the seed subset or update the seed too. The seed supports positional records, functions, simple annotations, `const`, `let`, explicit returns, parenthesized `if` and `while` tests, indexing and JS-compatible expressions. Avoid relying on unchecked JS behavior in the seed. It has no `for`, `break`, `continue`, `? :`, bit operators, compound assignment, constants outside functions, text with values, enums, generics or function values, so the compiler's own sources cannot use them yet. The full compiler also supports syntax the seed cannot parse. The test suite demonstrates a compiler using a new `@` definition to change its own generated output, followed by another stable rebuild.
 
 ```sh
 node am.cjs test
 ```
 
-This bootstraps from Rust and runs [the compiler suite](../tests/compiler.test.cjs) with [multi-file and distribution tests](../tests/parts.test.cjs) and [standard library checks](../tests/stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). See [build targets](targets.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
+This bootstraps from Rust and runs [the compiler suite](../tests/compiler.test.cjs) and [the language rules](../tests/language.test.cjs) with [multi-file and distribution tests](../tests/parts.test.cjs) and [standard library checks](../tests/stdlib.test.cjs). Commit updated compiler sources and the regenerated snapshot together. The original Rust interpreter, with its REPL, SymPy proof mode, sets, lambdas and pattern matching, is preserved at [commit 7ba9268](https://github.com/LeaveItToBeaver/algorithmic-mathematics/tree/7ba9268520a70f0d56723009b48c03d697496ede). See [build targets](targets.md) for native restrictions. A borrow checker, arbitrary-precision integers and general verification are future work.
