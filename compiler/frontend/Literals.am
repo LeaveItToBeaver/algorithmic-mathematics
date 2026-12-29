@@ -87,6 +87,20 @@ function shiftPoint(digits, point): string {
     while (shown[i] == "0" && shown[i + 1] != ".") { i = i + 1; }
     return slice(shown, i, len(shown));
 }
+// The end of \u{1F600} with the cursor at the u: a character by its number.
+function codeEscape(path, src, start): uint {
+    let i = start + 2;
+    let code = 0;
+    while (i < len(src) && i < start + 8 && digitValue(src[i]) < 16) {
+        code = code * 16 + digitValue(src[i]);
+        i = i + 1;
+    }
+    if (slice(src, start, start + 2) != "u{" || i == start + 2 || i >= len(src) || src[i] != "}") {
+        diagnostic(path, src, start - 1, "expected a character as in \\u{1F600}");
+    }
+    if (code > 1114111 || (code >= 55296 && code <= 57343)) { diagnostic(path, src, start - 1, "no character has this number"); }
+    return i;
+}
 // The text of `score ${n}` from i to the next ${ or the closing quote. A hole
 // becomes + text(...) + between ordinary strings. Returns where to continue.
 function templateText(path, src, start, tokens): uint {
@@ -96,8 +110,11 @@ function templateText(path, src, start, tokens): uint {
         const c = src[i];
         if (c == "\\") {
             i = i + 1;
-            if (i == len(src) || !contains("\"\\nrt`$", src[i])) { diagnostic(path, src, i - 1, "unsupported escape"); }
-            if (src[i] == "`" || src[i] == "$") { out = out + src[i]; }
+            const escape = i;
+            if (i < len(src) && src[i] == "u") { i = codeEscape(path, src, i); }
+            else if (i == len(src) || !contains("\"\\nrt`$", src[i])) { diagnostic(path, src, i - 1, "unsupported escape"); }
+            if (i > escape) { out = out + "\\" + slice(src, escape, i + 1); }
+            else if (src[i] == "`" || src[i] == "$") { out = out + src[i]; }
             else { out = out + "\\" + src[i]; }
         } else if (c == "\"") { out = out + "\\\""; }
         else if (c == "\n") { out = out + "\\n"; }

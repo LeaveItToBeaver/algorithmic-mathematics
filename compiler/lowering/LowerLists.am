@@ -76,6 +76,7 @@ function cellAt(at, column, index, ty): Expr {
         return Expr(at, "host", word, "intAt", list(column, index));
     }
     if (column.ty == "NumBuffer") { return Expr(at, "host", "R", "numAt", list(column, index)); }
+    if (column.ty == "Bytes") { return byteAt(at, column, index); }
     return Expr(at, "at", ty, "", list(column, index));
 }
 function loaded(cell, ty): Expr {
@@ -92,6 +93,10 @@ function hostLine(at, id, args): Expr {
 // Give an element its value, at the end of the list if index is false.
 function putElement(l, at, column, index, value, cyclic) {
     let item = value;
+    if (column.ty == "Bytes") {
+        put(l, Expr(at, "eval", "Unit", "", list(setByte(at, column, index, item))));
+        return;
+    }
     if (column.ty == "Vec" && cyclic) {
         item = keep(l, item);
         put(l, hostLine(at, "link", list(column, item)));

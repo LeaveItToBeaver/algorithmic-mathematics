@@ -33,7 +33,7 @@ function fixture(files, use) {
 }
 const files = (src, others) => ({ "test.am": src, ...others });
 
-for (const file of ["language.am", "math.am", "types.am", "lists.am", "collections.am", "vectors.am"]) for (const [name, backend] of backends) {
+for (const file of ["language.am", "math.am", "types.am", "lists.am", "collections.am", "vectors.am", "bytes.am"]) for (const [name, backend] of backends) {
     test(`${file} passes on ${name}`, () => {
         const r = backend("test", path.join(__dirname, file));
         assert.equal(r.status, 0, r.stderr);
@@ -374,3 +374,28 @@ function main() { print(churn(12345, 4000)); let n = 0; while (true) { n += 1; i
         assert.equal(run(exe, []).stdout, node("run", file).stdout);
     });
 });
+
+// Bytes and characters by number.
+const B = "import std.Bytes\n";
+prints("a list of Bytes and a chained Result", B + main(`const all = [Bytes.of([104, 105]), Bytes.make(2)];
+    match (all[0].copyOf(0, 2).toText()) { Ok(s) { print(s + text(len(all))); } Err(e) { fail(e); } }
+    for (const b of all) { print(b[0]); }`), "hi2\n104\n0");
+prints("characters by number", main("print(\"\\u{48}\\u{69}\\u{1F600}\"); print(`\\u{41}${len(\"\\u{1F600}\\u{0}\")}\\u{10ffff}` == \"A3\\u{10FFFF}\"); print(\"\\u{61}\" < \"b\");"), "Hi😀\ntrue\ntrue");
+rejects("a character without a number", main("print(\"\\u0041\");"), /expected a character as in \\u\{1F600\}/);
+rejects("an empty character", main("print(\"\\u{}\");"), /expected a character as in/);
+rejects("half of a surrogate pair", main("print(\"\\u{D800}\");"), /no character has this number/);
+rejects("a character past the last one", main("print(`\\u{110000}`);"), /no character has this number/);
+rejects("Bytes where text is expected", B + "function f(s: string) {} " + main("f(Bytes.make(1));"), /expected string, got Bytes/);
+rejects("Bytes as a key", B + "import std.HashSet\n" + main("const s = HashSet.create<Bytes>(); s.add(Bytes.make(1));"), /cannot be a key/);
+rejects("a system call outside std", main("print(sys.call(39, []));"), /unknown function sys\.call|only std/);
+fails("a byte above 255", B + main("const b = Bytes.make(1); b[0] = 256;"), /256 does not fit in a uint8/);
+fails("a negative byte", B + main("const b = Bytes.make(1); let n = 0; n -= 1; b[0] = n;"), /-1 does not fit in a uint8/);
+fails("a signed number that is too large", B + main("const b = Bytes.make(4); b.setI16(0, 32768);"), /32768 does not fit in an int16/);
+fails("a uint32 that is too large", B + main("const b = Bytes.make(4); b.setU32(0, 4294967296);"), /4294967296 does not fit in a uint32/);
+fails("a read across the end", B + main("const b = Bytes.make(6); for (let i = 0; i < 6; i += 1) { print(b.u32(i)); }"), /index out of bounds: 3/);
+fails("a write across the end", B + main("const b = Bytes.make(7); b.setF64(0, 1);"), /index out of bounds: 0/);
+fails("eight bytes that hold no int", B + main("const b = Bytes.make(8); b.fill(0, 8, 255); print(b.i64(0)); print(b.u64(0));"), /the 8 bytes hold no int/);
+fails("a number that is not finite", B + main("const b = Bytes.make(4); b.setU32(0, 0x7f800000); print(b.f32(0));"), /expected (finite )?number/);
+fails("a number too large for 4 bytes", B + main("const b = Bytes.make(4); b.setF32(0, 1e39);"), /does not fit in 4 bytes/);
+fails("a span past the end", B + main("const b = Bytes.make(4); print(len(b.span(2, 5)));"), /no bytes from 2 to 5 in 4/);
+fails("a copy without room", B + main("const b = Bytes.make(4); b.copy(2, Bytes.make(3));"), /no room for 3 bytes at 2 in 4/);

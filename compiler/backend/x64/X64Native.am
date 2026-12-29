@@ -121,7 +121,7 @@ function xContinueFunction(c, plan, id) {
             xOp(c, "box_text");
         } else {
             xWord(c, "488bbd", plan.places[i] + 2); // mov rdi,[rbp+address]
-            if (loopWords(view.ty)) { xOp(c, "box_buffer"); }
+            if (loopWords(view.ty) || view.ty == "Bytes") { xOp(c, "box_buffer"); }
             else { xOp(c, "box_list"); }
         }
         xSlot(c, "store", view.value);
@@ -160,6 +160,7 @@ function xNativeEntry(c, item) {
         if (ty == "IntBuffer") { kinds = kinds + "b"; }
         else if (ty == "NumBuffer") { kinds = kinds + "n"; }
         else if (ty == "String") { kinds = kinds + "s"; }
+        else if (ty == "Bytes") { kinds = kinds + "y"; }
         else if (loopViewed(ty)) { kinds = kinds + "l"; }
         else { kinds = kinds + nativeKind(ty)[0]; }
         i = i + 1;

@@ -2,6 +2,7 @@
 // global builtin list. Policies and public signatures belong in std/*.am.
 function systemBindings(defs) {
     collectionBindings(defs);
+    memoryBindings(defs);
     // Text of a value by its type. See Lists.am.
     builtin(defs, "sys.show", list("Any"), "String");
     builtin(defs, "sys.showJson", list("Any"), "String");
@@ -57,4 +58,18 @@ function collectionBindings(defs) {
     builtin(defs, "sys.setInt", list("IntBuffer", "N", "Z"), "Unit");
     builtin(defs, "sys.ints", list("IntBuffer"), "List:Z");
     builtin(defs, "sys.chunks", list("List:Z", "N"), "List:List:Z");
+}
+// Memory as bytes. A kind is the width of an integer, plus 16 if it is signed.
+// A number has 4 or 8 bytes. sys.span shares the memory it is part of.
+// sys.call is a Linux system call. An argument is an int or the start of a
+// Bytes, and the result below zero is an error code. Node knows a few of them.
+function memoryBindings(defs) {
+    builtin(defs, "sys.newBytes", list("N"), "Bytes");
+    builtin(defs, "sys.span", list("Bytes", "N", "N"), "Bytes");
+    builtin(defs, "sys.copyBytes", list("Bytes", "N", "Bytes"), "Unit");
+    builtin(defs, "sys.load", list("Bytes", "N", "Z"), "Z");
+    builtin(defs, "sys.store", list("Bytes", "N", "Z", "Z"), "Unit");
+    builtin(defs, "sys.loadReal", list("Bytes", "N", "Z"), "Number");
+    builtin(defs, "sys.storeReal", list("Bytes", "N", "Z", "R"), "Unit");
+    builtin(defs, "sys.call", list("N", "List"), "Z");
 }

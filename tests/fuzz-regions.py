@@ -66,14 +66,40 @@ class G:
         return str(r.choice([0,1,2,3,5,7,10,64]) if r.random()<.93 else r.choice([97,1000003,4294967295,2147483648,1073741824,9007199254740991]))
     def rd(s):  # variable-ish
         r=s.r; k=r.random()
+        if s.focus=='bytes' and not s.pure and r.random()<.45: return s.bytes()
         if k<.55: return r.choice(s.vars)
         if k<.7: return r.choice(s.ctr) if s.ctr else r.choice(s.vars)
-        if not s.pure and k<.76: return r.choice(['p.w','m.h','n.h','m.u','n.k','both(n, x)'])
+        if not s.pure and k<.74: return s.bytes()
+        if not s.pure and k<.78: return r.choice(['p.w','m.h','n.h','m.u','n.k','both(n, x)'])
         if k<.76: return s.lit()
         if not s.bufs: return s.lit()
         if s.pure: return 'len(%s)'%r.choice(s.bufs) if k<.82 else '%s[%s]'%(r.choice(s.bufs),s.idx())
         if k<.82: return 'len(%s)'%r.choice(['a','b','xs','p.f'])
         return '%s[%s]'%(r.choice(['a','b','xs','p.f']),s.idx())
+    # Bytes, where yc can share the memory of yb, and characters by number.
+    def bytes(s):
+        r=s.r; b=r.choice(['yb','yb','yc','yd.data']); i=r.choice([s.idx(),s.idx(),'%s %% 9'%s.idx(),str(r.randint(0,17))])
+        i='abs(%s)'%i if '-' in i and r.random()<.9 else i
+        if r.random()<.02: i='(%s - 2)'%s.idx()
+        k=r.random()
+        if k<.3: return '%s[%s]'%(b,i)
+        if k<.36: return 'len(%s)'%b
+        if k<.42: return 'stir(%s, abs(%s), %s)'%(b,s.rd() if s.depth<2 else '2','5')
+        return '%s.%s(%s)'%(b,r.choice(['u8','u16','u32','i8','i16','i32','i32','u16be','u32be','i64']),i)
+    def store(s,p):
+        r=s.r; b=r.choice(['yb','yb','yc','yd.data']); i=r.choice([s.idx(),s.idx(),str(r.randint(0,17))]); i='abs(%s)'%i if '-' in i and r.random()<.9 else i
+        if r.random()<.02: i='(%s - 2)'%s.idx()
+        k=r.random()
+        if k<.2: return ['%s%s[%s] = %s;'%(p,b,i,r.choice(['%s & 255'%s.ex(1),s.bytes(),str(r.randint(0,256))]))]
+        if k<.27: return ['%s%s[%s] %s %s;'%(p,b,i,r.choice(['&=','|=','-=','%=']),r.choice(['3','40',s.rd()]))]
+        if k<.4: return ['%s%s.%s(%s, tame(%s));'%(p,b,r.choice(['setF32','setF64']),i,s.re(1))]
+        if k<.46: return ['%sstir(%s, abs(%s), %s);'%(p,b,s.rd(),s.ex(1))]
+        kind,mask=r.choice([('U8','255'),('U16','65535'),('U32','4294967295'),('I8','127'),('I16','32767'),('I32','2147483647'),('U64','1048575'),('U16be','65535'),('U32be','4294967295')])
+        value='(%s & %s)'%(s.ex(1),mask)
+        if kind[0]=='I' and r.random()<.5: value='(-%s)'%value
+        if r.random()<.06: value=s.ex(1)
+        if r.random()<.1: kind,value='I64',s.ex(1)
+        return ['%s%s.set%s(%s, %s);'%(p,b,kind,i,value)]
     def idx(s):
         r=s.r
         if s.ctr and r.random()<.75: 
@@ -111,6 +137,7 @@ class G:
         return '%s(%s)'%(n,', '.join(arg(p) for p in ps))
     def re(s,d=0):
         r=s.r;k=r.random()
+        if not s.pure and r.random()<.03: return '%s.%s(%s)'%(r.choice(['yb','yc']),r.choice(['f32','f64']),r.randint(0,9))
         if not s.pure and r.random()<.12: return r.choice(['v.x','v.y','pj.at.x',s.cell('rs','ra'),s.cell('rs','ra'),s.cell('vs')+'.y',s.cell('pk.vs')+'.x','dot(v, %s)'%s.cell('vs'),'bend(v, %s).x'%s.rd()])
         if d>2 or k<.3: return r.choice(['0.5','1.25','3.0','1000000.5','0.0','NaN','inf']+(['z','z','z'] if 'z' in s.reals else [])+s.reals)
         if k<.45: return s.ex(d+1)
@@ -166,6 +193,7 @@ class G:
         if k<.55: return '%s[%s]'%(r.choice(['s0','s0','s1']+s.texts),s.idx() if r.random()<.6 else '(%s) %% 5'%s.ex(2))
         if k<.75: return r.choice(['c','d'])
         if k<.85: return 'pick(%s, %s)'%(r.choice(s.texts),s.idx())
+        if k<.92: return 'sign(%s)'%r.choice(['65 + %s %% 26'%s.idx(),'abs(%s)'%s.rd(),'233','128512'])
         return s.lit1()
     def textual(s):
         r=s.r;k=r.random(); op=r.choice(['==','!=','==','!=','<','<=','>','>='])
@@ -266,7 +294,8 @@ class G:
         # continue would skip the last line of a while loop, which counts.
         if s.jumps and r.random()<.07: return ['%sif (%s) { %s%s; }'%(p,s.cond(),'%s = %s; '%(r.choice(s.outer),s.ex(1)) if r.random()<.4 else '',r.choice(['break']+(['continue']*2 if s.jumps[-1] else [])))]
         if r.random()<.03: return [p+'{']+s.block(ind+1,2)+[p+'}']
-        if not s.pure and r.random()<(.65 if s.focus else .18): return s.lists(p)
+        if not s.pure and r.random()<(.65 if s.focus=='lists' else .18): return s.lists(p)
+        if not s.pure and r.random()<(.6 if s.focus=='bytes' else .1): return s.store(p)
         if not s.pure and r.random()<.14: return [p+s.write()]
         if not s.pure and r.random()<.12:
             a=r.choice(['m','n'])
@@ -331,7 +360,7 @@ class G:
         s.depth-=1
         return out
     def fn(s,k):
-        s.focus=s.r.random()<.5; s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z','m.r','n.r']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2; s.texts=['s0','s1','t','t2']
+        s.focus=s.r.choice(['lists','lists','bytes','bytes','']); s.outer=['x','y','u']; s.vars=['x','y','u']; s.scope=[[]]; s.ctr=[]; s.bufs=['a','b','p.f']; s.reals=['z','m.r','n.r']; s.flags=['g']; s.pure=False; s.depth=0; s.colds=2; s.texts=['s0','s1','t','t2']
         r=s.r
         val=(lambda: r.randint(-9,30)) if r.random()<.8 else lambda: r.choice([0,1,-1,2,-3,7,12,-40,M,-M,M-1,3037000499,-94906267,1<<31])
         vals=lambda n:'['+', '.join(str(val()) for _ in range(n))+']'
@@ -345,7 +374,9 @@ class G:
         o+=['    let v = %s; const rs: List<number> = [%s]; const ra = %s; const vs: List<Vec2> = [%s];'%(two(),', '.join(num() for _ in range(7)),r.choice(['rs','slice(rs, 0, 9)']),', '.join(two() for _ in range(7)))]
         o+=['    const fl: List<boolean> = [true, false, false, true, true, false, true]; const pk = Pack(%s, %s); const pj = %s;'%(two(),r.choice(['vs','slice(vs, 0, 9)']),r.choice(['pk','Pack(%s, vs)'%two()]))]
         o+=['    let it = Item.Count(%d); const its: List<Item> = [Item.None, Item.Count(2), Item.Spot(v, 0.5), Item.Both(%d, true, Vec2(1, 2)), Item.None, it];'%(val(),val())]
+        o+=['    const yb = Bytes.make(24); for (let q = 0; q < 24; q += 1) { yb[q] = q * %d %% 256; } const yc = %s; const yd = Held(%s);'%(r.choice([0,1,7,37,97]),r.choice(['yb','yb.span(3, 20)','yb.copyOf(2, 21)','yb.span(0, 24)']),r.choice(['yb','yb.span(5, 23)','Bytes.make(18)']))]
         for _ in range(r.randint(1,2)): o+=s.loop(1,False)
+        o+=['    for (const q of [yb, yc, yd.data]) { let line = ""; for (const e of q) { line += text(e) + " "; } print(line); }']
         o+=['    print(v); print(rs); print(ra); print(vs); print(fl); print(pk); print(pj); print(it); print(its); print(1 / v.x); for (const d0 of vs) { print(1 / d0.y); }']
         o+=['    print(x); print(1 / x); print(y); print(1 / y); print(u); print(1 / u); print(z); print(1 / z); print(g); print(quote(c)); print(quote(d)); print(quote(s0)); print(quote(s1)); print(quote(t)); print(quote(t2)); print(encode(Arrays.toStrings(w)));','    for (const e of list(m, n)) { print(e.h); print(1 / e.h); print(e.r); print(e.b); print(e.u); }']
         for b in ['a','b','o','p.f']: 
@@ -367,6 +398,18 @@ function mark(b: IntBuffer, s: string, t: string): int {
     b[len(s) % 3] = -len(t) * 0;
     if (t <= "c" && s != "zz") { b[1] += Text.codeUnit(s, 0); }
     return b[0] * 0;
+}
+'''
+MEMORY='''record Held(let data: Bytes);
+function sign(n: uint): string { return Text.character(n); }
+// Writes, may fail halfway, and gives back what it read.
+function stir(b: Bytes, i: uint, k: int): int {
+    const at = i % (len(b) - 3);
+    b[at] = b[at + 1] xor k & 15;
+    if (k % 5 == 0) { b.setI16(at + 1, b.i16(at) >> 1); }
+    b.setU16(at, b.u16(at + 1));
+    b[at + 2] = k % 300;
+    return b.u16(at) - b.i8(at);
 }
 '''
 FIELDS='''function hit(m: Body, by: int): void { m.h += by; }
@@ -404,7 +447,7 @@ function renew(p: Pack, k: int): int {
 '''
 def prog(seed,n,whole=False):
     r=random.Random(seed); g=G(r); g.whole=whole
-    s='import std.Arrays\nimport std.Text\n'+TEXT+FIELDS+(LISTS.replace('struct Vec2','record Vec2') if whole else LISTS)+'record P(f: IntBuffer, w: int);\nrecord Body(let h: int, let r: number, let b: boolean, let u: uint, k: int);\nfunction show(z: IntBuffer): void { print(encode(Arrays.toInts(z))); for (const q of Arrays.toInts(z)) { if (q == 0) { print(1 / q); } } }\n'
+    s='import std.Arrays\nimport std.Bytes\nimport std.Text\n'+TEXT+MEMORY+FIELDS+(LISTS.replace('struct Vec2','record Vec2') if whole else LISTS)+'record P(f: IntBuffer, w: int);\nrecord Body(let h: int, let r: number, let b: boolean, let u: uint, k: int);\nfunction show(z: IntBuffer): void { print(encode(Arrays.toInts(z))); for (const q of Arrays.toInts(z)) { if (q == 0) { print(1 / q); } } }\n'
     s+='function whole(v: number): int { return v; }\n'
     s+='\n'.join(g.helper(k) for k in range(7))+'\n'
     s+='\n'.join(g.writer(k) for k in range(6))+'\n'

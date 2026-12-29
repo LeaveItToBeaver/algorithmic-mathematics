@@ -68,7 +68,12 @@ function loopCell(plan, e): boolean { return plan.mutates && e.kind == "field"; 
 function loopTarget(e): Expr {
     return Expr(e.offset, "field", e.ty, e.args[0], list(Expr(e.offset, "var", "Any", e.value, list())));
 }
-function loopViewed(ty): boolean { return contains(list("IntBuffer", "NumBuffer", "List:Z", "List:N", "String"), ty); }
+function loopViewed(ty): boolean { return contains(list("IntBuffer", "NumBuffer", "List:Z", "List:N", "String", "Bytes"), ty); }
+// An access to a Bytes whose kind the emitter knows.
+function loopBytes(plan, e, id): boolean {
+    if (!matchesNode(e, "host", id)) { return false; }
+    return e.args[1].ty == "N" && e.args[2].kind == "literal" && contains(list("1", "2", "4", "8", "17", "18", "20", "24"), e.args[2].value);
+}
 // A list of words that can change: integers, or the bits of numbers.
 function loopWords(ty): boolean { return ty == "IntBuffer" || ty == "NumBuffer"; }
 function loopViews(plan, id): boolean {
@@ -83,7 +88,7 @@ function loopView(plan, owner): boolean {
     if (owner.kind == "call") { return loopRefuse(plan, owner); }
     if (!loopNamed(owner)) { return loopReject(plan, "indexes an expression instead of a named buffer or list"); }
     if (!loopViewed(owner.ty) || (owner.ty == "String" && !plan.wide)) {
-        return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than a List of numbers or an integer array");
+        return loopReject(plan, "indexes " + loopOwner(owner) + ", " + loopTyped(owner.ty) + " rather than a List of numbers, an integer array or Bytes");
     }
     if (contains(plan.names, loopOwner(owner))) { return loopReject(plan, "stores a string in " + loopOwner(owner) + " while reading it"); }
     let i = 0;
@@ -175,6 +180,7 @@ function loopOperand(plan, e): boolean {
     if (e.kind == "at" || matchesNode(e, "host", "intAt") || (plan.wide && matchesNode(e, "host", "codeUnit"))) {
         return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]);
     }
+    if (loopBytes(plan, e, "load")) { return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]); }
     if (loopNamed(e)) { return loopRead(plan, e, "int"); }
     if (plan.wide && e.kind == "slot") { return true; }
     // JavaScript shares this rule with the 32-bit words of the object format.
@@ -207,7 +213,7 @@ function loopReal(plan, e): boolean {
     if (e.kind == "check") { return loopReal(plan, e.args[0]); }
     if (loopNamed(e)) { return loopRead(plan, e, "real"); }
     if (e.kind == "slot") { return true; }
-    if (matchesNode(e, "host", "numAt")) { return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]); }
+    if (matchesNode(e, "host", "numAt") || loopBytes(plan, e, "loadReal")) { return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]); }
     if (e.kind == "literal" || e.kind == "constant") { return true; }
     if (e.kind == "cases") { return loopChoice(plan, e, "real"); }
     if (e.kind == "unary") { return loopReal(plan, e.args[0]); }
@@ -309,6 +315,12 @@ function loopStore(plan, e): boolean {
     }
     if (plan.wide && matchesNode(e, "host", "setNum")) {
         return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopReal(plan, e.args[2]);
+    }
+    if (loopBytes(plan, e, "store")) {
+        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopOperand(plan, e.args[3]);
+    }
+    if (plan.wide && loopBytes(plan, e, "storeReal")) {
+        return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]) && loopReal(plan, e.args[3]);
     }
     if (!matchesNode(e, "host", "setInt") || e.args[0].ty != "IntBuffer") {
         if (e.kind == "call" || e.kind == "host") { return loopRefuse(plan, e); }

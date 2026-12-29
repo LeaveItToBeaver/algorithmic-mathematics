@@ -318,6 +318,7 @@ function standardMethod(p, ty, key) {
     let target = "";
     if (listed(ty)) { target = "std$Lists$" + key; }
     if (ty == "String") { target = "std$Text$" + key; }
+    if (ty == "Bytes") { target = "std$Bytes$" + key; }
     let i = 0;
     while (target != "" && i < len(p.uses)) {
         if (p.uses[i].target == target) { return p.uses[i]; }

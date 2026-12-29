@@ -1,11 +1,61 @@
 module Fs
+import std.Bytes
 import std.Numbers
-export openText, create, Chunk, readChunk, ReadResult, WriteResult, tryRead, readText, tryCreate, createText, isFile, entries
+import std.System
+export openBytes, writeBytes, writeText, rename, remove, makeFolder, removeFolder,
+       openText, create, Chunk, readChunk, ReadResult, WriteResult, tryRead, readText, tryCreate, createText, isFile, entries
 
 record ReadResult(ok: boolean, value: string, error: string);
 record WriteResult(ok: boolean, error: string);
 
 function validPath(path: string): boolean { return path != "" && !contains(path, sys.character(0)); }
+function failure(what: string, path: string, code: int): string { return "cannot " + what + " " + path + ": " + System.reason(code); }
+function openBytes(path: string): Result<Bytes, string> {
+    if (!validPath(path)) { return Err("invalid file name"); }
+    const file = System.open(path, System.Mode.Read);
+    if (file < 0) { return Err(failure("read", path, file)); }
+    match (System.readAll(file)) {
+        Ok(data) { System.close(file); return Ok(data); }
+        Err(code) { System.close(file); return Err(failure("read", path, code)); }
+    }
+}
+// Create a file or replace what it holds. The new content goes to a file
+// beside it first, so that a failure on the way leaves the old one alone.
+function writeBytes(path: string, data: Bytes): Result<boolean, string> {
+    if (!validPath(path)) { return Err("invalid file name"); }
+    const draft = path + ".new";
+    const file = System.open(draft, System.Mode.Write);
+    if (file < 0) { return Err(failure("write", path, file)); }
+    const code = System.writeAll(file, data);
+    System.close(file);
+    if (code < 0) {
+        sys.call(87, [System.cText(draft)]);
+        return Err(failure("write", path, code));
+    }
+    return rename(draft, path);
+}
+function writeText(path: string, data: string): Result<boolean, string> { return writeBytes(path, Bytes.fromText(data)); }
+function done(code: int, what: string, path: string): Result<boolean, string> {
+    if (code < 0) { return Err(failure(what, path, code)); }
+    return Ok(true);
+}
+// Replaces a file that has the new name.
+function rename(from: string, to: string): Result<boolean, string> {
+    if (!validPath(from) || !validPath(to)) { return Err("invalid file name"); }
+    return done(sys.call(82, [System.cText(from), System.cText(to)]), "rename", from);
+}
+function remove(path: string): Result<boolean, string> {
+    if (!validPath(path)) { return Err("invalid file name"); }
+    return done(sys.call(87, [System.cText(path)]), "remove", path);
+}
+function makeFolder(path: string): Result<boolean, string> {
+    if (!validPath(path)) { return Err("invalid file name"); }
+    return done(sys.call(83, [System.cText(path), 493]), "make the folder", path);
+}
+function removeFolder(path: string): Result<boolean, string> {
+    if (!validPath(path)) { return Err("invalid file name"); }
+    return done(sys.call(84, [System.cText(path)]), "remove the folder", path);
+}
 function openText(path: string): Result<string, string> {
     if (!validPath(path)) { return Err("invalid file name"); }
     const pair = sys.tryRead(path);

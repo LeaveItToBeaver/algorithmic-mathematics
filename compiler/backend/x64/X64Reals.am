@@ -19,6 +19,11 @@ function xLoopReal(c, plan, e, slow) {
     } else if (matchesNode(e, "host", "numAt")) {
         xCheckedIndex(c, plan, e.args, slow);
         push(c.lines, "f20f1004c1"); // movsd xmm0,[rcx+rax*8]
+    } else if (matchesNode(e, "host", "loadReal")) {
+        const width = e.args[2].value;
+        xBytesIndex(c, plan, e.args, digitValue(width), slow);
+        if (width == "4") { push(c.lines, "f30f100401f30f5ac0"); } // movss xmm0,[rcx+rax] / cvtss2sd xmm0,xmm0
+        else { push(c.lines, "f20f100401"); } // movsd xmm0,[rcx+rax]
     }
     else if (e.kind == "letIn") {
         xLoopLet(c, plan, e, slow);

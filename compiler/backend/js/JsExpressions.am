@@ -29,7 +29,8 @@ function jsIndex(e, direct): string {
 // Numbers and references in a list that can change are in a plain array.
 function jsList(e): string {
     const names = list("newNums", "$list", "numAt", "$item", "setNum", "$setWord", "setAt", "$setWord",
-        "appendNum", "$append", "append", "$append", "link", "$checkEdge", "cut", "$cut");
+        "appendNum", "$append", "append", "$append", "link", "$checkEdge", "cut", "$cut",
+        "load", "$load", "loadReal", "$loadReal", "store", "$put", "storeReal", "$putReal");
     let i = 0;
     while (i < len(names)) {
         if (names[i] == e.value) { return names[i + 1]; }
@@ -41,6 +42,17 @@ function jsList(e): string {
 function jsSlot(ty, index): string {
     if (numeric(ty)) { return "$numbers[" + index + "]"; }
     return "$others[" + index + "]";
+}
+// An access to a Bytes. The index needs no check of its own if nothing that
+// can fail follows it.
+function jsMemory(e, direct): string {
+    const a = e.args;
+    let code = "$store(" + jsValue(a[0], direct) + "),";
+    if (direct) { code = jsView(a[0]) + ","; }
+    const last = a[len(a) - 1];
+    if (last.kind == "var" || last.kind == "literal") { code = code + jsIndex(a[1], direct); }
+    else { code = code + jsValue(a[1], direct); }
+    return jsList(e) + "(" + code + "," + jsArgs(slice(a, 2, len(a)), direct) + ")";
 }
 function jsValue(e, direct): string {
     const a = e.args;
@@ -78,10 +90,12 @@ function jsValue(e, direct): string {
         }
         return "$setWord(" + jsView(a[0]) + "," + jsValue(a[1], direct) + "," + jsValue(a[2], direct) + ")";
     }
+    if (k == "host" && contains(list("load", "loadReal", "store", "storeReal"), v)) { return jsMemory(e, direct); }
     if (k == "host") { return jsList(e) + "(" + jsArgs(a, direct) + ")"; }
     if (k == "slot") { return jsSlot(e.ty, v); }
     if (k == "call") {
         if (v == "len" && direct && a[0].ty == "IntBuffer") { return jsView(a[0]) + ".length"; }
+        if (v == "len" && direct && a[0].ty == "Bytes") { return jsView(a[0]) + ".byteLength"; }
         if (v == "len" && (typedList(a[0].ty) || contains(list("String", "Vec", "NumBuffer"), a[0].ty))) {
             return "(" + jsValue(a[0], direct) + ").length";
         }

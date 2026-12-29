@@ -43,6 +43,7 @@ part backend.js.JsFunctions;
 part backend.x64.X64Expressions;
 part backend.x64.X64Registers;
 part backend.x64.X64Buffers;
+part backend.x64.X64Bytes;
 part backend.x64.X64Integers;
 part backend.x64.X64Reals;
 part backend.x64.X64Conditions;

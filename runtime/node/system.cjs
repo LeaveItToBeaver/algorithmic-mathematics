@@ -131,6 +131,41 @@ const $sys = {
     iso: ms => new Date(ms).toISOString()
 };
 
+// The few Linux system calls that files, output and clocks need, with the same
+// results. Any other call fails as an unknown one does.
+const $calls = {
+    0: (fd, b, n) => $fs.readSync(fd, b, 0, n, null),
+    1: (fd, b, n) => $fs.writeSync(fd, b, 0, n),
+    2: (path, flags, mode) => $fs.openSync($cText(path), $openFlags(flags), mode),
+    3: fd => { $fs.closeSync(fd); return 0; },
+    17: (fd, b, n, at) => $fs.readSync(fd, b, 0, n, at),
+    18: (fd, b, n, at) => $fs.writeSync(fd, b, 0, n, at),
+    82: (from, to) => { $fs.renameSync($cText(from), $cText(to)); return 0; },
+    83: (path, mode) => { $fs.mkdirSync($cText(path), mode); return 0; },
+    84: path => { $fs.rmdirSync($cText(path)); return 0; },
+    87: path => { $fs.unlinkSync($cText(path)); return 0; }
+};
+function $openFlags(flags) {
+    const names = [[64, "O_CREAT"], [128, "O_EXCL"], [512, "O_TRUNC"], [1024, "O_APPEND"]];
+    let out = flags & 3;
+    for (const [bit, name] of names) if (flags & bit) out |= $fs.constants[name];
+    return out;
+}
+const $cText = b => b.subarray(0, b.indexOf(0));
+function $call(number, args) {
+    if (!$calls[number]) return -38;
+    const given = args.map(x => {
+        if (!$Handle.is(x)) return x;
+        const b = $store(x);
+        return Buffer.from(b.buffer, b.byteOffset, b.byteLength);
+    });
+    try { return $calls[number](...given); }
+    catch (error) {
+        if (error.errno === undefined) throw error;
+        return error.errno;
+    }
+}
+
 // Opaque handles carry no user-accessible mutable fields. The storage is a
 // private field that only this runtime can read. Only a typed immutable copy
 // crosses into array operations and adaptive algorithms.
@@ -169,6 +204,21 @@ Object.assign($sys, {
     newStrings: () => $handle("StringBuffer", []),
     appendString(b, v) { $store(b).push(v); },
     strings: b => $strings($store(b)),
+    newBytes(size) {
+        try { return $handle("Bytes", new DataView(new ArrayBuffer(size))); }
+        catch { am_fail("out of memory"); }
+    },
+    span(b, from, to) {
+        const all = $store(b);
+        if (from > to || to > all.byteLength) am_fail("no bytes from " + from + " to " + to + " in " + all.byteLength);
+        return $handle("Bytes", new DataView(all.buffer, all.byteOffset + from, to - from));
+    },
+    copyBytes(b, at, from) {
+        const to = $store(b), part = $store(from);
+        if (at + part.byteLength > to.byteLength) am_fail("no room for " + part.byteLength + " bytes at " + at + " in " + to.byteLength);
+        new Uint8Array(to.buffer, to.byteOffset + at, part.byteLength).set(new Uint8Array(part.buffer, part.byteOffset, part.byteLength));
+    },
+    call: (number, args) => $call(number, args),
     newInts: () => $handle("IntBuffer", []),
     appendInt(b, v) { $store(b).push(v); },
     intAt: (b, i) => $word($store(b), i),

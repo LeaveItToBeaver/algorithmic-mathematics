@@ -80,7 +80,8 @@ function lex(path: string, src: string): Array {
             while (i < n && src[i] != "\"") {
                 if (src[i] == "\\") {
                     i = i + 1;
-                    if (i == n || !contains("\"\\nrt", src[i])) {
+                    if (i < n && src[i] == "u") { i = codeEscape(path, src, i); }
+                    else if (i == n || !contains("\"\\nrt", src[i])) {
                         diagnostic(path, src, i - 1, "unsupported escape");
                     }
                 } else if (src[i] == "\n" || src[i] == "\r") {

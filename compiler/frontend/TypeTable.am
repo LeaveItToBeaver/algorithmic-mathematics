@@ -17,6 +17,7 @@ function listOf(item): string {
 }
 function element(ty): string {
     if (ty == "String") { return "String"; }
+    if (ty == "Bytes") { return "N"; }
     if (ty == "IntBuffer") { return "Z"; }
     if (listed(ty)) { return slice(ty, 4, len(ty)); }
     if (typedList(ty)) { return slice(ty, 5, len(ty)); }
@@ -32,7 +33,7 @@ function inPieces(world, ty): boolean {
 function numeric(ty): boolean { return contains(list("N", "Z", "R", "Number"), ty); }
 function integer(ty): boolean { return ty == "Z" || ty == "N"; }
 function collection(ty): boolean {
-    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer", "NumBuffer"), ty);
+    return contains(list("StringMap", "StringSet", "StringBuffer", "IntBuffer", "NumBuffer", "Bytes"), ty);
 }
 function primitive(ty): boolean {
     return fallible(ty) || typedList(ty) || numeric(ty) || collection(ty) || contains(list("String", "Bool", "List", "Vec", "Any", "Unit"), ty);

@@ -31,7 +31,7 @@ function bufferWrite(p, start, target): Block {
     if (p.pure && !(target.kind == "host" && target.value == "intAt" && scratch(p, target.args[0]))) {
         error(p, "an algorithm can only write to a scratch buffer it allocated");
     }
-    if (p.checking && (target.kind != "host" || target.value != "intAt" || !bufferOwner(p, target.args[0]))) {
+    if (p.checking && (target.kind != "host" || !bufferOwner(p, target.args[0]))) {
         const write = placeWrite(p, start, target);
         expect(p, ";");
         return Block(list(write), false);
@@ -46,12 +46,22 @@ function bufferWrite(p, start, target): Block {
     let rhs = value;
     if (op != "=") {
         slot = Expr(start, "var", "N", "$index", list());
-        const old = Expr(start, "host", "Z", "intAt", list(buffer, slot));
+        let old = Expr(start, "host", "Z", "intAt", list(buffer, slot));
+        if (buffer.ty == "Bytes") { old = byteAt(start, buffer, slot); }
         rhs = binary(p, old, compoundOf(op), value);
     }
-    let write = Expr(start, "host", "Unit", "setInt", list(buffer, slot, checked(p, rhs, "Z", "buffer element")));
+    const item = checked(p, rhs, "Z", "buffer element");
+    let write = Expr(start, "host", "Unit", "setInt", list(buffer, slot, item));
+    if (buffer.ty == "Bytes") { write = setByte(start, buffer, slot, item); }
     if (op != "=") { write = Expr(start, "letIn", "Unit", "$index", list(index, write)); }
     return single(start, "eval", "Unit", "", list(write), false);
+}
+// One byte of a Bytes. The last argument of a load is its kind (System.am).
+function byteAt(at, buffer, index): Expr {
+    return Expr(at, "host", "N", "load", list(buffer, index, Expr(at, "literal", "Z", "1", list())));
+}
+function setByte(at, buffer, index, value): Expr {
+    return Expr(at, "host", "Unit", "store", list(buffer, index, Expr(at, "literal", "Z", "1", list()), value));
 }
 function compoundOf(op): string { return slice(op, 0, len(op) - 1); }
 // A write to any other place: a field of a struct, or an element or field at the
@@ -80,7 +90,7 @@ function writable(p, start, e) {
         return;
     }
     if (e.kind == "host" || (e.kind == "at" && listed(e.args[0].ty))) { return; }
-    if (e.kind == "at") { complain(p, start, "indexed assignment requires a List or an IntBuffer (typed arrays are immutable)"); }
+    if (e.kind == "at") { complain(p, start, "indexed assignment requires a List or Bytes (typed arrays are immutable)"); }
     complain(p, start, "this would change a copy. Assign to a variable, a field or an element");
 }
 // name = value or name.field = value, plain or compound.
@@ -131,11 +141,17 @@ function binding(p, start, keyword): Expr {
     }
     return Expr(start, keyword, ty, id, list(code));
 }
-function loopBody(p): Array {
+function loopBody(p): Array { return loopBlock(p).nodes; }
+// The body of a loop. returns says that no break leaves it.
+function loopBlock(p): Block {
+    const outer = p.broken;
+    p.broken = false;
     p.loops = p.loops + 1;
     const body = block(p);
     p.loops = p.loops - 1;
-    return body.nodes;
+    const endless = !p.broken;
+    p.broken = outer;
+    return Block(body.nodes, endless);
 }
 // for (let i = 0; i < n; i += 1) { ... } is a while loop in a scope of its own.
 // Its third part runs the steps after each pass, also after continue.
@@ -177,11 +193,11 @@ function statement(p): Block {
         expect(p, "of");
         const items = expression(p, 1);
         expect(p, ")");
-        if (p.checking && !typedList(items.ty) && !listed(items.ty) && !contains(list("String", "List", "Any"), items.ty)) {
+        if (p.checking && !typedList(items.ty) && !listed(items.ty) && !contains(list("String", "List", "Any", "Bytes"), items.ty)) {
             error(p, "expected List or String in for loop");
         }
         const ty = element(items.ty);
-        if (listed(items.ty)) { raised(p); }
+        if (listed(items.ty) || items.ty == "Bytes") { raised(p); }
         const count = len(p.locals);
         bind(p, id, ty, false);
         const nodes = list();
@@ -197,10 +213,13 @@ function statement(p): Block {
     }
     if (eat(p, "while")) {
         const test = checked(p, expression(p, 1), "Bool", "while");
-        return single(start, "while", "Unit", "", list(test, loopBody(p), list()), false);
+        const body = loopBlock(p);
+        // Nothing runs after while (true) without a break.
+        return single(start, "while", "Unit", "", list(test, body.nodes, list()), body.returns && matchesNode(test, "literal", "true"));
     }
     if (peek(p) == "break" || peek(p) == "continue") {
         const jump = take(p);
+        if (jump == "break") { p.broken = true; }
         if (p.loops == 0) { complain(p, start, jump + " outside a loop"); }
         expect(p, ";");
         // Nothing after it runs. The loop itself never counts as returning.

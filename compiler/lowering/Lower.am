@@ -61,7 +61,7 @@ function plainCall(id): boolean {
 function quiet(e): boolean {
     if (stable(e)) { return true; }
     if (e.kind == "check") { return quiet(e.args[0]); }
-    if (e.kind == "host" && !contains(list("intAt", "numAt", "codeUnit"), e.value)) { return false; }
+    if (e.kind == "host" && !contains(list("intAt", "numAt", "codeUnit", "load", "loadReal"), e.value)) { return false; }
     if (e.kind == "call" && !plainCall(e.value)) { return false; }
     if (!contains(list("host", "call", "field", "at", "binary", "unary", "cases"), e.kind)) { return false; }
     return quietAll(e.args);
@@ -426,7 +426,7 @@ function lowerLine(l, e) {
     else if (k == "if") {
         const test = lowerExpr(l, a[0]);
         put(l, Expr(e.offset, k, ty, "", list(test, lowerLines(l, a[1]), lowerLines(l, a[2]))));
-    } else if (k == "for" && listed(a[0].ty)) { lowerEach(l, e); }
+    } else if (k == "for" && (listed(a[0].ty) || a[0].ty == "Bytes")) { lowerEach(l, e); }
     else if (k == "for") {
         const items = lowerExpr(l, a[0]);
         const outerSteps = l.steps;

@@ -19,6 +19,7 @@ function am_quote(value) { return JSON.stringify(value); }
 function am_list(...items) { return items; }
 function am_len(xs) {
     if ($Handle.is(xs) && xs.$type === "IntBuffer") return $store(xs).length;
+    if ($Handle.is(xs) && xs.$type === "Bytes") return $store(xs).byteLength;
     return $seq(xs).length;
 }
 function am_push(xs, x) {
@@ -103,6 +104,60 @@ function $wordAt(xs, i) {
 function $setWordAt(xs, i, value) {
     if (!(i >= 0 && i < xs.length)) $badIndex(i);
     xs[i] = value;
+}
+// A Bytes is a DataView. A kind is the width of an integer, plus 16 if it is
+// signed. See compiler/frontend/System.am.
+function $range(b, at, width) {
+    if (!(at >= 0 && at + width <= b.byteLength)) $badIndex(at);
+}
+function $noFit(value, kind) {
+    am_fail(value + " does not fit in " + (kind > 16 ? "an int" : "a uint") + (kind & 15) * 8);
+}
+function $long(high, low) {
+    const value = high * 4294967296 + low;
+    if (!Number.isSafeInteger(value)) am_fail("the 8 bytes hold no int");
+    return value;
+}
+function $load(b, at, kind) {
+    $range(b, at, kind & 15);
+    switch (kind) {
+        case 1: return b.getUint8(at);
+        case 2: return b.getUint16(at, true);
+        case 4: return b.getUint32(at, true);
+        case 17: return b.getInt8(at);
+        case 18: return b.getInt16(at, true);
+        case 20: return b.getInt32(at, true);
+        case 8: return $long(b.getUint32(at + 4, true), b.getUint32(at, true));
+        case 24: return $long(b.getInt32(at + 4, true), b.getUint32(at, true));
+    }
+    am_fail("unknown kind of integer");
+}
+function $put(b, at, kind, value) {
+    $range(b, at, kind & 15);
+    switch (kind) {
+        case 1: if (value < 0 || value > 255) $noFit(value, kind); b.setUint8(at, value); return;
+        case 2: if (value < 0 || value > 65535) $noFit(value, kind); b.setUint16(at, value, true); return;
+        case 4: if (value < 0 || value > 4294967295) $noFit(value, kind); b.setUint32(at, value, true); return;
+        case 17: if (value < -128 || value > 127) $noFit(value, kind); b.setInt8(at, value); return;
+        case 18: if (value < -32768 || value > 32767) $noFit(value, kind); b.setInt16(at, value, true); return;
+        case 20: if (value !== (value | 0)) $noFit(value, kind); b.setInt32(at, value, true); return;
+        case 8: if (value < 0) $noFit(value, kind); // falls through
+        case 24:
+            b.setInt32(at + 4, Math.floor(value / 4294967296), true);
+            b.setUint32(at, value, true);
+            return;
+    }
+    am_fail("unknown kind of integer");
+}
+function $loadReal(b, at, width) {
+    $range(b, at, width);
+    return width === 4 ? b.getFloat32(at, true) : b.getFloat64(at, true);
+}
+function $putReal(b, at, width, value) {
+    $range(b, at, width);
+    if (width === 8) return b.setFloat64(at, value, true);
+    if (!Number.isFinite(Math.fround(value))) am_fail(value + " does not fit in 4 bytes");
+    b.setFloat32(at, value, true);
 }
 function $real(value, where) {
     if (!Number.isFinite(value)) am_fail(where + " expected number");
@@ -197,13 +252,15 @@ function $xor(a, b) {
     return $int(($high(a) ^ $high(b)) * 4294967296 + ((a ^ b) >>> 0));
 }
 function $count(n) { if (!(n >= 0 && n <= 63)) am_fail("shift count must be 0 to 63"); }
+const $powers = Array.from({ length: 64 }, (_, n) => 2 ** n);
 function $shl(a, n) {
     $count(n);
-    return $int((a + 0) * 2 ** n);
+    return $int((a + 0) * $powers[n]);
 }
 function $shr(a, n) {
+    if ((a | 0) === a && n >= 0 && n < 32) return a >> n;
     $count(n);
-    return Math.floor((a + 0) / 2 ** n);
+    return Math.floor((a + 0) / $powers[n]);
 }
 
 // Dynamic and typed operands must agree on integer range enforcement.

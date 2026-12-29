@@ -39,7 +39,13 @@ struct Collection : enable_shared_from_this<Collection> {
     map<Text,String> entries;
     vector<Value> items;
     Words words;
+    // The memory of a Bytes, which it owns or shares with another one.
+    unsigned char* bytes=nullptr;
+    size_t size=0;
+    Handle owner;
     explicit Collection(string name):type(move(name)) {}
+    Collection(const Collection&)=delete;
+    ~Collection() { if (!owner) free(bytes); }
 };
 struct Array : enable_shared_from_this<Array> {
     vector<Value> items;

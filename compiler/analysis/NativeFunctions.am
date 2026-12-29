@@ -77,7 +77,7 @@ function nativeWrites(body, writers): boolean {
     return false;
 }
 function nativeStores(e, writers): boolean {
-    if (e.kind == "host" && contains(list("setInt", "setNum", "setAt", "appendInt", "appendNum", "append", "cut"), e.value)) { return true; }
+    if (e.kind == "host" && contains(list("setInt", "setNum", "setAt", "store", "storeReal", "appendInt", "appendNum", "append", "cut"), e.value)) { return true; }
     if (loopCalls(e, "std$Arrays$swap")) { return true; }
     if (e.kind == "call" && contains(writers, e.value)) { return true; }
     let i = 0;
@@ -215,7 +215,8 @@ function inlineBodyFits(f): boolean {
     if (line.kind == "eval") {
         let e = line.args[0];
         if (matchesNode(e, "letIn", "$index")) { e = e.args[1]; }
-        if (!matchesNode(e, "host", "setInt") && !matchesNode(e, "host", "setNum") && !loopCalls(e, "std$Arrays$swap")) { return false; }
+        const write = e.kind == "host" && contains(list("setInt", "setNum", "store", "storeReal"), e.value);
+        if (!write && !loopCalls(e, "std$Arrays$swap")) { return false; }
     } else if (line.kind == "set") { return inlineSize(line.args[1], f.name) <= 40; }
     else if (line.kind != "return") { return false; }
     return inlineSize(line.args[0], f.name) <= 40;

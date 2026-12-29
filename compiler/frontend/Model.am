@@ -25,19 +25,20 @@ record Frame(locals: Array, captures: Array, up: Any);
 // scratch holds the bindings an algorithm body allocated itself, by identity.
 // types are the parameters of the generic declaration being read, suffix its
 // types as part of its name, and note the same for messages. expected is the
-// type that the next expression should have, or Any.
+// type that the next expression should have, or Any. broken says that the loop
+// being read has a break.
 record Parser(
     path: string, source: string, tokens: Array, let pos: uint,
     defs: Array, let locals: Array, let checking: boolean, let math: boolean,
     let output: string, let prefix: string, uses: Array, let pure: boolean,
     let scratch: Array, world: World, home: int, file: int, let loops: int,
     let subject: boolean, types: Array, let suffix: string, let note: string,
-    let expected: string, let captures: Array, let frame: Any
+    let expected: string, let captures: Array, let frame: Any, let broken: boolean
 );
 function parserAt(world, home, file, start): Parser {
     const owner = world.homes[home];
     const input = owner.files[file];
     return Parser(input.path, input.text, input.tokens, start, owner.defs, list(),
         true, false, "Any", owner.prefix, owner.uses, false, list(), world, home, file, 0, false,
-        list(), "", "", "Any", list(), false);
+        list(), "", "", "Any", list(), false, false);
 }

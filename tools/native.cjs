@@ -241,7 +241,7 @@ function lower(program, trust = false, abi = null) {
                 case "eval": return x + ";";
                 case "return": return "return " + x + ";";
                 case "if": return "if (" + x + ")" + block(a[1]) + (a[2].length ? "else " + block(a[2]) : "");
-                case "while": return loop("while (" + x + ")", a[1], a[2]);
+                case "while": return loop(x === "true" ? "loop " : "while (" + x + ")", a[1], a[2]);
                 case "for":
                     if (a[0].ty !== "List:Z") unsupported("for expects Array<int>");
                     return loop("for " + id + " in (" + x + ").0.values.iter().copied() ", a[1], []);

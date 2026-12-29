@@ -105,7 +105,8 @@ function xLoopInteger(c, plan, e, slow, exact) {
     else if (matchesNode(e, "host", "codeUnit")) {
         xCheckedIndex(c, plan, e.args, slow);
         push(c.lines, "0fb70441"); // movzx eax,word [rcx+rax*2]
-    } else if (e.kind == "at" || e.kind == "host") { xReadWord(c, plan, e.args, slow); }
+    } else if (matchesNode(e, "host", "load")) { xLoadBytes(c, plan, e, slow); }
+    else if (e.kind == "at" || e.kind == "host") { xReadWord(c, plan, e.args, slow); }
     else if (e.kind == "literal") {
         if (wordLiteral(e)) {
             push(c.lines, "b8"); // mov eax,imm32

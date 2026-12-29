@@ -8,7 +8,7 @@ function jsWhile(condition, body, steps): string {
         let i = 0;
         while (i < len(plan.views)) {
             const view = plan.views[i];
-            if (view.ty == "IntBuffer") {
+            if (view.ty == "IntBuffer" || view.ty == "Bytes") {
                 bindings = bindings + "const " + jsView(view) + "=$store(" + js(view) + ");";
             }
             i = i + 1;

@@ -39,6 +39,13 @@ static Value literal(const string& s) {
         string out;
         for (size_t i=1;i+1<s.size();++i) {
             if (s[i]!='\\') out+=s[i];
+            else if (s[i+1]=='u') {
+                // The compiler has checked the digits of \u{1F600}.
+                char* close=nullptr;
+                const auto code=char32_t(strtoul(s.c_str()+i+3,&close,16));
+                out+=wstring_convert<codecvt_utf8<char32_t>,char32_t>().to_bytes(code);
+                i=size_t(close-s.c_str());
+            }
             else {
                 char c=s[++i];
                 out+=c=='n'?'\n':c=='r'?'\r':c=='t'?'\t':c;
@@ -230,6 +237,13 @@ static constexpr size_t frameLimit=8192;
 static bool viewWords(const Value& v, unsigned buffer, int64_t* view) {
     auto handle=get_if<Handle>(&v);
     auto list=get_if<List>(&v);
+    if (buffer==3) {
+        if (!handle || (*handle)->type!="Bytes") return false;
+        view[0]=reinterpret_cast<int64_t>((*handle)->bytes);
+        view[1]=static_cast<int64_t>((*handle)->size);
+        view[2]=reinterpret_cast<int64_t>(handle->get());
+        return true;
+    }
     if (buffer ? !handle || (*handle)->type!=(buffer==1 ? "IntBuffer" : "NumBuffer") : !list || !(*list)->packed()) return false;
     const Words& words=buffer ? (*handle)->words : (*list)->words;
     view[0]=reinterpret_cast<int64_t>(words.data());
@@ -298,7 +312,7 @@ int64_t rt_args_native(int64_t* words, const char* kinds) {
             break;
         }
         default:
-            if (!viewWords(v,kinds[i]=='b' ? 1 : kinds[i]=='n' ? 2 : 0,words)) return 0;
+            if (!viewWords(v,kinds[i]=='b' ? 1 : kinds[i]=='n' ? 2 : kinds[i]=='y' ? 3 : 0,words)) return 0;
             words+=3;
         }
     }
@@ -331,7 +345,7 @@ int rt_retry(unsigned loop) {
     return 0;
 }
 void rt_view_i64(unsigned buffer, int64_t* view) {
-    if (!viewWords(take(),buffer,view)) fail(buffer ? "expected a List of numbers" : "expected an integer snapshot");
+    if (!viewWords(take(),buffer,view)) fail(buffer==3 ? "expected Bytes" : buffer ? "expected a List of numbers" : "expected an integer snapshot");
 }
 void rt_view_text(int64_t* view) {
     const auto s=viewText(stringOf(top()));
@@ -539,6 +553,7 @@ void rt_read() {
 void rt_len() {
     Value& value=top();
     auto h=get_if<Handle>(&value);
+    if (h && (*h)->type=="Bytes") { value=double((*h)->size); return; }
     const double n=h && ((*h)->type=="IntBuffer" || (*h)->type=="NumBuffer") ? (*h)->words.size() : length(value);
     value=n;
 }
@@ -646,4 +661,5 @@ void rt_lowerBound() {
 // std.* host functions use the same take/give ABI as the core primitives.
 #include "system.hpp"
 #include "collections.hpp"
+#include "memory.hpp"
 #include "process.hpp"

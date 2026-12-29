@@ -68,6 +68,7 @@ function sharedType(p, yes, no): string {
 // Whether a list with elements of this type is a List<T> without being told.
 // Scalars can also go into an immutable Array<T> or a dynamic list.
 function grouped(p, ty): boolean {
+    if (listed(ty) || collection(ty)) { return true; }
     const def = find(p.world.types, ty);
     return def != false && !(def.kind == "enum" && plainEnum(def));
 }
@@ -220,6 +221,8 @@ function declaredValue(p, start, id, want): Expr {
 }
 
 function atom(p): Expr {
+    // In a match, the last call of a chain is the one whose Result it handles.
+    const handled = p.subject;
     let value = primary(p);
     while (peek(p) == "." || peek(p) == "[" || (peek(p) == "(" && callable(p, value))) {
         if (peek(p) == "(") { value = invoke(p, value); }
@@ -227,6 +230,7 @@ function atom(p): Expr {
             const at = position(p);
             const key = name(p);
             const def = find(p.world.types, value.ty);
+            p.subject = handled;
             if (peek(p) == "(") { value = methodCall(p, value, key, at); }
             else if (key == "index" && def != false && def.kind == "enum" && plainEnum(def)) {
                 value = Expr(value.offset, "enumIndex", "N", "", list(value));
@@ -236,11 +240,14 @@ function atom(p): Expr {
             }
         } else {
             expect(p, "[");
+            p.subject = false;
             const offset = expression(p, 1);
             expect(p, "]");
             if (value.ty == "IntBuffer") {
                 const index = checked(p, offset, "N", "buffer index");
                 value = Expr(value.offset, "host", "Z", "intAt", list(value, index));
+            } else if (value.ty == "Bytes") {
+                value = byteAt(value.offset, value, checked(p, offset, "N", "buffer index"));
             } else if (listed(value.ty)) {
                 const index = checked(p, offset, "N", "buffer index");
                 value = Expr(value.offset, "at", element(value.ty), "", list(value, index));

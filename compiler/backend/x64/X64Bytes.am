@@ -1,0 +1,82 @@
+// Loads and stores in a Bytes. A kind is the width of an integer in bytes,
+// plus 16 if it is signed. The memory of a Bytes never moves or changes its
+// length, so a view stays valid. Two of them can share memory. Every load and
+// store therefore goes to memory, in order.
+
+// The index in rax and the base in rcx, with room for width bytes.
+function xBytesIndex(c, plan, args, width, slow) {
+    if (width == 1) {
+        xCheckedIndex(c, plan, args, slow);
+        return;
+    }
+    // The index is a uint, so it is at least zero. The end of a negative one
+    // could look like a small number.
+    const slot = xViewSlot(plan, args[0]);
+    xLoopInteger(c, plan, args[1], slow, false);
+    push(c.lines, "488d50" + xByte(width - 1)); // lea rdx,[rax+width-1]
+    xWord(c, "483b95", slot + 1); // cmp rdx,count
+    xJump(c, "0f83", slow); // jae
+    xWord(c, "488b8d", slot); // rcx = base
+}
+function xBytesWidth(kind): int { return digitsOf(kind) % 16; }
+function xLoadBytes(c, plan, e, slow) {
+    const kind = e.args[2].value;
+    xBytesIndex(c, plan, e.args, xBytesWidth(kind), slow);
+    if (kind == "1") { push(c.lines, "0fb60401"); }         // movzx eax,byte [rcx+rax]
+    else if (kind == "2") { push(c.lines, "0fb70401"); }    // movzx eax,word [rcx+rax]
+    else if (kind == "4") { push(c.lines, "8b0401"); }      // mov eax,[rcx+rax]
+    else if (kind == "17") { push(c.lines, "480fbe0401"); } // movsx rax,byte [rcx+rax]
+    else if (kind == "18") { push(c.lines, "480fbf0401"); } // movsx rax,word [rcx+rax]
+    else if (kind == "20") { push(c.lines, "48630401"); }   // movsxd rax,dword [rcx+rax]
+    else {
+        push(c.lines, "488b0401"); // mov rax,[rcx+rax]
+        xCheckMagnitude(c, slow);
+        if (kind == "8") { xCheckKind(c, "N", slow); }
+    }
+}
+// Whether every value of e fits an unsigned kind, as in x & 255.
+function xFitsBytes(e, width): boolean {
+    const limits = list("255", "65535", "4294967295");
+    const most = limits[half(width)];
+    let value = xPlain(e);
+    if (matchesNode(value, "binary", "&")) { value = xPlain(value.args[1]); }
+    if (matchesNode(value, "host", "load")) { return digitsOf(value.args[2].value) <= width; }
+    if (!wordLiteral(value)) { return false; }
+    return len(value.value) < len(most) || (len(value.value) == len(most) && value.value <= most);
+}
+// The address of the bytes stays in rcx while the value is evaluated.
+function xStoreBytes(c, plan, e, slow) {
+    const kind = e.args[2].value;
+    const width = xBytesWidth(kind);
+    const value = xPlain(e.args[3]);
+    const real = e.value == "storeReal";
+    const plain = !real && (xNamedWord(plan, value) || wordLiteral(value));
+    xBytesIndex(c, plan, e.args, width, slow);
+    push(c.lines, "4801c1"); // add rcx,rax
+    if (!plain) { push(c.lines, "51"); } // push rcx
+    if (real) { xLoopReal(c, plan, value, slow); }
+    else { xLoopInteger(c, plan, value, slow, false); }
+    if (!plain) { push(c.lines, "59"); } // pop rcx
+    if (real) {
+        if (width == 4) {
+            push(c.lines, "f20f5ac0660f7ec0"); // cvtsd2ss xmm0,xmm0 / movd eax,xmm0
+            push(c.lines, "89c281e20000807f"); // mov edx,eax / and edx,0x7f800000
+            push(c.lines, "81fa0000807f"); // cmp edx,0x7f800000
+            xJump(c, "0f84", slow); // the number is too large for 4 bytes
+            push(c.lines, "8901"); // mov [rcx],eax
+        } else { push(c.lines, "f20f1101"); } // movsd [rcx],xmm0
+        return;
+    }
+    if (kind == "8") { xCheckKind(c, "N", slow); }
+    else if (digitsOf(kind) < 8 && !xFitsBytes(value, width)) {
+        push(c.lines, "4889c248c1ea" + xByte(width * 8)); // mov rdx,rax / shr rdx,bits
+        xJump(c, "0f85", slow);
+    } else if (kind == "17") { push(c.lines, "480fbed04839c2"); } // movsx rdx,al / cmp rdx,rax
+    else if (kind == "18") { push(c.lines, "480fbfd04839c2"); } // movsx rdx,ax / cmp rdx,rax
+    else if (kind == "20") { push(c.lines, "4863d04839c2"); } // movsxd rdx,eax / cmp rdx,rax
+    if (contains(list("17", "18", "20"), kind)) { xJump(c, "0f85", slow); }
+    if (width == 1) { push(c.lines, "8801"); }       // mov [rcx],al
+    else if (width == 2) { push(c.lines, "668901"); } // mov [rcx],ax
+    else if (width == 4) { push(c.lines, "8901"); }   // mov [rcx],eax
+    else { push(c.lines, "488901"); }                 // mov [rcx],rax
+}
