@@ -18,6 +18,7 @@ use Algorithms.Method, Algorithms.Fault
 // microseconds that each of three measurements takes at least. Zero turns
 // timing off.
 
+// For score every answer is Correct.
 enum Verdict { Correct, Wrong, Failed, Refused }
 // One method on one input, by their positions. micros is zero if the answer
 // was not correct or timing is off. points is for score.
