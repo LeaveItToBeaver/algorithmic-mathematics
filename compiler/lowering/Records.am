@@ -1,0 +1,307 @@
+// Records as parameters. Native code has no form for a record, but many
+// functions only read fields that never change, such as the lists of a table.
+// Such a function gets a version that takes those fields instead:
+//
+//     function at(g: Grid, x: int, y: int)     g.cells, g.width
+//     function at$open(g$cells: ..., g$width: ..., x: int, y: int)
+//
+// Calls use it where the argument is a variable or a path of fields. The
+// original stays for the others and for programs that export it.
+
+// A parameter that could be opened. fields are those its function reads and
+// those of the functions it passes the parameter on to.
+record Opening(fn: Fn, index: int, shape: Fn, fields: Array, passes: Array, let ok: boolean, let snapshot: boolean, let changes: boolean);
+record Pass(call: Expr, index: int);
+
+function openRecords(functions, exports): Array {
+    const shapes = list();
+    const openings = list();
+    let i = 0;
+    while (i < len(functions)) {
+        if (functions[i].kind == "record") { push(shapes, functions[i]); }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(functions)) {
+        const f = functions[i];
+        let j = 0;
+        while (f.kind == "function" && j < len(f.params)) {
+            const shape = find(shapes, f.params[j].ty);
+            if (shape != false) { push(openings, openingOf(f, j, shape)); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    settleOpenings(openings);
+    const out = list();
+    i = 0;
+    while (i < len(functions)) {
+        const f = functions[i];
+        push(out, rewritten(f, f.name, f.params, openings, list()));
+        const own = openedParams(openings, f.name);
+        if (len(own) > 0) { push(out, rewritten(f, f.name + "$open", openParams(f, own), openings, own)); }
+        i = i + 1;
+    }
+    return reachable(out, openings, exports);
+}
+function openingOf(f, index, shape): Opening {
+    const opening = Opening(f, index, shape, list(), list(), true, false, false);
+    const blocks = list(f.pre, f.post, f.body);
+    let i = 0;
+    while (i < len(blocks)) {
+        openUses(opening, f.params[index].name, blocks[i]);
+        i = i + 1;
+    }
+    // A writable scalar can be sampled at entry only in a leaf that
+    // cannot update any record (including through an alias).
+    if (opening.snapshot && opening.changes) { opening.ok = false; }
+    return opening;
+}
+function openUses(opening, id, nodes) {
+    let i = 0;
+    while (i < len(nodes)) {
+        openUse(opening, id, nodes[i]);
+        i = i + 1;
+    }
+}
+function openUse(opening, id, e) {
+    const inner = innerBlocks(e);
+    if (e.kind == "set" || (e.kind == "call" && !plainCall(e.value))) { opening.changes = true; }
+    if (e.kind == "host" && !contains(list("intAt", "numAt", "setInt", "setNum", "codeUnit", "load", "loadReal", "store", "storeReal"), e.value)) {
+        opening.changes = true;
+    }
+    if (e.kind == "var" || e.kind == "set") {
+        if (e.value == id) { opening.ok = false; }
+        if (e.kind == "set") { openUse(opening, id, e.args[1]); }
+    } else if (len(inner) > 0) {
+        if (e.kind != "scope") { openUse(opening, id, e.args[0]); }
+        let i = 0;
+        while (i < len(inner)) {
+            openUses(opening, id, inner[i]);
+            i = i + 1;
+        }
+    } else if (e.kind == "field" && e.args[0].kind == "var" && e.args[0].value == id) {
+        const field = find(opening.shape.params, e.value);
+        if (field == false || (field.writable && !nativeScalar(field.ty))) { opening.ok = false; }
+        else {
+            if (field.writable) { opening.snapshot = true; }
+            if (find(opening.fields, e.value) == false) { push(opening.fields, field); }
+        }
+    } else if (e.kind == "check") { openUse(opening, id, e.args[0]); }
+    else {
+        let i = 0;
+        while (i < len(e.args)) {
+            const arg = e.args[i];
+            if (e.kind == "call" && arg.kind == "var" && arg.value == id) { push(opening.passes, Pass(e, i)); }
+            else { openUse(opening, id, arg); }
+            i = i + 1;
+        }
+    }
+}
+function openingFor(openings, callee, index) {
+    let i = 0;
+    while (i < len(openings)) {
+        const o = openings[i];
+        if (o.ok && o.index == index && o.fn.name == callee) { return o; }
+        i = i + 1;
+    }
+    return false;
+}
+// Passing the record on is fine if the function it goes to can be opened too.
+// Assume that at first, and take it back until nothing changes.
+function settleOpenings(openings) {
+    let settled = false;
+    while (!settled) {
+        settled = true;
+        let i = 0;
+        while (i < len(openings)) {
+            const o = openings[i];
+            let j = 0;
+            while (o.ok && j < len(o.passes)) {
+                const next = openingFor(openings, o.passes[j].call.value, o.passes[j].index);
+                if (next == false || next.snapshot || !opens(o.passes[j].call, openings)) { o.ok = false; settled = false; }
+                else if (addFields(o.fields, next.fields)) { settled = false; }
+                j = j + 1;
+            }
+            // Too many parameters cost more than one record.
+            if (o.ok && len(o.fields) > 24) { o.ok = false; settled = false; }
+            i = i + 1;
+        }
+    }
+}
+function addFields(fields, more): boolean {
+    let added = false;
+    let i = 0;
+    while (i < len(more)) {
+        if (find(fields, more[i].name) == false) { push(fields, more[i]); added = true; }
+        i = i + 1;
+    }
+    return added;
+}
+function openedParams(openings, id): Array {
+    const own = list();
+    let i = 0;
+    while (i < len(openings)) {
+        if (openings[i].ok && openings[i].fn.name == id) { push(own, openings[i]); }
+        i = i + 1;
+    }
+    return own;
+}
+function openParams(f, own): Array {
+    const params = list();
+    let i = 0;
+    while (i < len(f.params)) {
+        const o = openingFor(own, f.name, i);
+        let j = 0;
+        while (o != false && j < len(o.fields)) {
+            push(params, Binding(f.params[i].name + "$" + o.fields[j].name, o.fields[j].ty, false));
+            j = j + 1;
+        }
+        if (o == false) { push(params, f.params[i]); }
+        i = i + 1;
+    }
+    return params;
+}
+// f with calls to opened versions. own are its parameters that became fields.
+function rewritten(f, id, params, openings, own): Fn {
+    const alternatives = list();
+    let i = 0;
+    while (i < len(f.alternatives)) {
+        const alt = f.alternatives[i];
+        push(alternatives, Alternative(alt.name, openExpr(alt.guard, openings, own), openLines(alt.body, openings, own)));
+        i = i + 1;
+    }
+    return Fn(f.path, f.offset, id, f.kind, params, f.ty, openLines(f.pre, openings, own), openLines(f.post, openings, own),
+        openLines(f.body, openings, own), alternatives, f.scan);
+}
+function openLines(nodes, openings, own): Array {
+    const out = list();
+    let i = 0;
+    while (i < len(nodes)) {
+        push(out, openExpr(nodes[i], openings, own));
+        i = i + 1;
+    }
+    return out;
+}
+function openName(own, id): boolean {
+    let i = 0;
+    while (i < len(own)) {
+        if (own[i].fn.params[own[i].index].name == id) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+function openExpr(e, openings, own): Expr {
+    const k = e.kind;
+    const a = e.args;
+    if (k == "scope") { return Expr(e.offset, k, e.ty, e.value, list(openLines(a[0], openings, own))); }
+    if (k == "for") { return Expr(e.offset, k, e.ty, e.value, list(openExpr(a[0], openings, own), openLines(a[1], openings, own))); }
+    if (k == "if" || k == "while") {
+        return Expr(e.offset, k, e.ty, e.value, list(openExpr(a[0], openings, own), openLines(a[1], openings, own), openLines(a[2], openings, own)));
+    }
+    if (k == "set") { return Expr(e.offset, k, e.ty, e.value, list(a[0], openExpr(a[1], openings, own))); }
+    if (k == "check") { return Expr(e.offset, k, e.ty, e.value, list(openExpr(a[0], openings, own), a[1])); }
+    if (k == "field" && a[0].kind == "var" && openName(own, a[0].value)) {
+        return Expr(e.offset, "var", e.ty, a[0].value + "$" + e.value, list());
+    }
+    if (k == "call") { return openCall(e, openings, own); }
+    if (len(a) == 0) { return e; }
+    return Expr(e.offset, k, e.ty, e.value, openLines(a, openings, own));
+}
+// A variable or a path of fields, which can be read once for each field.
+function openPath(e): boolean {
+    let root = e;
+    while (root.kind == "field") { root = root.args[0]; }
+    return root.kind == "var";
+}
+// Whether a call can use the opened version of its function.
+function opens(e, openings): boolean {
+    let any = false;
+    let changing = false;
+    let i = 0;
+    while (i < len(e.args)) {
+        const o = openingFor(openings, e.value, i);
+        if (o != false) {
+            if (!openPath(e.args[i])) { return false; }
+            any = true;
+            changing = changing || o.snapshot || e.args[i].kind == "field";
+        }
+        i = i + 1;
+    }
+    // A call in another argument could replace a record on the path.
+    return any && (!changing || quietAll(e.args));
+}
+function openCall(e, openings, own): Expr {
+    if (!opens(e, openings)) { return Expr(e.offset, e.kind, e.ty, e.value, openLines(e.args, openings, own)); }
+    const args = list();
+    let i = 0;
+    while (i < len(e.args)) {
+        const o = openingFor(openings, e.value, i);
+        let j = 0;
+        while (o != false && j < len(o.fields)) {
+            const field = Expr(e.args[i].offset, "field", o.fields[j].ty, o.fields[j].name, list(e.args[i]));
+            push(args, openExpr(field, openings, own));
+            j = j + 1;
+        }
+        if (o == false) { push(args, openExpr(e.args[i], openings, own)); }
+        i = i + 1;
+    }
+    return Expr(e.offset, "call", e.ty, e.value + "$open", args);
+}
+// Leave out originals that no call needs any more.
+function reachable(functions, openings, exports): Array {
+    const wanted = list();
+    let i = 0;
+    while (i < len(functions)) {
+        const f = functions[i];
+        if (contains(exports, f.name) || len(openedParams(openings, f.name)) == 0) {
+            if (!openedVersion(f.name)) { push(wanted, f.name); }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(wanted)) {
+        const f = find(functions, wanted[i]);
+        if (f != false) {
+            callsIn(f.pre, wanted);
+            callsIn(f.post, wanted);
+            callsIn(f.body, wanted);
+            let j = 0;
+            while (j < len(f.alternatives)) {
+                callsIn(list(f.alternatives[j].guard), wanted);
+                callsIn(f.alternatives[j].body, wanted);
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    const kept = list();
+    i = 0;
+    while (i < len(functions)) {
+        if (contains(wanted, functions[i].name)) { push(kept, functions[i]); }
+        i = i + 1;
+    }
+    return kept;
+}
+function openedVersion(id): boolean { return len(id) > 5 && slice(id, len(id) - 5, len(id)) == "$open"; }
+function callsIn(nodes, wanted) {
+    let i = 0;
+    while (i < len(nodes)) {
+        const e = nodes[i];
+        const inner = innerBlocks(e);
+        if (len(inner) > 0) {
+            if (e.kind != "scope") { callsIn(list(e.args[0]), wanted); }
+            let j = 0;
+            while (j < len(inner)) {
+                callsIn(inner[j], wanted);
+                j = j + 1;
+            }
+        } else if (e.kind == "set") { callsIn(list(e.args[1]), wanted); }
+        else if (e.kind == "check") { callsIn(list(e.args[0]), wanted); }
+        else {
+            if (e.kind == "call" && !contains(wanted, e.value)) { push(wanted, e.value); }
+            callsIn(e.args, wanted);
+        }
+        i = i + 1;
+    }
+}

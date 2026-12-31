@@ -1,0 +1,164 @@
+// Default values, named arguments and patterns that open a record.
+
+// The default of a parameter or field, read again wherever a call leaves the
+// argument out. from is its first token. Its rules are those of a constant.
+record Default(param: Binding, home: int, file: int, from: uint, types: Array);
+
+// = value after the type of a parameter. The cursor is after the '='.
+function defaultFor(p, param) {
+    push(p.world.defaults, Default(param, p.home, p.file, p.pos, p.types));
+    const pure = p.pure;
+    p.pure = true;
+    p.expected = param.ty;
+    const value = expression(p, 1);
+    if (!openType(param.ty)) { checked(p, value, param.ty, param.name); }
+    p.pure = pure;
+}
+function defaultOf(world, param) {
+    let i = len(world.defaults);
+    while (i > 0) {
+        i = i - 1;
+        if (world.defaults[i].param == param) { return world.defaults[i]; }
+    }
+    return false;
+}
+// The value of an argument that was left out. ty is the type of the
+// parameter, which a generic call may know only once it read the others.
+function omitted(p, offset, param, ty): Expr {
+    const known = defaultOf(p.world, param);
+    const q = parserAt(p.world, known.home, known.file, known.from);
+    let i = 0;
+    while (i < len(known.types)) {
+        push(q.types, known.types[i]);
+        i = i + 1;
+    }
+    q.pure = true;
+    q.expected = ty;
+    const value = checked(q, expression(q, 1), ty, param.name);
+    return Expr(offset, value.kind, value.ty, value.value, value.args);
+}
+// Stands for an argument until its value is read.
+function leftOut(p, offset, param): Expr { return Expr(offset, "omitted", "Any", "", list(param)); }
+
+// name: value. Named arguments come last and in the order of the parameters,
+// so that arguments are always evaluated from left to right. Any that have a
+// default can be left out. args gets a mark for each that is.
+function argumentName(p, params, args, id, named): boolean {
+    const word = peek(p);
+    const next = p.pos + 1;
+    const naming = word != "" && letter(word[0]) && next < len(p.tokens) && p.tokens[next].raw == ":";
+    if (!naming) {
+        if (named) { error(p, "an argument after a named one needs a name too"); }
+        return false;
+    }
+    const at = position(p);
+    name(p);
+    take(p);
+    if (!p.checking) { return true; }
+    let i = 0;
+    while (i < len(params) && params[i].name != word) { i = i + 1; }
+    if (i == len(params)) { complain(p, at, id + " has no parameter " + word); }
+    if (i < len(args)) {
+        if (named) { complain(p, at, "name arguments in the order of " + id + "(" + parameterNames(params) + ")"); }
+        complain(p, at, "two values for " + word);
+    }
+    while (len(args) < i) { skipArgument(p, at, params, args, id); }
+    return true;
+}
+function parameterNames(params): string {
+    const names = list();
+    let i = 0;
+    while (i < len(params)) {
+        push(names, params[i].name);
+        i = i + 1;
+    }
+    return join(names, ", ");
+}
+function skipArgument(p, at, params, args, id) {
+    const param = params[len(args)];
+    if (defaultOf(p.world, param) == false) { complain(p, at, id + " needs a value for " + param.name); }
+    push(args, leftOut(p, at, param));
+}
+// Marks for the defaults after the last argument.
+function finishArguments(p, start, params, args) {
+    while (p.checking && len(args) < len(params) && defaultOf(p.world, params[len(args)]) != false) {
+        push(args, leftOut(p, start, params[len(args)]));
+    }
+}
+
+// const Vec2(x, y) = value; gives each field a name, and const (x, y) = value
+// each item of a tuple. _ skips one.
+function opening(p): boolean {
+    if (peek(p) == "(") { return true; }
+    let i = p.pos;
+    while (i + 2 < len(p.tokens) && p.tokens[i + 1].raw == ".") { i = i + 2; }
+    return i + 1 < len(p.tokens) && p.tokens[i + 1].raw == "(";
+}
+record Pattern(offset: uint, ty: string, names: Array);
+function patternId(pattern): string { return "open" + text(pattern.offset) + "$"; }
+function openPattern(p): Pattern {
+    const at = position(p);
+    let id = "";
+    if (peek(p) != "(") { id = name(p); }
+    while (eat(p, ".")) { id = id + "." + name(p); }
+    expect(p, "(");
+    const names = list();
+    let more = !eat(p, ")");
+    while (more) {
+        push(names, name(p));
+        more = eat(p, ",");
+        if (!more) { expect(p, ")"); }
+    }
+    return Pattern(at, id, names);
+}
+// The names of a pattern as constants or variables for the fields of e.
+function openInto(p, pattern, e, keyword, nodes) {
+    let members = list();
+    if (p.checking) {
+        const def = find(p.world.types, e.ty);
+        if (pattern.ty == "" && !(tupleType(e.ty) && len(def.members) == len(pattern.names))) {
+            complain(p, pattern.offset, "tuple binding needs " + text(len(pattern.names)) + " items, got " + typeName(e.ty));
+        }
+        if (def == false || (def.kind != "record" && def.kind != "struct")) {
+            complain(p, e.offset, "only a struct or a record can be opened, got " + typeName(e.ty));
+        }
+        const wanted = find(p.defs, pattern.ty);
+        let head = "";
+        if (wanted != false && wanted.kind == "template") { head = wanted.origin.name; }
+        else if (wanted != false) { head = wanted.ty; }
+        if (pattern.ty != "" && typeHead(e.ty) != head) {
+            complain(p, pattern.offset, "expected " + typeName(typeHead(e.ty)) + "(" + parameterNames(def.members) + ")");
+        }
+        members = def.members;
+        if (len(members) != len(pattern.names)) {
+            complain(p, pattern.offset, typeName(typeHead(e.ty)) + " has " + text(len(members)) + " fields, got " + text(len(pattern.names)) + " names");
+        }
+    }
+    let i = 0;
+    while (i < len(pattern.names)) {
+        let ty = "Any";
+        if (i < len(members)) { ty = members[i].ty; }
+        if (pattern.names[i] != "_") {
+            bind(p, pattern.names[i], ty, keyword == "let");
+            if (p.checking) {
+                const field = Expr(pattern.offset, "field", ty, members[i].name, list(e));
+                push(nodes, Expr(pattern.offset, keyword, ty, pattern.names[i], list(field)));
+            }
+        }
+        i = i + 1;
+    }
+}
+function openBinding(p, keyword, nodes) {
+    const pattern = openPattern(p);
+    let ty = "Any";
+    if (pattern.ty == "") { ty = annotation(p, ":"); }
+    expect(p, "=");
+    p.expected = ty;
+    let value = annotated(p, expression(p, 1), ty, "tuple");
+    if (value.kind != "var" || value.ty == "Any") {
+        const id = patternId(pattern);
+        push(nodes, Expr(pattern.offset, "const", value.ty, id, list(value)));
+        value = Expr(value.offset, "var", value.ty, id, list());
+    }
+    openInto(p, pattern, value, keyword, nodes);
+}

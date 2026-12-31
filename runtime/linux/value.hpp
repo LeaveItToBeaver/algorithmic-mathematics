@@ -27,18 +27,6 @@ using List = shared_ptr<Array>;
 using Object = shared_ptr<Record>;
 struct Collection;
 using Handle = shared_ptr<Collection>;
-// Keep a Choice one shared pointer wide in the boxed value stack.
-struct Variant {
-    string id;
-    List payload;
-    string tag() const { return id.substr(id.find('#')+1); }
-};
-struct Choice {
-    shared_ptr<const Variant> value;
-    bool operator==(const Choice& other) const {
-        return value == other.value || (!value->payload && !other.value->payload && value->id == other.value->id);
-    }
-};
 // The wide kinds share a 64-bit payload. Promote before operating so even
 // signed minimum divided by -1 can be checked without undefined behavior.
 struct Wide {
@@ -50,7 +38,7 @@ struct Wide {
     }
     bool operator==(const Wide& other) const { return value() == other.value(); }
 };
-using Value = variant<monostate, bool, double, String, List, Object, Handle, Choice, Wide>;
+using Value = variant<monostate, bool, double, String, List, Object, Handle, Wide>;
 // A safe integer never occupies INT64_MIN. Keep the observable sign of
 // zero in a spare word, including across snapshots and ordinary indexing.
 using Words = vector<int64_t>;
@@ -62,53 +50,34 @@ struct Collection : enable_shared_from_this<Collection> {
     map<Text,String> entries;
     vector<Value> items;
     Words words;
+    // The memory of a Bytes, which it owns or shares with another one.
+    unsigned char* bytes=nullptr;
+    size_t size=0;
+    Handle owner;
     explicit Collection(string name):type(move(name)) {}
+    Collection(const Collection&)=delete;
+    ~Collection() { if (!owner) free(bytes); }
 };
-[[noreturn]] inline void fail(const string& message);
-// Checked code retains the nominal type. Native code only needs the
-// ordinal of a nullary member between entry, exit and continuation points.
-inline int64_t ordinal(const Value& value) {
-    const auto& id=get<Choice>(value).value->id;
-    size_t start=id.find(':',5)+1;
-    const auto tag=id.substr(id.find('#')+1);
-    for (int64_t n=0; ; ++n) {
-        const auto end=id.find('.',start);
-        if (end==string::npos) fail("invalid enum tag");
-        if (id.compare(start,end-start,tag)==0) return n;
-        start=end+1;
-    }
-}
-inline Choice choiceAt(int64_t index, const string& id) {
-    size_t start=id.find(':',5)+1;
-    for (int64_t n=0; ; ++n) {
-        const auto end=id.find('.',start);
-        if (end==string::npos) fail("invalid enum ordinal");
-        if (n==index) {
-            return Choice{make_shared<const Variant>(Variant{id+"#"+id.substr(start,end-start),{}})};
-        }
-        start=end+1;
-    }
-}
 struct Array : enable_shared_from_this<Array> {
     vector<Value> items;
     Words words;
     string type;
-    bool choices() const { return type.rfind("List:Enum:",0)==0 && type.back()=='.'; }
     bool packed() const {
         return type=="List:Z" || type=="List:N" || type=="List:i8" || type=="List:u8" ||
-            type=="List:i16" || type=="List:u16" || type=="List:i32" || type=="List:u32" || choices();
+            type=="List:i16" || type=="List:u16" || type=="List:i32" || type=="List:u32";
     }
     size_t size() const { return words.size()+items.size(); }
-    Value at(size_t i) const {
-        if (words.empty()) return items.at(i);
-        if (choices()) return choiceAt(words.at(i), type.substr(5));
-        return unpack(words.at(i));
-    }
+    Value at(size_t i) const { return words.empty() ? items.at(i) : Value(unpack(words.at(i))); }
 };
-struct Field { string key, writable; Value value; };
-struct Record { string type; vector<Field> fields; };
+// What the records made by one constructor have in common. writable holds the
+// type of each field that can be assigned and is empty for the others.
+struct Layout { string type; vector<string> keys, writable; };
+struct Record { const Layout* layout; vector<Value> values; };
 
+// Set while an attempt runs. It does not return. See attempt.hpp.
+inline void (*caught)(const string&)=nullptr;
 [[noreturn]] inline void fail(const string& message) {
+    if (caught) caught(message);
     cerr << message << '\n';
     exit(1);
 }
@@ -174,6 +143,16 @@ inline bool oneScalar(const Text& s) {
     if (s.size() == 1) return s[0] < 0xd800 || s[0] > 0xdfff;
     return s.size() == 2 && s[0] >= 0xd800 && s[0] <= 0xdbff && s[1] >= 0xdc00 && s[1] <= 0xdfff;
 }
+// The type of a record as the program spells it, without what lowering adds.
+inline string typeName(string type) {
+    if (type.rfind("std$",0)==0) type.erase(0,4);
+    for (size_t i=0;i+1<type.size();++i) {
+        if (type[i]=='$' && isdigit(static_cast<unsigned char>(type[i+1]))) type.erase(i);
+    }
+    if (!type.empty() && type[0]=='$') type.erase(0,1);
+    replace(type.begin(),type.end(),'$','.');
+    return type;
+}
 inline Value check(Value v, const string& type) {
     if (type == "Any") return v;
     if (type == "i64" || type == "u64") {
@@ -212,46 +191,26 @@ inline Value check(Value v, const string& type) {
         if (!isfinite(num(v))) fail("expected finite number");
     } else if (type == "Unit") {
         if (v.index() != 0) fail("expected void");
-    } else if (type.rfind("Enum:", 0) == 0) {
-        auto e = get_if<Choice>(&v);
-        if (!e || e->value->id.compare(0, e->value->id.find('#'), type) != 0)
-            fail("expected " + type.substr(5, type.find(':', 5) - 5));
-    } else if (!type.empty() && type[0] == '(') {
-        auto xs = arrayOf(v);
-        if (xs->type == type) return v;
-        auto copy = make_shared<Array>();
-        copy->type = type;
-        size_t start = 1, depth = 0;
-        for (size_t i = 1; i < type.size(); ++i) {
-            if (depth == 0 && (type[i] == ',' || type[i] == ')')) {
-                if (copy->size() == xs->size()) fail("wrong tuple length");
-                copy->items.push_back(check(xs->at(copy->size()), type.substr(start, i-start)));
-                start = i + 1;
-            } else if (type[i] == '(') ++depth;
-            else if (type[i] == ')') --depth;
-        }
-        if (copy->size() != xs->size()) fail("wrong tuple length");
-        return copy;
-    } else if (type == "List") arrayOf(v);
+    } else if (type == "List" || type == "Vec") arrayOf(v);
     else if (type.rfind("List:",0) == 0) {
         auto xs = arrayOf(v);
         if (xs->type != type) {
             auto copy = make_shared<Array>();
             copy->type = type;
             const auto scalar=type.substr(5);
-            const bool packed=copy->packed(), choices=copy->choices();
+            const bool packed=copy->packed();
             if (packed) copy->words.reserve(xs->size());
             else copy->items.reserve(xs->size());
             for (size_t i=0;i<xs->size();++i) {
                 auto x=check(xs->at(i),scalar);
-                if (packed) copy->words.push_back(choices ? ordinal(x) : pack(num(x)));
+                if (packed) copy->words.push_back(pack(num(x)));
                 else copy->items.push_back(move(x));
             }
             return copy;
         }
     } else if (auto h=get_if<Handle>(&v)) {
-        if ((*h)->type!=type) fail("expected " + type);
-    } else if (recordOf(v)->type != type) fail("expected " + type);
+        if ((*h)->type!=type) fail("expected " + typeName(type));
+    } else if (recordOf(v)->layout->type != type) fail("expected " + typeName(type));
     return v;
 }
 inline string quoteText(const Text& s) {
@@ -313,14 +272,6 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
         const auto digits = p->signedKind ? to_string(static_cast<int64_t>(p->value())) : to_string(p->bits);
         return json ? quoteText(decode(digits)) : digits;
     }
-    if (auto p=get_if<Choice>(&v)) {
-        const auto name = p->value->tag();
-        if (p->value->payload) {
-            return "{\"tag\":" + quoteText(decode(name)) + ",\"values\":" +
-                formatValue(p->value->payload, true, seen) + "}";
-        }
-        return json ? quoteText(decode(name)) : name;
-    }
     if (auto p=get_if<String>(&v)) return json ? quoteText(**p) : utf8(**p);
     if (holds_alternative<Handle>(v)) fail("use a snapshot to encode a collection");
     const bool list=holds_alternative<List>(v);
@@ -334,10 +285,11 @@ inline string formatValue(const Value& v, bool json, set<const void*>& seen) {
             out += formatValue(xs->at(i),true,seen);
         }
     } else {
-        for (auto& field:recordOf(v)->fields) {
-            if (field.value.index()==0) continue;
+        const auto o=recordOf(v);
+        for (size_t i=0;i<o->values.size();++i) {
+            if (o->values[i].index()==0) continue;
             if (out.size()>1) out += ',';
-            out += "\"" + field.key + "\":" + formatValue(field.value,true,seen);
+            out += "\"" + o->layout->keys[i] + "\":" + formatValue(o->values[i],true,seen);
         }
     }
     seen.erase(id);

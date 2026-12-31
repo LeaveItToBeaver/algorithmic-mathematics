@@ -1,14 +1,4 @@
 // Emit functions, algorithm dispatch and library exports.
-function jsEnum(f): string {
-    const members = list();
-    let i = 0;
-    while (i < len(f.params)) {
-        const field = f.params[i];
-        push(members, "[" + quote(field.name) + "," + quote(field.ty) + "]");
-        i = i + 1;
-    }
-    return "$enumType(" + quote(f.ty) + ",[" + join(members, ",") + "]);";
-}
 function jsFunction(f, mode): string {
     const params = list();
     const fields = list();
@@ -21,9 +11,7 @@ function jsFunction(f, mode): string {
         const argName = "v_" + param.name;
         push(params, argName);
         push(inputs, quote(param.ty));
-        if (f.kind == "record" && instanceType(f.ty)) {
-            push(fields, "[" + quote(param.name) + "]:$retain(" + argName + ")");
-        } else { push(fields, key + ":" + argName); }
+        push(fields, "this." + key + "=" + argName + ";");
         if (param.writable) {
             push(types, key + ":" + quote(param.ty));
         }
@@ -32,11 +20,14 @@ function jsFunction(f, mode): string {
     const args = "(" + join(params, ",") + ")";
     const head = "function am_" + f.name + args;
     if (f.kind == "record") {
-        if (instanceType(f.ty)) {
-            return head + "{return $dataRecord(" + quote(f.ty) + ",{" + join(fields, ",") + "});}\n";
-        }
-        return head + " {\nreturn $record({$type:" + quote(f.ty)
-            + ",$writable:{" + join(types, ",") + "}," + join(fields, ",") + "});\n}\n";
+        const kind = "$type_" + f.name;
+        return "class " + kind + " extends $Record {constructor" + args + "{super();" + join(fields, "") + "}}\n"
+            + "$define(" + kind + "," + quote(f.name) + ",{" + join(types, ",") + "});\n"
+            + head + "{return new " + kind + args + ";}\n";
+    }
+    if (f.kind == "constant") {
+        const kept = "$constant_" + f.name;
+        return "let " + kept + ";\n" + head + "{ return " + kept + " ??= " + js(f.body[0].args[0]) + "; }\n";
     }
     let scan = f.scan;
     if (mode == "probe") { scan = ""; }
@@ -49,7 +40,7 @@ function jsFunction(f, mode): string {
             + ",run:" + args + "=>" + jsBody(f, alt.body, "") + "}");
         i = i + 1;
     }
-    const valid = jsContracts(f.pre, f.name + " failed requires");
+    const valid = jsContracts(f.pre, shownName(f.name) + " failed requires");
     let dispatch = head + "{return $dispatch(" + quote(f.name) + ",[" + join(params, ",") + "]);}\n";
     if (len(f.params) == 2 && len(f.alternatives) > 0) {
         const family = "$family_" + f.name;
@@ -60,26 +51,4 @@ function jsFunction(f, mode): string {
         + args + "=>{" + valid + "},reference:" + args + "=>" + jsBody(f, f.body, scan)
         + ",variants:[" + join(variants, ",") + "]});\n"
         + dispatch;
-}
-function jsLibrary(program): string {
-    const names = list();
-    let i = 0;
-    while (i < len(program.exports)) {
-        const id = program.exports[i];
-        const f = find(program.functions, id);
-        const args = list();
-        let j = 0;
-        while (j < len(f.params)) {
-            push(args, quote(f.params[j].ty));
-            j = j + 1;
-        }
-        let options = "";
-        if (optional(f.ty)) { options = ",\"option\""; }
-        else if (fallible(f.ty)) { options = ",\"result\""; }
-        else if (!primitive(f.ty)) { options = ",true"; }
-        if (f.kind == "enum") { push(names, "[" + quote(id) + "]:$enumType(" + quote(f.ty) + ")"); }
-        else if (f.kind != "generic") { push(names, "[" + quote(id) + "]:$external(am_" + id + ",[" + join(args, ",") + "]" + options + ")"); }
-        i = i + 1;
-    }
-    return "module.exports = {" + join(names, ",") + "};";
 }

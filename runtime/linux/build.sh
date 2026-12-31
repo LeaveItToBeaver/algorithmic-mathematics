@@ -19,12 +19,12 @@ cxx=${CXX:-g++}
 # Static non-PIE linking fixes runtime addresses for direct relative calls.
 set -- -std=c++17 -O2 -Wall -Wextra -static -no-pie -Wl,--build-id=none
 "$cxx" "$@" -s "-DAMLANG_VERSION=\"$(cat "$root/VERSION")\"" "$src/driver.cpp" -o "$sdk/am"
-"$cxx" "$@" "$src/runtime.cpp" -o "$sdk/runtime.elf"
+"$cxx" "$@" "$src/runtime.cpp" "-Wl,-T,$src/code.ld" -o "$sdk/runtime.elf"
 nm "$sdk/runtime.elf" > "$tmp/syms"
 strip -s "$sdk/runtime.elf"
 objdump -h "$sdk/runtime.elf" > "$tmp/sections"
 awk '$2==".amtext" {print $4,$6,$3}' "$tmp/sections" > "$sdk/runtime.map"
-awk '$2=="T" && $3 ~ /^rt_/ {print $1,$3}' "$tmp/syms" >> "$sdk/runtime.map"
+awk '($2=="T" || $3=="rt_slots") && $3 ~ /^rt_/ {print $1,$3}' "$tmp/syms" >> "$sdk/runtime.map"
 
 source="$root/compiler/compiler.am"
 if [ -n "${AMLANG_SEED:-}" ]; then

@@ -1,0 +1,73 @@
+// Recover two question scores from examples, then replay the first policy.
+// The score sees only yes votes, no votes and the first guess's vote.
+// The desired scores are training labels supplied by the caller.
+import std.Rules as R
+
+struct Observation(votes: List<int>, target: int);
+
+function candidates(): List<R.Expr> {
+    const out = List<R.Expr>();
+    for (let i = 0; i < 3; i += 1) {
+        for (let j = 0; j < 3; j += 1) {
+            const a = R.input(i);
+            const b = R.input(j);
+            push(out, R.mul(a, b));
+            for (let k = 0; k < 3; k += 1) {
+                push(out, R.mul(R.sub(a, b), R.input(k)));
+            }
+        }
+    }
+    return out;
+}
+function fits(p: R.Program, observations: List<Observation>): boolean {
+    for (const row of observations) {
+        match (p.method.attempt(row.votes, p.steps)) {
+            Err(fault) { return false; }
+            Ok(value) { if (value != row.target) { return false; } }
+        }
+    }
+    return true;
+}
+function learn(previous: Option<R.Program>, observations: List<Observation>): Result<R.Program, string> {
+    const guard = R.both(R.less(R.literal(0), R.input(0)), R.less(R.literal(0), R.input(1)));
+    for (const candidate of candidates()) {
+        match (R.compile("trial", 3, guard, candidate)) {
+            Err(reason) { return Err(reason); }
+            Ok(p) {
+                if (fits(p, observations)) {
+                    match (previous) {
+                        None { return R.compile("ask", 3, guard, candidate); }
+                        Some(old) { return R.revise(old, guard, candidate); }
+                    }
+                }
+            }
+        }
+    }
+    return Err("no candidate fits");
+}
+function show(p: R.Program, votes: List<int>): void {
+    match (p.method.attempt(votes, p.steps)) {
+        Ok(score) { print(p.name + " v" + text(p.version) + " " + p.body + " = " + text(score)); }
+        Err(fault) { fail("unable to score votes"); }
+    }
+}
+function main() {
+    const uniform: List<Observation> = [
+        Observation([2, 3, 1], 6), Observation([5, 1, 0], 5), Observation([1, 4, 1], 4)
+    ];
+    const biased: List<Observation> = [
+        Observation([2, 3, 1], 1), Observation([5, 1, 0], 0), Observation([1, 4, 1], 3)
+    ];
+    const fresh: List<int> = [4, 7, 1];
+    match (learn(None, uniform)) {
+        Err(reason) { fail(reason); }
+        Ok(first) {
+            show(first, fresh);
+            match (learn(Some(first), biased)) {
+                Err(reason) { fail(reason); }
+                Ok(next) { show(next, fresh); }
+            }
+            show(first, fresh);
+        }
+    }
+}

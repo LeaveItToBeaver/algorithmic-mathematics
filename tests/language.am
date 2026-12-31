@@ -1,0 +1,181 @@
+// The parts of the language that every program uses, run on Node and on Linux.
+// A test that ends in Checked sends the same work through values whose types
+// are only known at run time, which keeps it off the native path.
+import std.Arrays
+
+const WIDTH = 640;
+const HEIGHT: uint = WIDTH / 2 + 40;
+const CELLS = WIDTH * HEIGHT;
+const LAST = CELLS - 1;
+const SCALE = 1.5e-1;
+const TITLE = "Lantern" + " Run";
+const DEBUG = !false && WIDTH > 2;
+const PRIMES: Array<int> = [2, 3, 5, 7, 11];
+const DOWN = -LAST_FIRST;
+const LAST_FIRST = 3; // used above before it is declared
+
+test constants {
+    assert(HEIGHT == 360 && CELLS == 230400 && LAST == 230399);
+    assert(SCALE == 0.15 && TITLE == "Lantern Run" && DEBUG);
+    assert(DOWN == -3);
+    let sum = 0;
+    for (const p of PRIMES) { sum += p; }
+    assert(sum == 28 && len(PRIMES) == 5 && PRIMES[4] == 11);
+}
+test literals {
+    assert(0xff == 255 && 0xFF_FF == 65535 && 0b1010 == 10 && 1_000_000 == 1000000);
+    assert(0x1fffffffffffff == 9007199254740991);
+    assert(1e3 == 1000 && 2.5e-3 == 0.0025 && 12.5e1 == 125 && 0.05e2 == 5 && 1E-7 * 1e7 == 1);
+}
+test textWithValues {
+    const n = 3;
+    const name = "Ada";
+    assert(`score ${n * 2} for ${name}` == "score 6 for Ada");
+    assert(`` == "" && `${n}` == "3" && `a"b\`c\${` == "a\"b`c" + "$" + "{");
+    assert(`${`in ${n}` + "}"}!` == "in 3}!");
+    assert(`two
+lines` == "two\nlines");
+}
+test conditional {
+    const a = 5;
+    assert((a > 3 ? 1 : 2) == 1 && (a > 9 ? 1 : a > 4 ? 2 : 3) == 2);
+    assert((a > 9 ? 1 : 0.5) == 0.5 && (a == 5 ? "yes" : "no") == "yes");
+    // Only the chosen side runs.
+    assert((a == 5 ? a : 1 % (a - 5)) == 5);
+}
+function firstMultiple(xs: Array<int>, k: int): int {
+    let found = -1;
+    for (const x of xs) {
+        if (x % k != 0) { continue; }
+        found = x;
+        break;
+    }
+    return found;
+}
+test breakAndContinue {
+    assert(firstMultiple([3, 5, 14, 21], 7) == 14 && firstMultiple([1, 2], 7) == -1);
+    let steps = 0;
+    let odd = 0;
+    while (true) {
+        steps += 1;
+        if (steps > 10) { break; }
+        if (steps % 2 == 0) { continue; }
+        odd += steps;
+    }
+    assert(steps == 11 && odd == 25);
+    // break leaves the inner loop only.
+    let pairs = 0;
+    for (let i = 0; i < 5; i += 1) {
+        for (let j = 0; j < 5; j += 1) {
+            if (j > i) { break; }
+            if ((i + j) % 2 == 1) { continue; }
+            pairs += 10 * i + j;
+        }
+    }
+    assert(pairs == 0 + 11 + 20 + 22 + 31 + 33 + 40 + 42 + 44);
+}
+test countingLoops {
+    let total = 0;
+    for (let i = 0; i < 4; i += 1) { total += i; }
+    for (let i = 10, down = 0; i > 0; i -= 3, down += 1) { total += 100 * down; }
+    assert(total == 6 + 600);
+    let text = "";
+    for (let i = 0; i < 6; i += 1) {
+        if (i == 2) { continue; }
+        text += `${i}`;
+    }
+    assert(text == "01345");
+    { const inner = 1; assert(inner == 1); }
+    { const inner = 2; assert(inner == 2); }
+    assert(total == 606);
+}
+function any(x) { return x; }
+function mix(a: int, b: int): int { return ((a & b) | (a xor b) << 2) - ~a + (a >> 3); }
+function mixChecked(a, b) { return ((a & b) | (a xor b) << 2) - ~a + (a >> 3); }
+test bits {
+    assert((12 & 10) == 8 && (12 | 10) == 14 && (12 xor 10) == 6 && ~5 == -6 && ~-1 == 0);
+    assert(1 << 10 == 1024 && -8 >> 1 == -4 && -1 >> 60 == -1 && 7 >> 63 == 0 && 3 << 0 == 3);
+    // Masks bind tighter than comparisons and looser than sums.
+    assert(6 & 3 == 2 && 1 + 1 << 2 == 8 && (1 | 2 xor 2 & 3) == 1);
+    // Beyond 32 bits, and with negative operands.
+    assert(4294967296 + 5 & 4294967297 == 4294967297 && (1 << 52) - 1 & 1 << 51 == 1 << 51);
+    assert((-1 & 9007199254740991) == 9007199254740991 && (-2 | 1) == -1 && (-6 xor 3) == -7);
+    let x = 0b1100;
+    x &= 0b0110;
+    x |= 1;
+    x <<= 4;
+    x >>= 1;
+    assert(x == 40);
+}
+test bitsChecked {
+    let i = -40;
+    while (i < 40) {
+        const j: int = any(i * 7919 % 131);
+        assert((any(i) & any(j)) == (i & j) && (any(i) | any(j)) == (i | j) && (any(i) xor any(j)) == (i xor j));
+        assert(~any(i) == ~i && any(i) >> 2 == i >> 2 && any(i) << 3 == i * 8);
+        assert(mix(i, j) == mixChecked(i, j));
+        i += 1;
+    }
+}
+// Every construct above inside one native loop, against the same loop on
+// values of unknown type.
+function churn(seed: int, rounds: int): int {
+    let x = seed;
+    let acc = 0;
+    for (let i = 0; i < rounds; i += 1) {
+        x = (x xor x << 7) & 0xffffff;
+        x = x xor x >> 9;
+        if (x & 3 == 0) { continue; }
+        for (let k = 0; k < 8; k += 1) {
+            if (k > (x & 7)) { break; }
+            acc = acc + (x >> k & 1 == 1 ? k : -1) & 0xfffff;
+        }
+        if (acc == 77777) { break; }
+    }
+    return acc xor x;
+}
+function churnChecked(seed, rounds) {
+    let x = seed;
+    let acc = any(0);
+    let i = any(0);
+    while (i < rounds) {
+        x = (x xor x << 7) & 0xffffff;
+        x = x xor x >> 9;
+        let k = any(0);
+        while (x & 3 != 0 && k < 8 && k <= x & 7) {
+            if (x >> k & 1 == 1) { acc = acc + k & 0xfffff; } else { acc = acc + -1 & 0xfffff; }
+            k += 1;
+        }
+        i += 1;
+    }
+    return acc xor x;
+}
+test nativeLoopsAgree {
+    for (const seed of [1, 99, 123456, 16777215]) {
+        assert(churn(seed, 500) == churnChecked(seed, 500));
+    }
+}
+test numbersInLoops {
+    let high = 0;
+    let total = 0.0;
+    for (let i = 0; i < 10; i += 1) {
+        const v = i % 3 == 0 ? 0.5 : i / 4;
+        if (v > 1.5) { high += 1; continue; }
+        total += v;
+    }
+    // 0.5 at 0, 3, 6 and 9, then 1/4, 2/4, 4/4 and 5/4. 7/4 and 8/4 are high.
+    assert(high == 2 && total == 5);
+}
+function escape(limit: int): int {
+    // A failed check in the middle of a loop that breaks and continues.
+    const b = Arrays.filled(4, 1);
+    let sum = 0;
+    for (let i = 0; i < 40; i += 1) {
+        if (i % 2 == 1) { continue; }
+        if (i > limit) { break; }
+        b[i % 4] += 0 * -i;
+        sum += b[i % 4];
+    }
+    return sum;
+}
+test resumeInsideLoops { assert(escape(30) == 16 && escape(100) == 20 && escape(-1) == 0); }

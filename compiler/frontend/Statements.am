@@ -20,9 +20,9 @@ function branch(p): Block {
 function bufferOwner(p, e): boolean {
     if (e.kind == "var") { return true; }
     if (e.kind != "field" || e.args[0].kind != "var") { return false; }
-    const def = recordDefinition(p, e.args[0].ty);
-    if (def == false || def.kind != "struct") { return false; }
-    const field = find(def.params, e.value);
+    const def = find(p.world.types, e.args[0].ty);
+    if (def == false) { return false; }
+    const field = find(def.members, e.value);
     return field != false && !field.writable;
 }
 // Lower writes through the existing checked operations. In a compound
@@ -31,115 +31,241 @@ function bufferWrite(p, start, target): Block {
     if (p.pure && !(target.kind == "host" && target.value == "intAt" && scratch(p, target.args[0]))) {
         error(p, "an algorithm can only write to a scratch buffer it allocated");
     }
-    const op = take(p);
+    if (p.checking && (target.kind != "host" || !bufferOwner(p, target.args[0]))) {
+        const write = placeWrite(p, start, target);
+        expect(p, ";");
+        return Block(list(write), false);
+    }
+    const op = takeAssignment(p);
     const value = expression(p, 1);
     expect(p, ";");
     if (!p.checking) { return single(start, "eval", value.ty, "", list(value), false); }
-    if (target.kind != "host" || target.value != "intAt" || !bufferOwner(p, target.args[0])) {
-        diagnostic(p.path, p.source, start,
-            "indexed assignment requires an IntBuffer variable or read-only field of one (typed arrays are immutable)");
-    }
     const buffer = target.args[0];
     const index = target.args[1];
     let slot = index;
     let rhs = value;
     if (op != "=") {
         slot = Expr(start, "var", "N", "$index", list());
-        const old = Expr(start, "host", "Z", "intAt", list(buffer, slot));
-        rhs = binary(p, old, op[0], value);
+        let old = Expr(start, "host", "Z", "intAt", list(buffer, slot));
+        if (buffer.ty == "Bytes") { old = byteAt(start, buffer, slot); }
+        rhs = binary(p, old, compoundOf(op), value);
     }
-    let write = Expr(start, "host", "Unit", "setInt", list(buffer, slot, checked(p, rhs, "Z", "buffer element")));
+    const item = checked(p, rhs, "Z", "buffer element");
+    let write = Expr(start, "host", "Unit", "setInt", list(buffer, slot, item));
+    if (buffer.ty == "Bytes") { write = setByte(start, buffer, slot, item); }
     if (op != "=") { write = Expr(start, "letIn", "Unit", "$index", list(index, write)); }
     return single(start, "eval", "Unit", "", list(write), false);
 }
+// One byte of a Bytes. The last argument of a load is its kind (System.am).
+function byteAt(at, buffer, index): Expr {
+    return Expr(at, "host", "N", "load", list(buffer, index, Expr(at, "literal", "Z", "1", list())));
+}
+function setByte(at, buffer, index, value): Expr {
+    return Expr(at, "host", "Unit", "store", list(buffer, index, Expr(at, "literal", "Z", "1", list()), value));
+}
+function compoundOf(op): string { return slice(op, 0, len(op) - 1); }
+// A write to any other place: a field of a struct, or an element or field at the
+// end of a longer path, such as w.bodies[i].at.x += 1. What leads to the place
+// is evaluated once. $old stands for the value before a compound assignment.
+function placeWrite(p, start, target): Expr {
+    raised(p);
+    writable(p, start, target);
+    const op = takeAssignment(p);
+    p.expected = target.ty;
+    let value = expression(p, 1);
+    if (op != "=") { value = binary(p, Expr(start, "var", target.ty, "$old", list()), compoundOf(op), value); }
+    return Expr(start, "store", target.ty, "", list(target, checked(p, value, target.ty, "assignment")));
+}
+function writable(p, start, e) {
+    if (e.kind == "var") {
+        if (!lookup(p, e.value).writable) { complain(p, start, "immutable binding " + e.value + " (use let)"); }
+        return;
+    }
+    if (e.kind == "field") {
+        const owner = e.args[0];
+        const def = find(p.world.types, owner.ty);
+        if (def == false) { complain(p, start, "cannot assign to a field of a value of unknown type"); }
+        if (def.kind == "struct") { writable(p, start, owner); }
+        else if (!find(def.members, e.value).writable) { complain(p, start, "read-only field " + typeName(owner.ty) + "." + e.value); }
+        return;
+    }
+    if (e.kind == "host" || (e.kind == "at" && listed(e.args[0].ty))) { return; }
+    if (e.kind == "at") { complain(p, start, "indexed assignment requires a List or Bytes (typed arrays are immutable)"); }
+    complain(p, start, "this would change a copy. Assign to a variable, a field or an element");
+}
+// name = value or name.field = value, plain or compound.
+function assignment(p, start): Expr {
+    const id = name(p);
+    const local = lookup(p, id);
+    if (eat(p, ".")) {
+        if (p.pure) { error(p, "algorithm cannot mutate a field"); }
+        const key = name(p);
+        const def = find(p.world.types, local.ty);
+        if (def != false && def.kind == "struct") {
+            const owner = Expr(start, "var", local.ty, id, list());
+            return placeWrite(p, start, Expr(start, "field", fieldType(p, local.ty, key, false), key, list(owner)));
+        }
+        const ty = fieldType(p, local.ty, key, true);
+        const op = takeAssignment(p);
+        p.expected = ty;
+        let rhs = expression(p, 1);
+        if (op != "=") {
+            const owner = Expr(start, "var", local.ty, id, list());
+            rhs = binary(p, Expr(start, "field", ty, key, list(owner)), compoundOf(op), rhs);
+        }
+        return Expr(start, "set", ty, id, list(key, checked(p, rhs, ty, key)));
+    }
+    if (!local.writable) { complain(p, start, "immutable binding " + id + " (use let)"); }
+    const op = takeAssignment(p);
+    p.expected = local.ty;
+    let rhs = expression(p, 1);
+    if (op != "=") { rhs = binary(p, Expr(start, "var", local.ty, id, list()), compoundOf(op), rhs); }
+    return Expr(start, "assign", local.ty, id, list(checked(p, rhs, local.ty, id)));
+}
+// name: type = value, after const or let.
+function binding(p, start, keyword): Expr {
+    const writable = keyword == "let";
+    const id = name(p);
+    const typed = peek(p) == ":";
+    let ty = annotation(p, ":");
+    expect(p, "=");
+    p.expected = ty;
+    const value = expression(p, 1);
+    if (typed && ty == "Any") { droppedOption(p, value); }
+    const code = annotated(p, value, ty, id);
+    if (ty == "Any") { ty = value.ty; }
+    bind(p, id, ty, writable);
+    // A fresh buffer bound by const is private to this algorithm body.
+    // Aliases and let bindings stay read-only, since they can refer to input.
+    if (p.pure && !writable && value.kind == "call"
+        && (value.value == "std$Arrays$ints" || value.value == "std$Arrays$filled")) {
+        push(p.scratch, lookup(p, id));
+    }
+    return Expr(start, keyword, ty, id, list(code));
+}
+function loopBody(p): Array { return loopBlock(p).nodes; }
+// The body of a loop. returns says that no break leaves it.
+function loopBlock(p): Block {
+    const outer = p.broken;
+    p.broken = false;
+    p.loops = p.loops + 1;
+    const body = block(p);
+    p.loops = p.loops - 1;
+    const endless = !p.broken;
+    p.broken = outer;
+    return Block(body.nodes, endless);
+}
+// for (let i = 0; i < n; i += 1) { ... } is a while loop in a scope of its own.
+// Its third part runs the steps after each pass, also after continue.
+function countingLoop(p, start): Block {
+    const count = len(p.locals);
+    const nodes = statement(p).nodes;
+    const test = checked(p, expression(p, 1), "Bool", "for");
+    expect(p, ";");
+    const steps = list();
+    let more = true;
+    while (more) {
+        const at = position(p);
+        if (assignmentAt(p, p.pos + 1) == "") { error(p, "expected a step such as i += 1"); }
+        push(steps, assignment(p, at));
+        more = eat(p, ",");
+    }
+    expect(p, ")");
+    push(nodes, Expr(start, "while", "Unit", "", list(test, loopBody(p), steps)));
+    while (len(p.locals) > count) { pop(p.locals); }
+    return single(start, "scope", "Unit", "", list(nodes), false);
+}
 function statement(p): Block {
     const start = position(p);
-    if (eat(p, "match")) { return matchResult(p, start); }
+    if (eat(p, "match")) { return matchStatement(p, start); }
     if (eat(p, "if")) { return branch(p); }
+    if (peek(p) == "{") {
+        const inner = block(p);
+        return single(start, "scope", "Unit", "", list(inner.nodes), inner.returns);
+    }
     if (eat(p, "for")) {
         expect(p, "(");
+        if (peek(p) == "let") { return countingLoop(p, start); }
         expect(p, "const");
-        const id = name(p);
+        const opened = opening(p);
+        let pattern = Pattern(0, "", list());
+        let id = "";
+        if (opened) { pattern = openPattern(p); id = patternId(pattern); }
+        else { id = name(p); }
         expect(p, "of");
         const items = expression(p, 1);
         expect(p, ")");
-        if (p.checking && !typedList(items.ty) && !contains(list("String", "List", "Any"), items.ty)) {
+        if (p.checking && !typedList(items.ty) && !listed(items.ty) && !contains(list("String", "List", "Any", "Bytes"), items.ty)) {
             error(p, "expected List or String in for loop");
         }
         const ty = element(items.ty);
+        if (listed(items.ty) || items.ty == "Bytes") { raised(p); }
+        const count = len(p.locals);
         bind(p, id, ty, false);
-        const body = block(p);
-        pop(p.locals);
-        return single(start, "for", ty, id, list(items, body.nodes), false);
+        const nodes = list();
+        if (opened) { openInto(p, pattern, Expr(items.offset, "var", ty, id, list()), "const", nodes); }
+        const body = loopBody(p);
+        let i = 0;
+        while (i < len(body)) {
+            push(nodes, body[i]);
+            i = i + 1;
+        }
+        while (len(p.locals) > count) { pop(p.locals); }
+        return single(start, "for", ty, id, list(items, nodes), false);
     }
     if (eat(p, "while")) {
         const test = checked(p, expression(p, 1), "Bool", "while");
-        return single(start, "while", "Unit", "", list(test, block(p).nodes), false);
+        const body = loopBlock(p);
+        // Nothing runs after while (true) without a break.
+        return single(start, "while", "Unit", "", list(test, body.nodes, list()), body.returns && matchesNode(test, "literal", "true"));
+    }
+    if (peek(p) == "break" || peek(p) == "continue") {
+        const jump = take(p);
+        if (jump == "break") { p.broken = true; }
+        if (p.loops == 0) { complain(p, start, jump + " outside a loop"); }
+        expect(p, ";");
+        // Nothing after it runs. The loop itself never counts as returning.
+        return single(start, jump, "Unit", "", list(), true);
     }
     if (eat(p, "return")) {
         let value = Expr(start, "empty", "Unit", "", list());
         if (fallible(p.output)) { value = resultReturn(p); }
-        else if (peek(p) != ";") { value = expression(p, 1); }
+        else if (peek(p) != ";") {
+            p.expected = p.output;
+            value = expression(p, 1);
+            if (p.checking && value.kind == "call" && optional(value.ty) && optional(p.output) && value.ty != p.output) {
+                complain(p, value.offset, "forwarded Option types must agree");
+            }
+        }
         const result = checked(p, value, p.output, "return");
         expect(p, ";");
         return single(start, "return", p.output, "", list(result), true);
     }
     if (peek(p) == "const" || peek(p) == "let") {
-        const writable = take(p) == "let";
-        if (eat(p, "(")) { return unpackTuple(p, start, writable); }
-        const id = name(p);
-        let ty = annotation(p, ":");
-        expect(p, "=");
-        const value = expression(p, 1);
-        if (ty == "Any") { ty = value.ty; }
-        const code = checked(p, value, ty, id);
-        expect(p, ";");
-        bind(p, id, ty, writable);
-        // A fresh buffer bound by const is private to this algorithm body.
-        // Aliases and let bindings stay read-only, since they can refer to input.
-        if (p.pure && !writable && value.kind == "call"
-            && (value.value == "std$Arrays$ints" || value.value == "std$Arrays$filled")) {
-            push(p.scratch, lookup(p, id));
+        const keyword = take(p);
+        const nodes = list();
+        let more = true;
+        while (more) {
+            if (opening(p)) { openBinding(p, keyword, nodes); }
+            else { push(nodes, binding(p, position(p), keyword)); }
+            more = eat(p, ",");
         }
-        let keyword = "const";
-        if (writable) { keyword = "let"; }
-        return single(start, keyword, ty, id, list(code), false);
-    }
-    const i = p.pos;
-    const assignment = list("=", "+=", "-=", "*=", "/=", "%=");
-    if (contains(assignment, p.tokens[i + 1].raw)) {
-        const id = name(p);
-        const local = lookup(p, id);
-        if (!local.writable) { diagnostic(p.path, p.source, start, "immutable binding " + id + " (use let)"); }
-        const op = take(p);
-        let rhs = expression(p, 1);
-        if (op != "=") { rhs = binary(p, Expr(start, "var", local.ty, id, list()), op[0], rhs); }
-        const code = checked(p, rhs, local.ty, id);
         expect(p, ";");
-        return single(start, "assign", local.ty, id, list(code), false);
+        return Block(nodes, false);
     }
-    if (i + 3 < len(p.tokens) && p.tokens[i + 1].raw == "." && contains(assignment, p.tokens[i + 3].raw)) {
-        if (p.pure) { error(p, "algorithm cannot mutate a field"); }
-        const id = name(p);
-        const local = lookup(p, id);
-        expect(p, ".");
-        const key = name(p);
-        const ty = fieldType(p, local.ty, key, true);
-        const op = take(p);
-        let rhs = expression(p, 1);
-        if (op != "=") {
-            const owner = Expr(start, "var", local.ty, id, list());
-            rhs = binary(p, Expr(start, "field", ty, key, list(owner)), op[0], rhs);
-        }
-        const code = checked(p, rhs, ty, key);
+    if (assignmentAt(p, p.pos + 1) != "" || (p.pos + 3 < len(p.tokens)
+        && p.tokens[p.pos + 1].raw == "." && assignmentAt(p, p.pos + 3) != "")) {
+        const change = assignment(p, start);
         expect(p, ";");
-        return single(start, "set", ty, id, list(key, code), false);
+        return Block(list(change), false);
     }
     const value = expression(p, 1);
-    if (p.tokens[p.pos - 1].raw == "]" && contains(assignment, peek(p))) {
-        return bufferWrite(p, start, value);
+    if (assignmentAt(p, p.pos) != "") {
+        const last = p.tokens[p.pos - 1].raw;
+        if (last == "]" || (p.checking && value.kind == "field")) { return bufferWrite(p, start, value); }
     }
     expect(p, ";");
+    droppedOption(p, value);
     return single(start, "eval", value.ty, "", list(value), false);
 }
 function block(p): Block {

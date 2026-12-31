@@ -11,13 +11,16 @@ function inspectNode(f, node) {
     const kind = node.kind;
     let label = node.value;
     if (label == "") { label = kind; }
-    concrete(f, node.ty, label, node.offset);
+    // Lowering fills the unused fields of an enum with nothing.
+    if (kind != "empty") { concrete(f, node.ty, label, node.offset); }
     if (kind == "if" || kind == "while" || kind == "for") {
         inspectNode(f, children[0]);
         inspectNodes(f, children[1]);
-        if (kind == "if") { inspectNodes(f, children[2]); }
-    } else if (kind == "set") { inspectNode(f, children[1]); }
+        if (kind != "for") { inspectNodes(f, children[2]); }
+    } else if (kind == "scope") { inspectNodes(f, children[0]); } else if (kind == "set") { inspectNode(f, children[1]); }
     else if (kind == "check") { inspectNode(f, children[0]); }
+    // A system call takes integers and Bytes side by side.
+    else if (kind == "host" && node.value == "call" && children[1].kind == "array") { inspectNodes(f, children[1].args); }
     else { inspectNodes(f, children); }
 }
 function inspectNodes(f, nodes) {
@@ -33,7 +36,8 @@ function checkStrict(program) {
         const f = program.functions[i];
         if (f.name != program.entry) { concrete(f, f.ty, f.name, f.offset); }
         let j = 0;
-        while (j < len(f.params)) {
+        // The record behind an enum has fields for values of several types.
+        while (j < len(f.params) && f.scan != "enum") {
             concrete(f, f.params[j].ty, f.params[j].name, f.offset);
             j = j + 1;
         }

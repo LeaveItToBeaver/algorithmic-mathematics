@@ -1,0 +1,246 @@
+// Function values: the name of a function, or one written in place such as
+// x => x + k. A value keeps copies of the constants it uses. Its body becomes
+// a function of its own whose first parameters are those constants, so the
+// backends only ever call functions they know.
+
+// A name in scope. A function value reaches the constants around it too.
+function visible(p, id) {
+    const local = find(p.locals, id);
+    if (local != false || p.frame == false) { return local; }
+    return captured(p, p.captures, p.frame, id);
+}
+function captured(p, captures, frame, id) {
+    const known = find(captures, id);
+    if (known != false) { return known; }
+    let found = find(frame.locals, id);
+    if (found == false && frame.up != false) { found = captured(p, frame.captures, frame.up, id); }
+    if (found == false) { return false; }
+    if (found.writable) {
+        complain(p, previous(p), "a function value can only use constants of the code around it. Copy "
+            + id + " into a const first");
+    }
+    push(captures, found);
+    return found;
+}
+// Whether a name is taken by a binding here or in the code around it.
+function taken(p, id): boolean {
+    if (find(p.locals, id) != false) { return true; }
+    let frame = p.frame;
+    while (frame != false) {
+        if (find(frame.locals, id) != false) { return true; }
+        frame = frame.up;
+    }
+    return false;
+}
+
+// Whether a function value starts here: x =>, () =>, (x, y) => or (x: int) =>.
+function closureAhead(p): boolean {
+    const word = peek(p);
+    if (word == "" || p.pos + 2 >= len(p.tokens)) { return false; }
+    if (letter(word[0])) { return p.tokens[p.pos + 1].raw == "=>" && word != "true" && word != "false"; }
+    if (word != "(") { return false; }
+    const next = p.tokens[p.pos + 1].raw;
+    if (next == ")") { return p.tokens[p.pos + 2].raw == "=>"; }
+    if (next == "" || !letter(next[0]) || !contains(list(",", ":", ")"), p.tokens[p.pos + 2].raw)) { return false; }
+    return p.tokens[closingAfter(p)].raw == "=>";
+}
+// The parameters, with the types in expected for those that have none.
+function closureParameters(p, expected): Array {
+    const params = list();
+    const single = !eat(p, "(");
+    let more = single || !eat(p, ")");
+    while (more) {
+        const id = name(p);
+        let ty = "Any";
+        if (!single && eat(p, ":")) { ty = typeExpression(p); }
+        else if (len(params) + 1 < len(expected)) { ty = expected[len(params)]; }
+        push(params, Binding(id, ty, false));
+        more = !single && eat(p, ",");
+        if (!more && !single) { expect(p, ")"); }
+    }
+    expect(p, "=>");
+    return params;
+}
+function closure(p, start, want): Expr {
+    let expected = list();
+    if (callableType(want)) { expected = typeParts(want); }
+    const params = closureParameters(p, expected);
+    if (p.checking && len(expected) > 0 && len(params) != len(expected) - 1) {
+        complain(p, start, "expected " + typeName(want) + ", got a function of " + text(len(params)) + " parameters");
+    }
+    const captures = p.captures;
+    const outer = Frame(p.locals, captures, p.frame);
+    const output = p.output;
+    const loops = p.loops;
+    const pure = p.pure;
+    const held = p.scratch;
+    let result = "";
+    if (len(expected) > 0 && !openType(expected[len(expected) - 1])) { result = expected[len(expected) - 1]; }
+    let i = 0;
+    while (i < len(params)) {
+        const param = params[i];
+        if (p.checking && (param.ty == "Any" || openType(param.ty))) {
+            // A generic call that knows too little yet asks again later.
+            if (openType(want)) {
+                skipValue(p);
+                return Expr(start, "empty", want, "", list());
+            }
+            complain(p, start, "cannot tell the type of " + param.name + ". Write it, as in (" + param.name + ": int) => ...");
+        }
+        i = i + 1;
+    }
+    p.frame = outer;
+    p.locals = list();
+    p.captures = list();
+    p.loops = 0;
+    p.pure = false;
+    p.scratch = list();
+    i = 0;
+    while (i < len(params)) {
+        bind(p, params[i].name, params[i].ty, false);
+        i = i + 1;
+    }
+    let body = list();
+    if (peek(p) == "{") {
+        if (result == "") {
+            // Read it once to see what it returns.
+            const from = p.pos;
+            p.output = "Any";
+            result = returnedType(p, block(p).nodes, "");
+            if (result == "") { result = "Unit"; }
+            p.pos = from;
+        }
+        p.output = result;
+        body = requiredBlock(p, "this function", result);
+    } else if (fallible(result)) {
+        p.output = result;
+        body = list(Expr(start, "return", result, "", list(resultReturn(p))));
+    } else {
+        if (result != "") { p.expected = result; }
+        const value = expression(p, 1);
+        if (result == "") { result = value.ty; }
+        if (result == "Number") { result = "R"; }
+        if (result == "Unit") { body = list(Expr(value.offset, "eval", value.ty, "", list(value))); }
+        else { body = list(Expr(value.offset, "return", result, "", list(checked(p, value, result, "return")))); }
+    }
+    const used = p.captures;
+    p.frame = outer.up;
+    p.locals = outer.locals;
+    p.captures = captures;
+    p.output = output;
+    p.loops = loops;
+    p.pure = pure;
+    p.scratch = held;
+    if (!p.checking) { return Expr(start, "empty", "Any", "", list()); }
+    const all = list();
+    const types = list();
+    i = 0;
+    while (i < len(used)) {
+        push(all, used[i]);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < len(params)) {
+        push(all, params[i]);
+        push(types, params[i].ty);
+        i = i + 1;
+    }
+    push(types, result);
+    const id = p.prefix + "fn$" + text(p.file) + "$" + text(start) + p.suffix;
+    const made = Fn(p.path, start, id, "function", all, result, list(), list(), body, list(), "");
+    return Expr(start, "closure", functionOf(p.world, types), id, list(made, used));
+}
+// The type that the return statements of a body agree on.
+function returnedType(p, nodes, found): string {
+    let ty = found;
+    let i = 0;
+    while (i < len(nodes)) {
+        const e = nodes[i];
+        const k = e.kind;
+        if (k == "return" && e.args[0].ty != "Unit") {
+            const next = e.args[0];
+            if (ty == "") { ty = next.ty; }
+            else { ty = sharedType(p, Expr(next.offset, "empty", ty, "", list()), next); }
+            if (ty == "Number") { ty = "R"; }
+        }
+        if (k == "if") { ty = returnedType(p, e.args[2], returnedType(p, e.args[1], ty)); }
+        if (k == "while" || k == "for") { ty = returnedType(p, e.args[1], ty); }
+        if (k == "scope") { ty = returnedType(p, e.args[0], ty); }
+        if (k == "match") {
+            const arms = e.args[1];
+            let j = 0;
+            while (j < len(arms)) {
+                ty = returnedType(p, arms[j].nodes, ty);
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return ty;
+}
+// Leave out a function value's body: a block, or an expression that ends at
+// the comma or bracket after it.
+function skipValue(p) {
+    if (peek(p) == "{") {
+        skipBody(p);
+        return;
+    }
+    let depth = 0;
+    let choices = 0;
+    let more = true;
+    while (more) {
+        const raw = peek(p);
+        if (raw == "" || (depth == 0 && (contains(list(",", ";", ")", "]", "}"), raw) || (raw == ":" && choices == 0)))) { more = false; }
+        else if (raw == "<" && templateNamed(p, p.tokens[p.pos - 1].raw) != false) { typeArguments(p); }
+        else {
+            if (contains(list("(", "[", "{"), raw)) { depth = depth + 1; }
+            if (contains(list(")", "]", "}"), raw)) { depth = depth - 1; }
+            if (raw == "?") { choices = choices + 1; }
+            if (raw == ":" && depth == 0) { choices = choices - 1; }
+            take(p);
+        }
+    }
+}
+
+// A declared function used as a value.
+function functionValue(p, start, id, def): Expr {
+    const types = list();
+    let i = 0;
+    while (i < len(def.params)) {
+        push(types, def.params[i].ty);
+        i = i + 1;
+    }
+    push(types, def.ty);
+    let target = p.prefix + id;
+    const imported = find(p.uses, id);
+    if (imported != false) { target = imported.target; }
+    return Expr(start, "closure", functionOf(p.world, types), target, list(false, list()));
+}
+// first<int>, or first where the types follow from the function that is wanted.
+function genericValue(p, start, template, types, want): Expr {
+    if (!p.checking) { return Expr(start, "empty", "Any", "", list()); }
+    if (template.kind == "enum") { complain(p, start, typeName(template.name) + " needs one of its variants"); }
+    if (inspecting(template)) { complain(p, start, "inspect is not a value. Call it with the name of an algorithm"); }
+    const sig = signatureOf(p, template);
+    const parts = list();
+    let i = 0;
+    while (i < len(sig.params)) {
+        push(parts, sig.params[i].ty);
+        i = i + 1;
+    }
+    push(parts, sig.ty);
+    const pattern = "Fn<" + join(parts, ",") + ">";
+    const known = givenTypes(p, template, types);
+    learn(pattern, want, known, false, true);
+    i = 0;
+    while (i < len(template.params)) {
+        if (openType(want) && find(known, template.params[i]) == false) { return Expr(start, "empty", want, "", list()); }
+        i = i + 1;
+    }
+    settle(p, start, template, known);
+    const found = settledTypes(template, known);
+    let target = "";
+    if (template.kind != "function") { target = madeType(p, template, found).name; }
+    else { target = madeFunction(p, template, found); }
+    return Expr(start, "closure", filled(p, pattern, known), target, list(false, list()));
+}

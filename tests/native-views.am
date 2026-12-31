@@ -1,0 +1,49 @@
+// Compare the contents of views, including empty inputs and equal prefixes.
+function matches(a: string, b: string): int {
+    let score = 0;
+    for (let i = 0; i < 10; i += 1) {
+        if (a == b) { score += 1; }
+        if (b != a) { score -= 2; }
+    }
+    return score;
+}
+function precedes(a: string, b: string): boolean {
+    let lower = false;
+    for (let i = 0; i < 2; i += 1) { if (a < b) { lower = true; } }
+    return lower;
+}
+test wholeStrings {
+    assert(matches("", "") == 10 && matches("a", "") == -20);
+    assert(matches("ab", "abc") == -20 && matches("abc", "abd") == -20);
+    assert(matches("🦫café", "🦫" + "café") == 10);
+    assert(matches("🦫café", "🦫cafe") == -20 && matches("🦫", "🦪") == -20);
+    assert(precedes("abc", "abd") && !precedes("abc", "abc"));
+}
+
+record World(cells: List<int>, let count: int);
+function put(w: World, i: int, value: int): void {
+    if (i >= 0 && i < w.count) { w.cells[i] = value; }
+}
+function fill(w: World) {
+    for (let i = 0; i < 3; i += 1) { put(w, i, i + 1); }
+}
+function change(w: World): int { w.count = 1; return 8; }
+function readAfterWrite(w: World, alias: World): int {
+    alias.count = 2;
+    return w.count;
+}
+function readAfterCall(w: World, alias: World): int {
+    change(alias);
+    return w.count;
+}
+test snapshotOnlyWhenStable {
+    const w = World([0, 0, 0], 2);
+    fill(w);
+    assert(w.cells[0] == 1 && w.cells[1] == 2 && w.cells[2] == 0);
+    put(w, 1, change(w));
+    assert(w.cells[1] == 2);
+    assert(readAfterWrite(w, w) == 2 && readAfterCall(w, w) == 1);
+    w.count = 3;
+    fill(w);
+    assert(w.cells[2] == 3);
+}

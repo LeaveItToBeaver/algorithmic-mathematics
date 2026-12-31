@@ -6,11 +6,26 @@ Current development version **[0.4.0-dev](VERSION)**
 
 The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `main`. The current published preview is still v0.1.0.
 
+### Runtime rules and larger Linux programs
+
+- [Rules](docs/adaptive.md#build-a-rule-at-run-time) builds typed integer expressions and guards and compiles them to bounded methods. [inquiry.am](examples/inquiry.am) generates candidate formulas, revises its question score and replays the earlier version.
+- `Algorithms.pin` and `Algorithms.revise` keep named versions of a selected method.
+- The Linux linker sizes the executable segment to fit instructions and constants above 1 MiB. Rebuild the SDK to update the driver and runtime together.
+- Native loops now handle equality of whole string views and more record helpers that read writable scalar fields.
+
+### Algorithms as values
+
+- [`Algorithms.inspect(f)`](docs/adaptive.md#judge-methods-inside-a-program) gives a program the name of an algorithm, its reference and its variants. Each method can say whether it accepts an input and run alone.
+- `attempt` runs a method and returns a `Result`. A failed check, a refused input and a method that takes more than a given number of steps are results instead of the end of the program. Both targets count the same steps.
+- [std.Trial](std/README.md#algorithms-and-trials) compares the answers of methods with a reference, or scores them with a function of the caller. It reports correct, wrong, failed and refused inputs and time separately, and never ranks a method that was wrong.
+- `Array<(int) => int>` holds functions that only use data.
+- [common.am](examples/common.am) tries five methods and chooses one for each new input. It reports what that cost.
+
 ### Unicode iteration, native types and record collections
 
 - Fixed Linux string loops that split supplementary Unicode characters in half. Indexing, slicing and `len` still count UTF-16 units.
 - Eligible x86-64 loops and helper functions keep bounded integers, `f32` and tag-only enums in registers. Narrowing checks and binary32 rounding run at the write. Integer and tag-only enum arrays use packed words. [Compare eight checked workloads](benchmarks/README.md#native-type-costs).
-- [Data records](docs/compiler.md#records-in-collections) work in arrays, tuples, `Option`, `Result` and generic calls. Generic records support inferred and explicit type arguments. Enums support typed payloads and exhaustive bindings. `R` can name a type parameter or a record. The loop report describes payload matches using source names.
+- [Data records](docs/compiler.md#data-in-arrays) work in arrays, tuples, `Option`, `Result` and generic calls. Generic records support inferred and explicit type arguments. Enums support typed payloads and exhaustive bindings. `R` can name a type parameter or a record. The loop report describes payload matches using source names.
 - `abs`, `min` and `max` accept exact signed and unsigned 64-bit values. The absolute value of the signed minimum fails its range check.
 - [Arrays and Slices](std/README.md#buffer-transfers-and-slices) support handing off mutable storage and retaining read-only windows. The two private snapshot operations now take a transfer flag. Rebuild the compiler, runtime and standard library together.
 - `./am --version` and `./am version` read the development version on Node. The Linux driver embeds it at build time. Package checks compare the executable, SDK and source version.
@@ -29,6 +44,47 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `ma
 - Adaptive algorithms accept bounded integer inputs, integer arrays and bounded results. [Palette](examples/palette.am) compares two ways to map a byte to a brightness level.
 - [Geometry and Color](std/README.md#geometry-and-color) provide `Vec2`, `Vec3`, `Rect` and `Rgba` with vector arithmetic, point tests and 32-bit color packing.
 
+### One language from two branches
+
+`main` and `feature/language-core` had each added enums, generic functions and `Option`. The merged language has one of each and keeps what either could do.
+
+- Tuples are values like [structs](docs/compiler.md#structs). An item of a `let` tuple can be assigned, `ensures` can speak about a returned struct or tuple, and native loops can use both.
+- Enum data can have names, `Circle(r: number)`, or only types, `Move(f32, f32)`. `match` accepts `Some` as well as `Event.Move`, and works as an expression.
+- `Array<T>` holds structs, tuples, enums and data records. A `List<T>` is copied where an `Array<T>` is expected.
+- Sized numbers and 64-bit integers work in structs, lists, enums, `HashMap` keys and constants.
+- A JavaScript library can take and return structs, enums with data and `Option`.
+- Values whose type only the compiler knows, such as enums, structs and lists, can no longer lose it. Putting one into an untyped parameter, field or `Array` is a compile error that names the place.
+- The body of a generic function is checked for the types it is used with. `Some(x)` and `None` need no `Option.` in front.
+
+### Toward a game engine (0.4)
+
+- [The roadmap](docs/ROADMAP.md) lists everything a game engine needs. All of it is to be written in AMLang, down to the kernel.
+- `break`, `continue`, counting loops, bare blocks and `test ? yes : no`. All of them run in native loops on Linux.
+- `&`, `|`, `xor`, `~`, `<<` and `>>` on every `int`. A shift that leaves the range fails instead of wrapping.
+- Hexadecimal and binary literals, `1_000_000`, `1e-3` and text with values in it, `` `score ${n}` ``.
+- Constants outside functions, which modules can export.
+- `import game.world.Map` finds modules in folders.
+- [Enums](docs/compiler.md#enums-and-match) with and without data. `match` works on enums and scalars, as a statement or an expression, and must cover every case. A plain enum is an integer in native loops.
+- [Generic](docs/compiler.md#generic-functions-and-types) functions, records and enums, compiled once per set of types, and an `Option<T>` in every program.
+- [Functions as values](docs/compiler.md#functions-as-values): function types, `x => x + k`, functions in fields and constants, and `value.name(args)` for ordinary functions.
+- [Structs](docs/compiler.md#structs): values with named fields, copied like numbers. They cost nothing over separate variables, and loops that use them run natively.
+- [`List<T>`](docs/compiler.md#lists): typed lists of anything that can grow and change. Numbers, booleans and the fields of structs are packed, and native loops read, write and append to them. An `IntBuffer` is a `List<int>`.
+- `operator +(a: Vec2, b: Vec2): Vec2 { ... }` for `+ - * / %` on declared types.
+- Assignments to longer paths, such as `bodies[i].at.x += 1`.
+- `print`, `text` and `encode` show structs, enums, records and lists.
+- [Default values and named arguments](docs/compiler.md#default-values-names-and-patterns), as in `spawn("bat", count: 3)`, and patterns such as `const Vec2(x, y) = player.at`.
+- [Lists, tables and queues](std/README.md#lists-tables-and-queues) for any type: `std.Lists`, `HashMap`, `HashSet`, `Queue`, `Heap`, `Pool` with handles, and `Grid`.
+- [Vectors and geometry](std/README.md#vectors-and-geometry): `std.Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat4` and `Rect`.
+- `==` compares enums with data. A list literal of structs, records, enums or functions has the type `List<T>` without an annotation. Such a list no longer fits a parameter of type `Array`. Write `List<Item>` there.
+- Functions that take a record and only read its fixed fields run natively on Linux.
+- A failed contract names the function as in the source, such as `Queue.take`.
+- A `Result` can carry records, enums and functions. Modules can export any record or enum to each other. The stricter rules now apply only to what a JavaScript library exports.
+- Creating a record takes less time on both targets.
+- [`Bytes`](std/README.md#bytes-and-files): memory with checked reads and writes of 1 to 8 bytes, integers and floats, in native loops on Linux. `std.Fs` reads and writes whole files as bytes, renames, removes and makes folders.
+- `std.System` makes Linux system calls, with files, sockets and polling on top of one host primitive.
+- `"\u{1F600}"` writes a character by its number. A function can end in `while (true)`.
+- [`std.Math`](std/README.md#mathematics) has the elementary functions, written in AMLang, with the same bits on every backend. `std.Bits` has 32-bit wrapping arithmetic, bit counts and hashes.
+
 ### Safer libraries (0.2)
 
 - Ordinary functions can return `Result<T, E>` using `Ok` and `Err`. Callers must match both outcomes or forward the same type. Numbers, Fs and Ranking have tagged interfaces alongside the earlier record APIs. Node receives a frozen object containing only the active payload.
@@ -42,6 +98,7 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `ma
 
 ### Performance
 
+- `&`, `|` and `xor` beyond 32 bits no longer go through BigInt on Node. Hashing takes about half as long.
 - Compound buffer writes such as `b[i] += x` no longer create a function on Node. The town week takes another 20 to 26% less time and is within about 10% of the handwritten model. See [the measurements](benchmarks/README.md#town-week).
 - Node checks a buffer index inside a loop with one comparison instead of three. Failures and their messages are unchanged. On an AMD Ryzen 5 7600X the nearby-pairs queries take 4 to 62% less time, contact resolution in crowded scenes 12 to 33% less, the town week 27 to 39% less and selecting 50 from a retained snapshot 5 to 27% less. See [the measurements](benchmarks/README.md#buffer-indices-on-node).
 - Appending to a string on Linux no longer copies it. `s += c` grows the text in place unless something else refers to it, on the checked path too. Native loops [build strings](docs/native.md#building-strings) from characters, literals, slices and `text(x)`, read the string they are building and call `Arrays.appendString`. Escaping 80,000 characters went from 192 ms to 0.6 ms. See [the measurements](benchmarks/README.md#building-strings).
@@ -54,6 +111,7 @@ The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `ma
 
 ### Fixed
 
+- On Linux, `&` of two negative integers could give −9007199254740992, which is not a valid `int`, when the types were only known at run time. It now fails as on Node.
 - On Linux, arithmetic between an integer and an infinity failed when the types were only known at run time, and `1 ^ NaN` and `1 ^ Infinity` were 1. Both now match Node.
 - `min` and `max` on Linux returned the other operand for NaN and ignored the sign of zero. They now match Node.
 - Linux wrote out every digit of numbers from 2^53 to 10^21, such as 1152921504606846976 where Node prints 1152921504606847000.

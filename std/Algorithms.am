@@ -1,0 +1,51 @@
+module Algorithms
+export Algorithm, Method, Fault, inspect, methods, Revision, pin, revise
+
+// Algorithms as data. inspect gives the methods of an algorithm, and each is a
+// name with three functions that take the inputs of the algorithm: the single
+// parameter, or a tuple of all of them.
+
+// Why a method gave no answer. It refused if a requires clause or its guard
+// is false. Out of steps means that it reached the limit.
+enum Fault { Refused, OutOfSteps, Failed(message: string) }
+
+// accepts says whether the requires clauses and the guard hold. run fails
+// where they do not. attempt gives a Fault for every failure and stops the
+// method after limit steps. A step is one turn of a loop, one call, or one
+// element that Arrays.toInts or Arrays.chunks copies, so the same input takes
+// the same steps on every target. At most about 1000 calls may be inside each
+// other during an attempt.
+struct Method<I, O>(
+    name: string, accepts: (I) => boolean, run: (I) => O,
+    attempt: (I, uint) => Result<O, Fault>
+);
+
+// whole is the algorithm as every other call sees it: contracts, choice of a
+// variant and comparison with the reference. reference and variants run alone.
+struct Algorithm<I, O>(
+    name: string, whole: Method<I, O>, reference: Method<I, O>,
+    variants: List<Method<I, O>>
+);
+
+// The compiler answers this call, so f has to be the name of an algorithm.
+function inspect<I, O>(f: (I) => O): Algorithm<I, O> { return inspect(f); }
+
+// The reference and then the variants in the order of the source.
+function methods<I, O>(a: Algorithm<I, O>): List<Method<I, O>> {
+    const all: List<Method<I, O>> = [a.reference];
+    for (const v of a.variants) { push(all, v); }
+    return all;
+}
+
+// Pin a dispatch choice without changing the source algorithm or the old
+// callable. Versions count from one along a lineage, so forks can share a
+// number. Keep the Revision values that may be needed for replay.
+struct Revision<I, O>(name: string, version: uint, method: Method<I, O>, note: string);
+
+function pin<I, O>(name: string, method: Method<I, O>, note: string): Revision<I, O> {
+    return Revision<I, O>(name, 1, method, note);
+}
+function revise<I, O>(previous: Revision<I, O>, method: Method<I, O>, note: string): Revision<I, O>
+    requires (previous.version < 9007199254740991) {
+    return Revision<I, O>(previous.name, previous.version + 1, method, note);
+}

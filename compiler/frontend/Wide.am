@@ -1,4 +1,5 @@
-// Keep wide values out of the binary64 and safe-integer optimizers.
+// i64 and u64. They stay out of the optimizers, which know binary64 numbers
+// and integers in the safe range. Every operation is checked on 64 bits.
 function wideInteger(ty): boolean { return ty == "i64" || ty == "u64"; }
 function wideSuffix(token): string {
     if (len(token) > 3 && digit(token[0])) {
@@ -7,18 +8,33 @@ function wideSuffix(token): string {
     }
     return "";
 }
+// 5u64 or -5i64, with the cursor at the number.
+function wideToken(p, start, sign): Expr {
+    const kind = wideSuffix(peek(p));
+    const token = take(p);
+    return wideValue(p, start, sign + slice(token, 0, len(token) - 3), kind);
+}
+// An integer literal, perhaps with a minus.
+function matchesNumber(e): boolean {
+    if (e.kind == "unary" && e.value == "-") { return e.args[0].kind == "literal"; }
+    return e.kind == "literal";
+}
+function wideLiteral(p, e, ty): Expr {
+    if (e.kind == "unary") { return wideValue(p, e.offset, "-" + e.args[0].value, ty); }
+    return wideValue(p, e.offset, e.value, ty);
+}
 // Check the decimal spelling before either backend can round it.
-function wideLiteral(p, start, raw, ty): Expr {
+function wideValue(p, start, raw, ty): Expr {
     let limit = "9223372036854775807";
     let digits = raw;
     if (ty == "u64") { limit = "18446744073709551615"; }
     if (raw[0] == "-") {
-        if (ty == "u64") { diagnostic(p.path, p.source, start, "negative u64 literal"); }
+        if (ty == "u64") { complain(p, start, "negative u64 literal"); }
         digits = slice(raw, 1, len(raw));
         limit = "9223372036854775808";
     }
     if (len(digits) > len(limit) || (len(digits) == len(limit) && digits > limit)) {
-        diagnostic(p.path, p.source, start, ty + " literal out of range");
+        complain(p, start, ty + " literal out of range");
     }
     return Expr(start, "wide", ty, raw, list());
 }
@@ -30,7 +46,7 @@ function wideBinary(p, left, op, right): Expr {
     let kind = left.ty;
     if (!wideInteger(kind)) { kind = right.ty; }
     if (p.checking && wideInteger(left.ty) && wideInteger(right.ty) && left.ty != right.ty) {
-        error(p, "convert i64 and u64 to a common type before arithmetic or comparison");
+        complain(p, right.offset, "convert i64 and u64 to a common type before arithmetic or comparison");
     }
     let operator = op;
     if (op == "mod") { operator = "%"; }
@@ -38,24 +54,22 @@ function wideBinary(p, left, op, right): Expr {
     let ty = kind;
     if (contains(list("==", "!=", "<", "<=", ">", ">="), operator)) { ty = "Bool"; }
     else if (!contains(list("+", "-", "*", "/", "%"), operator)) {
-        error(p, "unsupported " + kind + " operator " + op);
+        complain(p, right.offset, "unsupported " + kind + " operator " + op);
     }
     const a = checked(p, left, kind, op);
     const b = checked(p, right, kind, op);
     return Expr(left.offset, "wideOp", ty, operator, list(a, b));
 }
-
-// Resolve after parsing both arguments so min(0, n) and min(n, 0)
-// choose the same integer domain. Each argument is evaluated once.
-function numericBuiltin(p, start, def, args): Expr {
-    const id = def.name;
-    if (len(args) != len(def.params)) { error(p, id + " expects " + text(len(def.params)) + " arguments"); }
+// abs, min and max. Both arguments are known, so min(0, n) and min(n, 0) work
+// on the same kind of integer.
+function numericBuiltin(id): boolean { return contains(list("min", "max", "abs"), id); }
+function numericCall(p, start, id, args): Expr {
     let ty = "Number";
     let i = 0;
     while (i < len(args)) {
         const actual = args[i].ty;
         if (wideInteger(actual)) {
-            if (ty != "Number" && ty != actual) { error(p, "convert i64 and u64 to a common type before " + id); }
+            if (ty != "Number" && ty != actual) { complain(p, start, "convert i64 and u64 to a common type before " + id); }
             ty = actual;
         }
         i = i + 1;
@@ -63,7 +77,7 @@ function numericBuiltin(p, start, def, args): Expr {
     const values = list();
     i = 0;
     while (i < len(args)) {
-        push(values, checked(p, args[i], ty, id + "." + def.params[i].name));
+        push(values, checked(p, args[i], ty, id + ".arg" + text(i + 1)));
         i = i + 1;
     }
     if (wideInteger(ty)) { return Expr(start, "wideCall", ty, id, values); }

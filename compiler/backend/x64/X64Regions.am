@@ -30,20 +30,34 @@ function xLoopBlock(c, plan, body, stubs) {
             xLoopBlock(c, plan, line.args[2], stubs);
             xMark(c, done);
         } else if (line.kind == "while") {
-            xLoopNested(c, plan, line.args[0], line.args[1], slow, stubs);
+            xLoopNested(c, plan, line.args, slow, stubs);
+        } else if (line.kind == "scope") {
+            xLoopBlock(c, plan, line.args[0], stubs);
+        } else if (line.kind == "break" || line.kind == "continue") {
+            xJump(c, "e9", xExit(plan.exits, line.kind));
+            return 0;
         } else if (line.kind == "for") {
             const index = forLoopIndex(line);
             const shape = forLoopShape(line, line.args[0], index);
             push(c.lines, "31c0"); // xor eax,eax
             xPut(c, plan, index);
-            xLoopNested(c, plan, shape[0], shape[1], slow, stubs);
+            xLoopNested(c, plan, shape, slow, stubs);
         } else if (line.kind == "set") { xLoopEffect(c, plan, line, slow); }
         else if (line.kind == "eval") {
             xLoopEffect(c, plan, line.args[0], slow);
         } else if (line.kind == "return") {
             // A writing callee has already returned the word to pass on.
             if (loopWriter(plan, line.args[0])) { xLoopCall(c, plan, line.args[0], "none", slow, true); }
-            else if (plan.output != "Unit") { xLoopScalar(c, plan, line.args[0], nativeKind(plan.output), slow); }
+            else if (plan.output != "Unit") {
+                let k = 1;
+                while (k < len(line.args)) {
+                    xLoopScalar(c, plan, line.args[k], nativeKind(line.args[k].ty), slow);
+                    xReturned(c, text(k));
+                    push(c.lines, "488901"); // mov [rcx],rax
+                    k = k + 1;
+                }
+                xLoopScalar(c, plan, line.args[0], nativeKind(plan.output), slow);
+            }
             xJump(c, "e9", plan.exit);
             return 0;
         } else if (contains(plan.builds, line.value)) {
@@ -71,14 +85,25 @@ function xLoopBlock(c, plan, body, stubs) {
     return 0;
 }
 // Test at the bottom, so that each iteration takes one branch.
-function xLoopNested(c, plan, condition, body, slow, stubs) {
-    const again = xLabel(c);
+function xLoopNested(c, plan, shape, slow, stubs) {
     const done = xLabel(c);
-    xLoopGuard(c, plan, condition, slow, done);
-    xMark(c, again);
-    xLoopBlock(c, plan, body, stubs);
-    xLoopBranch(c, plan, condition, slow, again, true);
+    xLoopGuard(c, plan, shape[0], slow, done);
+    xLoopPasses(c, plan, shape, slow, done, stubs);
     xMark(c, done);
+}
+// The body, the steps and the test at the bottom, which slow resumes.
+function xLoopPasses(c, plan, shape, slow, done, stubs) {
+    const again = xLabel(c);
+    const next = xLabel(c);
+    xMark(c, again);
+    push(plan.exits, done);
+    push(plan.exits, next);
+    xLoopBlock(c, plan, shape[1], stubs);
+    pop(plan.exits);
+    pop(plan.exits);
+    xMark(c, next);
+    xLoopBlock(c, plan, shape[2], stubs);
+    xLoopBranch(c, plan, shape[0], slow, again, true);
 }
 function xStub(c, stubs, resume): string {
     const stub = xLabel(c);
@@ -105,17 +130,13 @@ function xBoxNames(c, plan, declared) {
         const id = slot.id;
         // Names that start with $ belong to one statement, which computes
         // them again when it resumes. A native function owns all its names.
-        if (contains(plan.writes, id) || (declared && (id[0] != "$" || slice(id, 0, 5) == "$enum") && (plan.output != "" || contains(plan.locals, id)))) {
+        if (contains(plan.writes, id) || (declared && id[0] != "$" && (plan.output != "" || contains(plan.locals, id)))) {
             if (slot.kind == "real") {
                 xWord(c, "f20f1085", slot.place); // movsd xmm0,[rbp+slot]
                 xOp(c, "box_f64");
             } else {
                 xWord(c, "488bbd", slot.place); // mov rdi,[rbp+slot]
-                if (nativeEnum(slot.kind)) {
-                    push(c.lines, "488d35"); // lea rsi,[rip+type]
-                    push(c.lines, "&" + slot.kind);
-                    xOp(c, "box_choice");
-                } else if (slot.kind == "int") { xOp(c, "box_i64"); }
+                if (slot.kind == "int") { xOp(c, "box_i64"); }
                 else if (slot.kind == "unit") { xOp(c, "box_unit"); }
                 else { xOp(c, "box_flag"); }
             }
@@ -200,8 +221,7 @@ function xUnbox(c, plan, slot) {
         xWord(c, "f20f1185", slot.place); // movsd [rbp+slot],xmm0
         return 0;
     }
-    if (nativeEnum(slot.kind)) { xOp(c, "unbox_choice"); }
-    else if (slot.kind == "int") { xOp(c, "unbox_i64"); }
+    if (slot.kind == "int") { xOp(c, "unbox_i64"); }
     else if (slot.kind == "unit") { xOp(c, "unbox_unit"); }
     else {
         xOp(c, "condition");
@@ -212,12 +232,11 @@ function xUnbox(c, plan, slot) {
 }
 // start is the loop's header in the checked code and end its exit. Returns
 // the label that enters the region, or an empty string without one.
-function xIntegerLoop(c, condition, body, start, end): string {
+function xIntegerLoop(c, condition, body, steps, start, end): string {
     const plan = newPlan(c.natives, list(), true, "");
-    if (!integerLoop(plan, condition, body)) { return ""; }
+    if (!integerLoop(plan, condition, body, steps)) { return ""; }
     const enter = xLabel(c);
     const slow = xLabel(c);
-    const again = xLabel(c);
     const commit = xLabel(c);
     const stubs = list();
     c.serial = c.serial + 1;
@@ -260,9 +279,7 @@ function xIntegerLoop(c, condition, body, start, end): string {
     xConstants(c);
     const header = xStub(c, stubs, start);
     xLoopGuard(c, plan, condition, header, commit);
-    xMark(c, again);
-    xLoopBlock(c, plan, body, stubs);
-    xLoopBranch(c, plan, condition, header, again, true);
+    xLoopPasses(c, plan, list(condition, body, steps), header, commit, stubs);
     xMark(c, commit);
     xSpill(c, plan);
     xBoxNames(c, plan, false);

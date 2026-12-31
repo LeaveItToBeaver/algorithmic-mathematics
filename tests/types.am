@@ -1,0 +1,251 @@
+// Enums, generics, lists, function values and structs, on Node and on Linux.
+import std.Arrays
+
+enum Direction { North, East, South, West }
+enum Shape { Circle(r: number), Rect(w: number, h: number), Label(text: string, at: int), Empty, }
+enum Tree { Leaf(value: int), Node(left: Tree, right: Tree) }
+const START = Direction.East;
+
+function turn(d: Direction): Direction {
+    match (d) {
+        North { return Direction.East; }
+        East { return Direction.South; }
+        South { return Direction.West; }
+        West { return Direction.North; }
+    }
+}
+test plainEnums {
+    assert(START == Direction.East && START.index == 1 && Direction.count == 4);
+    assert(turn(turn(START)) == Direction.West && turn(Direction.West) != Direction.West);
+    assert(text(START) == "East" && `${turn(START)}!` == "South!");
+    let names = "";
+    for (const d of Direction.all) { names += match (d) { North, South => "|", else => "-" }; }
+    assert(names == "|-|-");
+    const path: Array<Direction> = [Direction.West, Direction.North];
+    assert(path[0] == Direction.West && len(path) == 2);
+    // A loop over plain enums is a loop over integers.
+    let d = START;
+    let norths = 0;
+    for (let i = 0; i < 100; i += 1) {
+        d = turn(d);
+        if (d == Direction.North) { norths += 1; }
+    }
+    assert(norths == 25 && d == START);
+}
+function area(s: Shape): number {
+    match (s) {
+        Circle(r) { return 3 * r * r; }
+        Rect(w, h) { return w * h; }
+        Label(_, n) { return n; }
+        Empty { return 0; }
+    }
+}
+function sum(t: Tree): int { return match (t) { Leaf(v) => v, Node(a, b) => sum(a) + sum(b) }; }
+test enumsWithData {
+    assert(area(Shape.Circle(2)) == 12 && area(Shape.Rect(2, 3.5)) == 7);
+    assert(area(Shape.Label("x", 5)) == 5 && area(Shape.Empty) == 0);
+    assert(sum(Tree.Node(Tree.Node(Tree.Leaf(1), Tree.Leaf(2)), Tree.Leaf(3))) == 6);
+}
+function word(n: int): string {
+    match (n) {
+        0 { return "none"; }
+        1, 2 { return "few"; }
+        -1 { return "minus"; }
+        LIMIT { return "limit"; }
+        else { return "many"; }
+    }
+}
+const LIMIT = 50;
+test matchOnValues {
+    assert(word(0) == "none" && word(2) == "few" && word(-1) == "minus" && word(50) == "limit" && word(9) == "many");
+    assert(match ("b") { "a" => 1, "b" => 2, else => 3 } == 2);
+    assert(match (1 > 2) { true => "yes", else => "no" } == "no");
+}
+// The order of effects is the order in the source, whatever a match needs.
+function note(log: IntBuffer, n: int): int {
+    Arrays.appendInt(log, n);
+    return n;
+}
+test orderOfEffects {
+    const log = Arrays.ints();
+    const d = Direction.West;
+    const total = note(log, 1) + match (note(log, 2)) { 2 => note(log, 3), else => 0 } * note(log, 4);
+    assert(total == 13);
+    const both = d == Direction.West && match (d) { West => note(log, 5) > 0, else => false } || note(log, 6) == 0;
+    assert(both);
+    const neither = d == Direction.East && match (d) { West => note(log, 7) > 0, else => false };
+    assert(!neither && encode(Arrays.toInts(log)) == "[1,2,3,4,5]");
+    const picked = d == Direction.East ? 1 : d == Direction.West ? match (d) { West => note(log, 8), else => 0 } : 3;
+    assert(picked == 8 && len(log) == 6);
+    // Values are taken in order, though the record behind them has another.
+    const r = Shape.Label(text(note(log, 9)), note(log, 10));
+    assert(area(r) == 10 && log[6] == 9 && log[7] == 10);
+    let k = 0;
+    let seen = "";
+    while (match (k) { 3 => false, else => true }) {
+        k += 1;
+        if (k == 2) { continue; }
+        seen += text(k);
+    }
+    for (let i = 0; i < 5; i += match (i) { 1 => 2, else => 1 }) {
+        if (i == 3) { continue; }
+        seen += text(i);
+    }
+    assert(seen == "13014");
+}
+
+// Generic declarations are copied for the types they are used with.
+record Pair<A, B>(first: A, second: B);
+record Chain<T>(value: T, let next: Option<Chain<T>>);
+enum Either<L, R0> { Left(value: L), Right(value: R0) }
+function swap<A, B>(p: Pair<A, B>): Pair<B, A> { return Pair(p.second, p.first); }
+function larger<T>(a: T, b: T): T { return a > b ? a : b; }
+function firstOf<T>(xs: Array<T>): Option<T> {
+    if (len(xs) == 0) { return Option.None; }
+    return Option.Some(xs[0]);
+}
+function orElse<T>(o: Option<T>, other: T): T { return match (o) { Some(v) => v, None => other }; }
+function depth<T>(c: Chain<T>): int {
+    return 1 + match (c.next) { Some(n) => depth(n), None => 0 };
+}
+test generics {
+    const p = Pair(1, "one");
+    const q = swap(p);
+    assert(q.first == "one" && q.second == 1 && swap(q).first == 1);
+    assert(larger(2, 3) == 3 && larger("a", "b") == "b" && larger(1, 2.5) == 2.5 && larger<number>(1, 2) / 4 == 0.5);
+    const xs: Array<string> = ["x", "y"];
+    const none: Array<int> = [];
+    assert(orElse(firstOf(xs), "?") == "x" && orElse(firstOf(none), 7) == 7 && orElse(firstOf([4, 5]), 0) == 4);
+    const o: Option<number> = Option.Some(1);
+    assert(orElse(o, 0) / 2 == 0.5 && orElse(Option<int>.None, 3) == 3 && orElse(Option.None, 4) == 4);
+    const c = Chain(1, Option.Some(Chain(2, Option.Some(Chain<int>(3, Option.None)))));
+    assert(depth(c) == 3);
+    c.next = Option.None;
+    assert(depth(c) == 1);
+    const sides: Pair<Either<int, string>, Either<int, string>> = Pair(Either.Left(1), Either.Right("r"));
+    assert(match (sides.second) { Left(n) => text(n), Right(s) => s } == "r");
+}
+
+// Functions as values, by name or written in place.
+record Button(label: string, press: (n: int) => int);
+function twice(f: (int) => int, x: int): int { return f(f(x)); }
+function add(a: int, b: int): int { return a + b; }
+function adder(k: int): (int) => int { return x => x + k; }
+function compose<A, B, C>(f: (A) => B, g: (B) => C): (A) => C { return x => g(f(x)); }
+function mapped<T, U>(xs: Array<T>, f: (T) => U): Array<U> {
+    let out: Array<U> = [];
+    for (const x of xs) { out = joined(out, f(x)); }
+    return out;
+}
+function joined<T>(xs: Array<T>, x: T): Array<T> {
+    const all = list();
+    for (const y of xs) { push(all, y); }
+    push(all, x);
+    return all;
+}
+function fold<T, A>(xs: Array<T>, start: A, f: (A, T) => A): A {
+    let all = start;
+    for (const x of xs) { all = f(all, x); }
+    return all;
+}
+const double = (x: int) => x * 2;
+test functionValues {
+    assert(twice(x => x * 3, 2) == 18 && twice(double, 5) == 20 && double(4) == 8);
+    const plus = add;
+    assert(plus(2, 3) == 5 && adder(10)(5) == 15 && twice(adder(2), 1) == 5);
+    const k = 7;
+    const word = "n";
+    const show = (n: int) => n == k ? word : text(n);
+    assert(show(7) == "n" && show(8) == "8");
+    const b = Button("ok", n => n + k);
+    assert(b.press(1) == 8 && compose(double, show)(4) == "8" && compose(b.press, show)(0) == "n");
+    const nested = (a: int) => (c: int) => a * 100 + c + k;
+    assert(nested(2)(3) == 210);
+    const sign = (n: int) => {
+        if (n < 0) { return "-"; }
+        return n == 0 ? "0" : "+";
+    };
+    assert(sign(-4) + sign(0) + sign(9) == "-0+");
+    const f = k > 3 ? double : plus3;
+    assert(f(1) == 2);
+}
+function plus3(x: int): int { return x + 3; }
+test inference {
+    const xs: Array<int> = [1, 2, 3];
+    const reals: Array<number> = [0.5, 1.5];
+    assert(encode(mapped(xs, x => x * x)) == "[1,4,9]" && encode(mapped(xs, x => x / 2)) == "[0.5,1,1.5]");
+    // The 0 makes an int, until the function gives a number.
+    assert(fold(reals, 0, (a, x) => a + x) == 2 && fold(xs, 0, add) == 6 && fold(xs, "", (s, x) => s + text(x)) == "123");
+    assert(len(mapped(xs, x => text(x))) == 3 && encode(mapped(mapped(xs, double), adder(1))) == "[3,5,7]");
+    assert(xs.mapped(x => x + 1).fold(0, add) == 9 && add(1, 2).add(3) == 6 && "abc".len() == 3);
+}
+test effectsInFunctionValues {
+    const log = Arrays.ints();
+    const keepLog = (n: int) => Arrays.appendInt(log, n);
+    const run = (f: (int) => void, n: int) => {
+        for (let i = 0; i < n; i += 1) { f(i); }
+    };
+    run(keepLog, 3);
+    run(n => { if (n > 0) { keepLog(n * 10); } }, 3);
+    assert(encode(Arrays.toInts(log)) == "[0,1,2,10,20]");
+}
+struct Spot(x: number, y: number);
+enum Order { Wait, Go(to: Spot), Both(first: Order, second: Order), Say(text: string, loud: boolean) }
+struct Entry(order: Order, at: int);
+function agree(a: Order, b: Order): boolean { return a == b && b == a && !(a != b) && !(b != a); }
+function differ(a: Order, b: Order): boolean { return a != b && b != a && !(a == b) && !(b == a); }
+test enumsWithDataCompare {
+    const go = Order.Go(Spot(1, 2));
+    assert(agree(go, Order.Go(Spot(1, 2))) && differ(go, Order.Go(Spot(1, 2.5))) && differ(go, Order.Wait));
+    assert(agree(Order.Wait, Order.Wait) && agree(Order.Both(go, Order.Wait), Order.Both(Order.Go(Spot(1, 2)), Order.Wait)));
+    assert(differ(Order.Both(go, Order.Wait), Order.Both(go, go)) && agree(Order.Say("a", true), Order.Say("a", true)));
+    assert(differ(Order.Say("a", true), Order.Say("a", false)) && differ(Order.Say("a", true), Order.Say("b", true)));
+    assert(Entry(go, 1) == Entry(Order.Go(Spot(1, 2)), 1) && Entry(go, 1) != Entry(go, 2) && Entry(go, 1) != Entry(Order.Wait, 1));
+    assert(Option.Some(3) == Option.Some(3) && Option.Some("a") != Option.None && Option.Some(0) != Option.Some(-1));
+    // Zero equals negative zero inside a value too.
+    assert(Order.Go(Spot(0, 1)) == Order.Go(Spot(-0.0, 1)));
+    const orders = [go, Order.Wait];
+    assert(contains(orders, Order.Go(Spot(1, 2))) && !contains(orders, Order.Go(Spot(2, 1))));
+}
+
+const HEALTH = 5;
+record Player(name: string, let at: Spot = Spot(1, 2), hp: int = HEALTH * 2, bag: List<string> = []);
+enum Area { Round(at: Spot = Spot(0, 0), r: number = 1), All }
+function spawn(name: string, at: Spot = Spot(0, 0), hp: int = HEALTH, other: Option<int> = Option.None): string {
+    return `${name} ${at.x} ${hp} ${other}`;
+}
+function pick<T>(xs: List<T>, i: int = 0, other: Option<T> = Option.None): T {
+    return i < len(xs) ? xs[i] : match (other) { Some(x) => x, None => xs[0] };
+}
+function noted(log: List<string>, word: string): int { push(log, word); return len(log); }
+function three(a: int, b: int = 7, c: int = 9): int { return a * 100 + b * 10 + c; }
+test defaultsAndNames {
+    assert(spawn("a") == "a 0 5 None" && spawn("b", hp: 3) == "b 0 3 None" && spawn(name: "c", at: Spot(4, 4)) == "c 4 5 None");
+    assert(spawn("d", Spot(1, 1), other: Option.Some(3)) == "d 1 5 Some(3)" && three(1) == 179 && three(1, c: 2) == 172 && three(1, 2) == 129);
+    // A default is made anew for each call.
+    const a = Player("a");
+    const b = Player("b", hp: 1);
+    push(a.bag, "key");
+    a.at.x = 9;
+    assert(a.hp == 10 && b.hp == 1 && len(b.bag) == 0 && b.at == Spot(1, 2) && Player("c").at.x == 1);
+    assert(Area.Round(r: 4) == Area.Round(Spot(0, 0), 4) && Area.Round() == Area.Round(Spot(0, 0), 1));
+    const xs: List<int> = [4, 5];
+    assert(pick(xs) == 4 && pick(xs, i: 1) == 5 && xs.pick(9, other: Option.Some(77)) == 77 && pick<string>(["q"], i: 3) == "q");
+    const log = List<string>();
+    assert(three(noted(log, "x"), c: noted(log, "y")) == 172 && log.join("") == "xy");
+}
+test openedRecords {
+    const Spot(x, y) = Spot(1, 2);
+    let Player(name, at, _, bag) = Player("a");
+    name += "!";
+    at.x += x + y;
+    assert(name == "a!" && at == Spot(4, 2) && len(bag) == 0);
+    const Pair(first, second) = Pair(1, Pair("z", true));
+    const Pair(inner, flag) = second;
+    assert(first == 1 && inner == "z" && flag);
+    let sum = 0;
+    for (const Spot(across, down) of [Spot(1, 2), Spot(3, 4)]) {
+        for (const Spot(_, other) of [Spot(5, 6)]) { sum += across * down * other; }
+    }
+    assert(sum == 84);
+}

@@ -1,54 +1,32 @@
-// Imported signatures already carry canonical record names, even inside
-// products, snapshots and generic type arguments.
+// Bind both import styles to the same runtime name.
 function importMember(p, dep, sig, key) {
-    if (sig.kind == "generic" || sig.kind == "recordTemplate") {
-        declare(p, genericAlias(key, sig));
-        push(p.uses, Link(key, sig.origin));
-        return;
-    }
-    declare(p, Signature(key, sig.params, sig.ty, sig.kind));
+    declare(p, Signature(key, sig.params, sig.ty, sig.kind, sig.origin));
     push(p.uses, Link(key, dep.name + "$" + sig.name));
 }
-function publicType(p, exports, ty): boolean {
-    if (typedList(ty)) { return publicType(p, exports, element(ty)); }
-    if (fallible(ty)) {
-        return publicType(p, exports, payloadType(ty, true))
-            && (optional(ty) || publicType(p, exports, payloadType(ty, false)));
-    }
-    if (tupleType(ty)) {
-        const fields = tupleItems(ty);
-        let i = 0;
-        while (i < len(fields)) {
-            if (!publicType(p, exports, fields[i])) { return false; }
-            i = i + 1;
-        }
-        return true;
-    }
-    let origin = ty;
-    if (instanceType(ty)) {
-        if (!publicType(p, exports, recordArguments(ty))) { return false; }
-        origin = recordOrigin(ty);
-    } else if (primitive(ty)) { return true; }
-    if (origin == "$R") { origin = "R"; }
-    const local = slice(origin, len(p.prefix), len(origin));
-    if (slice(origin, 0, len(p.prefix)) == p.prefix && !contains(local, "$")) { return contains(exports, local); }
-    // A module can only name another module's public declarations.
-    return true;
-}
-function checkExport(p, exports, sig, key) {
-    if (sig == false || !contains(list("fn", "algorithm", "struct", "enum", "generic", "recordTemplate"), sig.kind) || find(p.uses, key) != false) {
-        error(p, "expected a local function to export: " + key);
-    }
-    if (sig.kind != "recordTemplate" && !publicType(p, exports, sig.ty)) { error(p, "cannot export a local record type"); }
+// A type of this module that its importers could not name.
+function hiddenType(p, exports, ty): boolean {
+    let parts = typeParts(ty);
+    if (typedList(ty) || (listed(ty) && ty != "IntBuffer")) { parts = list(element(ty)); }
+    if (fallible(ty)) { parts = list(payloadType(ty, true), payloadType(ty, false)); }
     let i = 0;
-    while (i < len(sig.params)) {
-        const param = sig.params[i];
-        if (sig.kind == "struct") {
-            if (param.writable || !dataArgument(p, param.ty)) {
-                error(p, "exported records need immutable scalar or typed array fields: " + key + "." + param.name);
-            }
-        }
-        if (!publicType(p, exports, param.ty)) { error(p, "cannot export a local record type"); }
+    while (i < len(parts)) {
+        if (hiddenType(p, exports, parts[i])) { return true; }
         i = i + 1;
     }
+    if (ty == "$R") { return !contains(exports, "R"); }
+    if (primitive(ty) || listed(ty) || callableType(ty) || slice(ty, 0, len(p.prefix)) != p.prefix) { return false; }
+    const id = typeHead(slice(ty, len(p.prefix), len(ty)));
+    return !contains(id, "$") && !contains(exports, id);
+}
+function checkExport(p, exports, sig, key) {
+    if (sig == false || !contains(list("fn", "algorithm", "struct", "const", "enum", "template"), sig.kind) || find(p.uses, key) != false) {
+        error(p, "expected a local function to export: " + key);
+    }
+    let hidden = hiddenType(p, exports, sig.ty);
+    let i = 0;
+    while (i < len(sig.params)) {
+        hidden = hidden || hiddenType(p, exports, sig.params[i].ty);
+        i = i + 1;
+    }
+    if (hidden) { error(p, "cannot export " + key + " without the local record or enum in its signature"); }
 }

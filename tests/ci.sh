@@ -15,9 +15,13 @@ sdk="$tmp/sdk"
 ./am verify-compiler
 ./am standalone "$sdk"
 tests/native.sh "$sdk"
-AMLANG_SDK="$sdk" node --test tests/stdlib.test.cjs
-# 500 random programs must behave the same on Node and the SDK.
-if command -v python3 >/dev/null; then python3 tests/fuzz-regions.py "$sdk/am" 0 20 "$tmp/fuzz"; fi
+AMLANG_SDK="$sdk" node --test tests/stdlib.test.cjs tests/language.test.cjs
+# 500 random programs and 60 random algorithms under a step limit must behave
+# the same on Node and the SDK.
+if command -v python3 >/dev/null; then
+    python3 tests/fuzz-regions.py "$sdk/am" 0 20 "$tmp/fuzz"
+    python3 tests/fuzz-methods.py "$sdk/am" 0 6 "$tmp/fuzz-methods"
+fi
 ./am verify std/Ranking.am position examples/ranking.domains.json
 ./am verify std/Spatial.am nearbyPairs examples/nearby.domains.json
 

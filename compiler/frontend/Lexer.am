@@ -27,8 +27,8 @@ function letter(c: string): boolean {
     return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c == "_";
 }
 
-// Distinguish the end of a type annotation (Box<int>=value) from
-// an ordinary >= comparison. Only a binding can need '=' here.
+// Whether a > after these tokens ends a type annotation, as in Box<int>=value,
+// instead of starting an ordinary >= comparison.
 function closesAnnotation(tokens): boolean {
     let i = len(tokens);
     let depth = 1;
@@ -39,17 +39,24 @@ function closesAnnotation(tokens): boolean {
         else if (token == "<") {
             depth = depth - 1;
             if (depth == 0) {
-                if (i >= 4 && tokens[i-2].raw == ".") { i = i - 2; }
-                return i >= 2 && tokens[i-2].raw == ":";
+                while (i >= 3 && tokens[i - 2].raw == ".") { i = i - 2; }
+                return i >= 2 && contains(list(":", "=>"), tokens[i - 2].raw);
             }
         } else if (contains(list(";", "=", "{", "}"), token)) { return false; }
     }
     return false;
 }
 
+function shiftBefore(tokens, start): boolean {
+    return len(tokens) > 0 && tokens[len(tokens) - 1].raw == ">" && tokens[len(tokens) - 1].offset + 1 == start;
+}
+
 function lex(path: string, src: string): Array {
     const tokens = list();
-    const pairs = list("+=", "-=", "*=", "/=", "%=", "->", ":=", "==", "!=", "<=", ">=", "&&", "||");
+    const pairs = list("+=", "-=", "*=", "/=", "%=", "->", ":=", "==", "!=", "<=", ">=", "&&", "||",
+        "=>", "<<", "&=", "|=");
+    // The depth of braces inside each open ${ of a text.
+    const holes = list();
     let i = 0;
     const n = len(src);
     while (i < n) {
@@ -77,18 +84,28 @@ function lex(path: string, src: string): Array {
         } else if (letter(c)) {
             while (i < n && (letter(src[i]) || digit(src[i]))) { i = i + 1; }
         } else if (digit(c)) {
-            while (i < n && digit(src[i])) { i = i + 1; }
-            if (c == "0" && i > start + 1) { diagnostic(path, src, start, "leading zero"); }
-            if (wideInteger(slice(src, i, i + 3))) { i = i + 3; }
-            else if (i + 1 < n && src[i] == "." && digit(src[i + 1])) {
-                i = i + 1;
-                while (i < n && digit(src[i])) { i = i + 1; }
-            }
+            const number = numberToken(path, src, start);
+            push(tokens, Token(number[0], start));
+            emit = false;
+            i = number[1];
+        } else if (c == "`") {
+            push(tokens, Token("(", start));
+            i = templateText(path, src, i, tokens);
+            if (src[i - 1] != "`") { push(holes, 0); }
+            emit = false;
+        } else if (c == "}" && len(holes) > 0 && holes[len(holes) - 1] == 0) {
+            pop(holes);
+            push(tokens, Token(")", start));
+            push(tokens, Token("+", start));
+            i = templateText(path, src, i, tokens);
+            if (src[i - 1] != "`") { push(holes, 0); }
+            emit = false;
         } else if (c == "\"") {
             while (i < n && src[i] != "\"") {
                 if (src[i] == "\\") {
                     i = i + 1;
-                    if (i == n || !contains("\"\\nrt", src[i])) {
+                    if (i < n && src[i] == "u") { i = codeEscape(path, src, i); }
+                    else if (i == n || !contains("\"\\nrt", src[i])) {
                         diagnostic(path, src, i - 1, "unsupported escape");
                     }
                 } else if (src[i] == "\n" || src[i] == "\r") {
@@ -102,15 +119,18 @@ function lex(path: string, src: string): Array {
             push(tokens, Token(pair, start));
             emit = false;
             i = i + 2;
-        } else if (pair == ">=" && closesAnnotation(tokens)) {
-            // Close a type annotation such as Array<int>= or Array<Array<int>>=.
+        } else if (pair == ">=" && (closesAnnotation(tokens) || shiftBefore(tokens, start))) {
+            // Close a type annotation such as List<int>= or Array<Array<int>>=,
+            // or leave >>= as three tokens like the > > of a shift.
             push(tokens, Token(">", start));
             emit = false;
         } else if (contains(pairs, pair)) {
             i = i + 1;
-        } else if (!contains("@(){}[],;.:+-*/%^!=<>", c)) {
+            if (pair == "<<" && i < n && src[i] == "=") { i = i + 1; }
+        } else if (!contains("@(){}[],;.:+-*/%^!=<>&|~?", c)) {
             diagnostic(path, src, start, "unexpected character " + c);
-        }
+        } else if (len(holes) > 0 && c == "{") { push(holes, pop(holes) + 1); }
+        else if (len(holes) > 0 && c == "}") { push(holes, pop(holes) - 1); }
         if (emit) { push(tokens, Token(slice(src, start, i), start)); }
     }
     push(tokens, Token("", n));
@@ -120,9 +140,9 @@ function lex(path: string, src: string): Array {
 function peek(p): string { return p.tokens[p.pos].raw; }
 function position(p): uint { return p.tokens[p.pos].offset; }
 function previous(p): uint { return p.tokens[p.pos - 1].offset; }
-function error(p, message) {
-    diagnostic(p.path, p.source, p.tokens[p.pos].offset, message);
-}
+// Generic code adds the types it was read for to every message.
+function complain(p, offset, message) { diagnostic(p.path, p.source, offset, message + p.note); }
+function error(p, message) { complain(p, p.tokens[p.pos].offset, message); }
 function take(p): string {
     const word = peek(p);
     if (word == "") { error(p, "unexpected end of input"); }
@@ -137,10 +157,35 @@ function eat(p, word): boolean {
 function expect(p, word) {
     if (!eat(p, word)) { error(p, "expected '" + word + "'"); }
 }
+// Two adjacent > close nested type arguments or shift to the right, so the
+// lexer leaves them apart.
+function shiftsRight(p, at): boolean {
+    return p.tokens[at].raw == ">" && p.tokens[at + 1].raw == ">"
+        && p.tokens[at + 1].offset == p.tokens[at].offset + 1;
+}
+function operatorAt(p): string {
+    if (shiftsRight(p, p.pos)) { return ">>"; }
+    return peek(p);
+}
+// The assignment operator at a token, or an empty string.
+function assignmentAt(p, at): string {
+    if (at >= len(p.tokens)) { return ""; }
+    const raw = p.tokens[at].raw;
+    if (contains(list("=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "<<="), raw)) { return raw; }
+    if (raw == ">" && shiftsRight(p, at) && p.tokens[at + 2].raw == "="
+        && p.tokens[at + 2].offset == p.tokens[at].offset + 2) { return ">>="; }
+    return "";
+}
+function takeAssignment(p): string {
+    const op = assignmentAt(p, p.pos);
+    if (op == ">>=") { p.pos = p.pos + 2; }
+    take(p);
+    return op;
+}
 function name(p): string {
     const word = peek(p);
-    const reserved = list("function", "record", "enum", "const", "let", "of", "return", "if", "else",
-        "while", "for", "true", "false", "requires", "ensures", "mod", "in");
+    const reserved = list("function", "record", "const", "let", "return", "if", "else",
+        "while", "for", "true", "false", "requires", "ensures", "mod", "in", "xor", "break", "continue");
     if (word == "" || !letter(word[0]) || contains(reserved, word)) {
         error(p, "expected an identifier");
     }

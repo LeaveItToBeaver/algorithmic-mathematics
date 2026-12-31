@@ -1,0 +1,58 @@
+module Bits
+export multiply, add, rotateLeft, rotateRight, count, trailingZeros, width, isPower, nextPower, mix, hash
+
+// Unsigned 32-bit arithmetic that wraps, for hashes, codecs and packed colors.
+// Values are ints from 0 to 0xffffffff. Mask a signed value with & 0xffffffff.
+function multiply(a: int, b: int): int {
+    // Two products, so that no intermediate value leaves the range of int.
+    return ((a >> 16 & 0xffff) * (b & 0xffffffff) % 0x10000 * 0x10000 + (a & 0xffff) * (b & 0xffffffff)) % 0x100000000;
+}
+function add(a: int, b: int): int { return a + b & 0xffffffff; }
+function rotateLeft(x: int, n: int): int requires(n >= 0 && n < 32) {
+    return (x & (1 << 32 - n) - 1) << n | (x & 0xffffffff) >> 32 - n;
+}
+function rotateRight(x: int, n: int): int requires(n >= 0 && n < 32) { return rotateLeft(x, 32 - n & 31); }
+
+// These take any nonnegative int, up to 53 bits.
+function count(x: int): int requires(x >= 0) {
+    let left = x;
+    let n = 0;
+    while (left != 0) {
+        left = left & left - 1;
+        n += 1;
+    }
+    return n;
+}
+// The position of the lowest bit that is set.
+function trailingZeros(x: int): int requires(x > 0) {
+    let left = x;
+    let n = 0;
+    while (left & 1 == 0) {
+        left = left >> 1;
+        n += 1;
+    }
+    return n;
+}
+// How many bits a value needs. Zero needs none.
+function width(x: int): int requires(x >= 0) {
+    let left = x;
+    let n = 0;
+    while (left >= 0x10000) { left = left >> 16; n += 16; }
+    while (left != 0) { left = left >> 1; n += 1; }
+    return n;
+}
+function isPower(x: int): boolean { return x > 0 && x & x - 1 == 0; }
+// The smallest power of two that is not below x.
+function nextPower(x: int): int requires(x >= 0 && x <= 0x10000000000000) { return x <= 1 ? 1 : 1 << width(x - 1); }
+
+// Spreads every bit of x over the whole result (the finalizer of MurmurHash3).
+function mix(x: int): int {
+    let h = x & 0xffffffff;
+    h = multiply(h xor h >> 16, 0x85ebca6b);
+    h = multiply(h xor h >> 13, 0xc2b2ae35);
+    return h xor h >> 16;
+}
+// Combines a running hash with one more value, in order.
+function hash(seed: int, x: int): int {
+    return mix(multiply(seed xor x & 0xffffffff, 0x9e3779b1) + (x >> 32 & 0x1fffff) + 0x7f4a7c15);
+}

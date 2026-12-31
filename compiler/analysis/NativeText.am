@@ -11,6 +11,7 @@ function loopUnit(plan, e): boolean {
     if (!loopCount(plan)) { return false; }
     if (e.kind == "literal") { return true; }
     if (e.kind == "at") { return loopView(plan, e.args[0]) && loopOperand(plan, e.args[1]); }
+    if (matchesNode(e, "host", "character")) { return loopOperand(plan, e.args[0]); }
     if (e.kind == "var") { return loopName(plan, e.value, "unit"); }
     if (e.kind == "letIn") { return loopLet(plan, e, "unit"); }
     return loopCall(plan, e, "unit");
@@ -23,7 +24,7 @@ function loopIsUnit(plan, e): boolean {
         return !contains(plan.builds, e.value) && (contains(plan.names, e.value) || contains(plan.units, e.value));
     }
     if (e.kind == "letIn") { return loopIsUnit(plan, e.args[1]) || e.args[1].kind == "var"; }
-    return e.kind == "at" || (e.kind == "call" && !textLonger(e));
+    return e.kind == "at" || matchesNode(e, "host", "character") || (e.kind == "call" && !textLonger(e));
 }
 function textLonger(e): boolean { return loopCalls(e, "text") || textSlice(e); }
 // Collect the string variables that the body appends to, and those it assigns
@@ -40,16 +41,18 @@ function loopSortText(plan, body) {
     let i = 0;
     while (i < len(body)) {
         const line = body[i];
-        if (line.kind == "if") {
-            loopSortText(plan, line.args[1]);
-            loopSortText(plan, line.args[2]);
-        } else if (line.kind == "while" || line.kind == "for") { loopSortText(plan, line.args[1]); }
-        else if (line.ty == "String" && contains(list("assign", "let", "const"), line.kind)) {
+        const inner = innerBlocks(line);
+        let k = 0;
+        while (k < len(inner)) {
+            loopSortText(plan, inner[k]);
+            k = k + 1;
+        }
+        if (line.ty == "String" && contains(list("assign", "let", "const"), line.kind)) {
             const value = line.args[0];
             if (len(textPieces(line)) > 0) {
                 if (!contains(plan.builds, line.value)) { push(plan.builds, line.value); }
             } else if (!contains(plan.units, line.value)
-                && (value.kind == "at" || (value.kind == "var" && contains(plan.units, value.value))
+                && (value.kind == "at" || matchesNode(value, "host", "character") || (value.kind == "var" && contains(plan.units, value.value))
                     || (value.kind == "literal" && len(textCodes(value)) == 1))) {
                 push(plan.units, line.value);
             }
@@ -144,6 +147,7 @@ function textCodes(e): Array {
             if (c == "n") { code = 10; }
             else if (c == "t") { code = 9; }
             else if (c == "r") { code = 13; }
+            else if (c == "u") { return list(-1, -1); }
         }
         if (code == 0) {
             let k = 0;
@@ -170,14 +174,17 @@ function textPlain(e): boolean {
     const codes = textCodes(e);
     return len(codes) == 0 || codes[0] != -1;
 }
-// A comparison of two strings, where at most one is a view.
+// Equality compares the full contents of two views. Ordering still uses
+// a short key, which is exact when at least one side has at most one unit.
 function loopCompareText(plan, a, b, op): boolean {
     const left = loopIsUnit(plan, a);
     const right = loopIsUnit(plan, b);
     if ((a.kind == "literal" && !textPlain(a)) || (b.kind == "literal" && !textPlain(b))) {
         return loopReject(plan, "compares text outside ASCII");
     }
-    if (!left && !right && loopTextView(a) && loopTextView(b)) { return loopReject(plan, "compares two strings"); }
+    if (op != "==" && op != "!=" && !left && !right && loopTextView(a) && loopTextView(b)) {
+        return loopReject(plan, "orders two strings");
+    }
     // A longer literal can only be tested for equality.
     if ((textLong(a) || textLong(b)) && op != "==" && op != "!=") { return loopReject(plan, "orders longer strings"); }
     return loopText(plan, a, left) && loopText(plan, b, right);

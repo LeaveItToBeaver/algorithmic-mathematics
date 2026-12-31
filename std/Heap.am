@@ -1,0 +1,42 @@
+module Heap
+export Heap, create, size, add, take, first, clear
+
+// A queue that always gives the element that comes before all others. Adding
+// and taking need about log n comparisons. Elements of which neither comes
+// before the other leave in no particular order, but the same one every time.
+record Heap<T>(items: List<T>, before: (T, T) => boolean);
+
+function create<T>(before: (T, T) => boolean): Heap<T> { return Heap<T>(List<T>(), before); }
+function size<T>(h: Heap<T>): uint { return len(h.items); }
+function first<T>(h: Heap<T>): T requires(len(h.items) > 0) { return h.items[0]; }
+function clear<T>(h: Heap<T>): void { sys.cut(h.items, 0); }
+function add<T>(h: Heap<T>, x: T): void {
+    const items = h.items;
+    push(items, x);
+    let at: int = len(items) - 1;
+    while (at > 0) {
+        const parent = at - 1 >> 1;
+        if (!h.before(x, items[parent])) { break; }
+        items[at] = items[parent];
+        at = parent;
+    }
+    items[at] = x;
+}
+function take<T>(h: Heap<T>): T requires(len(h.items) > 0) {
+    const items = h.items;
+    const top = items[0];
+    const x = pop(items);
+    const n = len(items);
+    if (n == 0) { return top; }
+    // x moves down from the top until both below it come after it.
+    let at = 0;
+    while (2 * at + 1 < n) {
+        let below = 2 * at + 1;
+        if (below + 1 < n && h.before(items[below + 1], items[below])) { below += 1; }
+        if (!h.before(items[below], x)) { break; }
+        items[at] = items[below];
+        at = below;
+    }
+    items[at] = x;
+    return top;
+}

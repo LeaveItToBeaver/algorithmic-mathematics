@@ -6,14 +6,16 @@ function parameters(p, fields): Array {
         const id = name(p);
         if (find(params, id) != false) { error(p, "duplicate parameter or field " + id); }
         push(params, Binding(id, annotation(p, ":"), writable));
+        if (eat(p, "=")) { defaultFor(p, params[len(params) - 1]); }
         if (!eat(p, ",")) { expect(p, ")"); return params; }
     }
     return params;
 }
 function declare(p, sig) {
     if (!p.checking) {
-        const namedR = sig.name == "R" && (sig.kind == "struct" || sig.kind == "recordTemplate");
-        if ((!namedR && primitive(canonical(sig.name))) || find(p.defs, sig.name) != false) {
+        // Z is int in the older notation, so no type can have that name.
+        const typed = !contains(list("const", "fn", "algorithm", "test"), sig.kind);
+        if ((typed && sig.name != "R" && primitive(canonical(sig.name))) || find(p.defs, sig.name) != false) {
             error(p, "duplicate or reserved definition " + sig.name);
         }
         push(p.defs, sig);
@@ -21,18 +23,43 @@ function declare(p, sig) {
 }
 function recordDef(p): Fn {
     const start = position(p);
+    const shared = p.tokens[p.pos - 1].raw == "record";
     const id = name(p);
-    const variables = typeParameters(p);
     expect(p, "(");
-    const fields = parameters(p, true);
+    const fields = parameters(p, shared);
+    if (!shared && len(fields) == 0) { error(p, "a struct needs a field"); }
+    const ty = typeId(p, id);
+    if (!shared && p.checking) { finite(p, start, ty, ty, list()); }
     expect(p, ";");
-    if (len(variables) > 0) { return recordTemplate(p, start, id, variables, fields); }
-    const def = find(p.defs, id);
     if (!p.checking) {
+        const def = find(p.world.types, ty);
         let i = 0;
-        while (i < len(fields)) { push(def.params, fields[i]); i = i + 1; }
+        while (i < len(fields)) {
+            push(def.members, fields[i]);
+            i = i + 1;
+        }
     }
-    return Fn(p.path, start, p.prefix + id, "record", fields, def.ty, list(), list(), list(), list(), "");
+    declare(p, Signature(id, fields, ty, "struct", false));
+    return Fn(p.path, start, ty, "record", fields, ty, list(), list(), list(), list(), "");
+}
+
+// A struct is stored field by field, so it cannot be part of itself.
+function finite(p, start, whole, ty, seen) {
+    let inner = ty;
+    while (slice(inner, 0, 4) == "Vec:") { inner = slice(inner, 4, len(inner)); }
+    const def = find(p.world.types, inner);
+    if (def == false || def.kind != "struct" || contains(seen, inner)) { return; }
+    push(seen, inner);
+    let i = 0;
+    while (i < len(def.members)) {
+        const field = def.members[i];
+        if (contains(seen, field.ty) || field.ty == whole || field.ty == "Vec:" + whole) {
+            complain(p, start, "struct " + typeName(whole) + " contains itself. Make it a record");
+        }
+        finite(p, start, whole, field.ty, seen);
+        i = i + 1;
+    }
+    pop(seen);
 }
 
 function contracts(p, kind): Array {
@@ -59,69 +86,78 @@ function requiredBlock(p, id, ty): Array {
 
 // Implementations of an algorithm must agree exactly. Scalars compare by
 // value and typed arrays element by element, at any depth.
-function algorithmInteger(ty): boolean { return integral(ty) || wideInteger(ty); }
-function comparable(ty): boolean {
-    if (typedList(ty)) { return comparable(element(ty)); }
-    return algorithmInteger(ty) || ty == "Bool";
+function repeatable(ty): boolean {
+    if (typedList(ty)) { return repeatable(element(ty)); }
+    return integral(ty) || wideInteger(ty) || ty == "Bool";
 }
 
 function functionDef(p): Fn {
-    const initial = p.pos;
     const start = position(p);
     if (eat(p, "test")) {
         const testName = name(p);
-        declare(p, Signature(testName, list(), "Unit", "test"));
+        declare(p, Signature(testName, list(), "Unit", "test", false));
+        if (!p.checking) {
+            skipBody(p);
+            return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), list(), list(), "");
+        }
         p.output = "Unit";
+        p.loops = 0;
         p.math = false;
         return Fn(p.path, start, p.prefix + testName, "test", list(), "Unit", list(), list(), block(p).nodes, list(), "");
     }
+    let op = "";
+    if (eat(p, "operator")) { op = take(p); }
     const math = eat(p, "@");
     const adaptive = !math && eat(p, "algorithm");
-    if (!math && !adaptive) { expect(p, "function"); }
-    const id = name(p);
-    const variables = typeParameters(p);
-    if (len(variables) > 0 && (math || adaptive || id == "main" || id == "Main")) {
-        error(p, "type parameters require an ordinary non-entry function");
-    }
+    if (!math && !adaptive && op == "") { expect(p, "function"); }
+    let id = op;
+    if (op == "") { id = name(p); }
+    else if (operatorWord(op) == "") { error(p, "only + - * / and % can be given a meaning"); }
+    if (p.suffix != "") { typeParameters(p); }
+    else if (peek(p) == "<") { error(p, "an algorithm cannot have type parameters"); }
     expect(p, "(");
     const params = parameters(p, false);
+    if (op != "") { id = operatorId(p, op, params); }
     let marker = ":";
     if (math) { marker = "->"; }
     const ty = functionOutput(p, marker);
-    if (fallible(ty) && (math || adaptive || id == "main" || id == "Main")) {
-        error(p, resultKind(ty) + " requires an ordinary non-entry function");
+    if ((fallible(ty) || optional(ty)) && (math || adaptive || id == "main" || id == "Main")) {
+        if (optional(ty)) { error(p, "Option requires an ordinary non-entry function"); }
+        error(p, "Result requires an ordinary non-entry function");
     }
     let callable = "fn";
     if (adaptive) { callable = "algorithm"; }
+    if (p.suffix == "") { declare(p, Signature(id, params, ty, callable, false)); }
     let kind = "function";
-    if (len(variables) > 0 && p.instance == false) {
-        kind = "generic";
-        declare(p, GenericDef(id, params, ty, kind, variables, p.prefix + id, p.prefix,
-            p.path, p.source, p.tokens, initial));
-    } else { declare(p, Signature(id, params, ty, callable)); }
     if (adaptive) {
         kind = "algorithm";
-        if (!comparable(ty)) {
+        if (!repeatable(ty)) {
             error(p, "algorithm must return an integer, boolean or a typed array of them");
         }
+    }
+    // The first pass only needs what others can see of a function.
+    if (!p.checking && !math) {
+        skipBody(p);
+        while (adaptive && peek(p) == "variant") { skipBody(p); }
+        return Fn(p.path, start, p.prefix + id, kind, params, ty, list(), list(), list(), list(), "");
     }
     let i = 0;
     while (i < len(params)) {
         const param = params[i];
         // An algorithm cannot write to or resize a buffer parameter, so every
         // implementation reads the same values during one call.
-        if (adaptive && !algorithmInteger(param.ty) && param.ty != "Bool" && param.ty != "IntBuffer"
-            && !(typedList(param.ty) && algorithmInteger(element(param.ty)))) {
+        if (adaptive && param.ty != "IntBuffer" && !(repeatable(param.ty) && !typedList(element(param.ty)))) {
             error(p, "use an integer, boolean, an array of integers or IntBuffer for an algorithm parameter");
         }
         bind(p, param.name, param.ty, false);
         i = i + 1;
     }
     p.output = ty;
+    p.loops = 0;
     p.math = math;
     p.pure = adaptive;
     const before = contracts(p, "requires");
-    if (fallible(ty) && peek(p) == "ensures") { error(p, "match the " + resultKind(ty) + " before checking its payload"); }
+    if (fallible(ty) && peek(p) == "ensures") { error(p, "match a Result before checking its payload"); }
     if (peek(p) == "ensures") { bind(p, "result", ty, false); }
     const after = contracts(p, "ensures");
     if (len(after) > 0) { pop(p.locals); }
@@ -149,8 +185,5 @@ function functionDef(p): Fn {
     p.scratch = list();
     let scan = "";
     if (p.checking) { scan = recognizeScan(params, ty, body); }
-    p.vars = list();
-    let symbol = p.prefix + id;
-    if (p.instance != false) { symbol = p.instance.symbol; }
-    return Fn(p.path, start, symbol, kind, params, ty, before, after, body, alternatives, scan);
+    return Fn(p.path, start, p.prefix + id + p.suffix, kind, params, ty, before, after, body, alternatives, scan);
 }

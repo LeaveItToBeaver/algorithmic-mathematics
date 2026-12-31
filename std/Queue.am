@@ -1,0 +1,45 @@
+module Queue
+export Queue, create, size, add, addFirst, take, takeLast, first, last, at, clear
+
+// First in, first out, with both ends open. Every call takes the same time for
+// a queue of any length, on average. items is a ring: position i of the queue
+// is items[(start + i) % len(items)]. A place that is free keeps its old value
+// until something else needs it.
+record Queue<T>(items: List<T>, let start: uint, let count: uint);
+
+function create<T>(): Queue<T> { return Queue<T>(List<T>(), 0, 0); }
+function size<T>(q: Queue<T>): uint { return q.count; }
+// Room for one more. x fills the places that are not in use yet.
+function widen<T>(q: Queue<T>, x: T): void {
+    const n = len(q.items);
+    if (q.count < n) { return; }
+    // The part before start moves behind the end, so that the ring is whole.
+    for (let i = 0; i < n; i += 1) { push(q.items, i < q.start ? q.items[i] : x); }
+    for (let i = n; i < 4; i += 1) { push(q.items, x); }
+}
+function add<T>(q: Queue<T>, x: T): void {
+    widen(q, x);
+    q.items[(q.start + q.count) % len(q.items)] = x;
+    q.count += 1;
+}
+function addFirst<T>(q: Queue<T>, x: T): void {
+    widen(q, x);
+    q.start = (q.start + len(q.items) - 1) % len(q.items);
+    q.items[q.start] = x;
+    q.count += 1;
+}
+// Position i, where the first element has 0.
+function at<T>(q: Queue<T>, i: uint): T requires(i < q.count) { return q.items[(q.start + i) % len(q.items)]; }
+function first<T>(q: Queue<T>): T requires(q.count > 0) { return q.items[q.start]; }
+function last<T>(q: Queue<T>): T requires(q.count > 0) { return q.items[(q.start + q.count - 1) % len(q.items)]; }
+function take<T>(q: Queue<T>): T requires(q.count > 0) {
+    const x = q.items[q.start];
+    q.start = (q.start + 1) % len(q.items);
+    q.count -= 1;
+    return x;
+}
+function takeLast<T>(q: Queue<T>): T requires(q.count > 0) {
+    q.count -= 1;
+    return q.items[(q.start + q.count) % len(q.items)];
+}
+function clear<T>(q: Queue<T>): void { sys.cut(q.items, 0); q.start = 0; q.count = 0; }

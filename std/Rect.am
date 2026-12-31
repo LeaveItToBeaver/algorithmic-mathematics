@@ -1,0 +1,42 @@
+module Rect
+import std.Vec2
+use Vec2.Vec2
+export Rect, between, around, right, bottom, center, holds, overlaps, intersection, union, moved, grown, area
+
+// A rectangle with its corner at x, y. It contains its left and top edge, but
+// not the other two, so rectangles side by side share no point.
+struct Rect(x: number, y: number, width: number, height: number);
+
+// The smallest one with both corners.
+function between(a: Vec2, b: Vec2): Rect {
+    return Rect(min(a.x, b.x), min(a.y, b.y), abs(a.x - b.x), abs(a.y - b.y));
+}
+function around(center: Vec2, width: number, height: number): Rect {
+    return Rect(center.x - width / 2, center.y - height / 2, width, height);
+}
+function right(r: Rect): number { return r.x + r.width; }
+function bottom(r: Rect): number { return r.y + r.height; }
+function area(r: Rect): number { return r.width * r.height; }
+function center(r: Rect): Vec2 { return Vec2(r.x + r.width / 2, r.y + r.height / 2); }
+function holds(r: Rect, p: Vec2): boolean {
+    return p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+}
+function overlaps(a: Rect, b: Rect): boolean {
+    return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+function intersection(a: Rect, b: Rect): Option<Rect> {
+    if (!overlaps(a, b)) { return Option.None; }
+    const x = max(a.x, b.x);
+    const y = max(a.y, b.y);
+    return Option.Some(Rect(x, y, min(a.x + a.width, b.x + b.width) - x, min(a.y + a.height, b.y + b.height) - y));
+}
+function union(a: Rect, b: Rect): Rect {
+    const x = min(a.x, b.x);
+    const y = min(a.y, b.y);
+    return Rect(x, y, max(a.x + a.width, b.x + b.width) - x, max(a.y + a.height, b.y + b.height) - y);
+}
+function moved(r: Rect, by: Vec2): Rect { return Rect(r.x + by.x, r.y + by.y, r.width, r.height); }
+// Larger by margin on every side.
+function grown(r: Rect, margin: number): Rect {
+    return Rect(r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin);
+}

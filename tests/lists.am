@@ -1,0 +1,333 @@
+// Structs, List<T>, operators and assignments to longer paths. Run on Node and
+// on Linux, where the typed loops here compile to native code. A twin that
+// goes through an untyped function stays on the ordinary path.
+module Lists
+import std.Arrays
+
+struct Vec2(x: number, y: number);
+struct Cell(at: Vec2, id: int, live: boolean, name: string);
+struct Pair<A, B>(first: A, second: B);
+struct Bag(items: List<int>, tag: string);
+enum Mode { Idle, Run, Fall }
+enum Shape { Dot, Circle(at: Vec2, r: number), Named(name: string, at: Vec2, n: int) }
+record Grid(let cells: List<Cell>, sizes: List<int>, let origin: Vec2, let mode: Mode);
+record Node(name: string, children: List<Node>, let parent: List<Node>);
+
+operator +(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x + b.x, a.y + b.y); }
+operator -(a: Vec2, b: Vec2): Vec2 { return Vec2(a.x - b.x, a.y - b.y); }
+operator *(a: Vec2, k: number): Vec2 { return Vec2(a.x * k, a.y * k); }
+operator -(a: Vec2): Vec2 { return Vec2(-a.x, -a.y); }
+operator %(a: Vec2, b: Vec2): number { return a.x * b.x + a.y * b.y; }
+
+const ORIGIN: Vec2 = Vec2(0, 0);
+const UNIT = Vec2(1, 0);
+
+function same(x) { return x; }
+function turned(v: Vec2): Vec2 { return Vec2(-v.y, v.x); }
+function unit(v: Vec2): Vec2 {
+    const n = sqrt(v % v);
+    if (n == 0) { return v; }
+    return v * (1 / n);
+}
+// Too long to take the place of a call, and it calls others that use slots.
+function mixed(a: Vec2, b: Vec2, n: int): Vec2 {
+    let out = a;
+    for (let i = 0; i < n; i += 1) {
+        out = unit(out + turned(b)) + Vec2(i, -i);
+        if (out.x > 100) { return turned(unit(out)); }
+    }
+    return unit(out) + turned(out);
+}
+function fib(n: int): Pair<int, int> {
+    if (n == 0) { return Pair(0, 1); }
+    const before = fib(n - 1);
+    return Pair(before.second, before.first + before.second);
+}
+function cell(i: int): Cell { return Cell(Vec2(i, 2 * i), i, i % 3 == 0, `c${i}`); }
+function cells(n: int): List<Cell> {
+    const out = List<Cell>();
+    for (let i = 0; i < n; i += 1) { push(out, cell(i)); }
+    return out;
+}
+
+test structsAreValues {
+    let a = Vec2(1, 2);
+    const b = a;
+    a.x = 5;
+    a.y += 0.5;
+    assert(a == Vec2(5, 2.5) && b == Vec2(1, 2) && a != b);
+    let c = cell(3);
+    const d = c;
+    c.at.y = 9;
+    c.name += "!";
+    c.live = !c.live;
+    assert(c.at == Vec2(3, 9) && d.at == Vec2(3, 6));
+    assert(c.name == "c3!" && d.name == "c3" && d.live && !c.live);
+    c.at = Vec2(c.at.y, c.at.x);
+    assert(c.at == Vec2(9, 3));
+    a = Vec2(a.y, a.x);
+    assert(a == Vec2(2.5, 5));
+    const either = a.x > 2 ? a : b;
+    assert(either == a && (a.x < 2 ? a : b) == b);
+}
+test operatorsAndConstants {
+    const a = Vec2(3, 4);
+    assert(a + UNIT == Vec2(4, 4) && a - a == ORIGIN && -a == Vec2(-3, -4));
+    assert(a % a == 25 && unit(Vec2(0, 5)) * 5 == Vec2(0, 5) && unit(ORIGIN) == ORIGIN);
+    let v = a;
+    v += UNIT;
+    v *= 2;
+    assert(v == Vec2(8, 8) && -(v - a).x == -5);
+}
+test returnedStructs {
+    assert(fib(30).first == 832040);
+    const m = mixed(Vec2(1, 2), Vec2(3, 4), 5);
+    const n = mixed(turned(Vec2(2, -1)), unit(Vec2(3, 4)) * 5, 5);
+    assert(m == n && m.x < 100);
+    const deep = mixed(mixed(ORIGIN, UNIT, 2), mixed(UNIT, ORIGIN, 3), 1);
+    assert(deep == mixed(mixed(ORIGIN, UNIT, 2), mixed(UNIT, ORIGIN, 3), 1));
+    // The sign of zero survives the way back.
+    assert(1 / turned(Vec2(1, 0)).x < 0 && 1 / Pair(-0.0, 1).first < 0);
+    const flip = (v: Vec2) => Vec2(v.y, v.x);
+    const by = 2;
+    const pick = by > 1 ? flip : turned;
+    assert(pick(Vec2(1, 2)) == Vec2(2, 1) && turned(pick(Vec2(1, 2))) == Vec2(-1, 2));
+    const shift = Vec2(1, 1);
+    const moved = (v: Vec2) => v + shift * by;
+    assert(moved(Vec2(1, 2)) == Vec2(3, 4));
+}
+test listsOfScalars {
+    const xs: List<number> = [0.5, 2];
+    push(xs, 3);
+    xs[0] += 0.25;
+    xs[1] = xs[0] * xs[2];
+    assert(len(xs) == 3 && xs[0] == 0.75 && xs[1] == 2.25);
+    assert(pop(xs) == 3 && len(xs) == 2 && contains(xs, 2.25) && !contains(xs, 3));
+    const flags = List<boolean>();
+    for (let i = 0; i < 5; i += 1) { push(flags, i % 2 == 0); }
+    flags[1] = true;
+    flags[0] = !flags[0];
+    assert(text(flags) == "[false, true, true, false, true]");
+    const modes: List<Mode> = [Mode.Run, Mode.Idle];
+    push(modes, Mode.Fall);
+    modes[0] = Mode.Fall;
+    assert(modes[0] == modes[2] && modes[1].index == 0 && text(modes) == "[Fall, Idle, Fall]");
+    const words: List<string> = ["a", "b"];
+    words[1] += "c";
+    push(words, words[0] + words[1]);
+    assert(join(words, "|") == "a|bc|abc" && text(words) == "[\"a\", \"bc\", \"abc\"]");
+    assert(text(slice(words, 1, 9)) == "[\"bc\", \"abc\"]" && text(slice(words, -1, 3)) == "[\"abc\"]");
+    const whole: List<int> = [3, -1];
+    push(whole, 7);
+    whole[0] -= 5;
+    assert(text(whole) == "[-2, -1, 7]" && pop(whole) == 7 && len(whole) == 2);
+    const none: List<uint> = [];
+    assert(len(none) == 0 && text(none) == "[]");
+}
+test listsOfStructs {
+    const xs = cells(5);
+    const alias = xs;
+    xs[1].at.x = 40;
+    xs[2].at += Vec2(1, 1);
+    xs[3] = xs[1];
+    xs[1].name += "?";
+    xs[4].live = !xs[4].live;
+    assert(alias[1].at == Vec2(40, 2) && xs[2].at == Vec2(3, 5));
+    assert(alias[3].name == "c1" && alias[1].name == "c1?" && alias[4].live);
+    const last = pop(alias);
+    assert(last.id == 4 && last.live && len(xs) == 4);
+    push(xs, xs[0]);
+    xs[0].id = 77;
+    assert(xs[4].id == 0 && len(alias) == 5);
+    let sum = 0;
+    let names = "";
+    for (const c of xs) {
+        if (c.id == 2) { continue; }
+        sum += c.id;
+        names += c.name;
+    }
+    assert(sum == 77 + 1 + 1 && names == "c0c1?c1c0");
+    const vs: List<Vec2> = [Vec2(1, 2), Vec2(3, 4)];
+    vs[0] = Vec2(vs[1].y, vs[0].x);
+    assert(vs[0] == Vec2(4, 1) && contains(vs, Vec2(3, 4)) && text(vs) == "[Vec2(x: 4, y: 1), Vec2(x: 3, y: 4)]");
+}
+test listsInsideOthers {
+    const rows = List<List<int>>();
+    for (let i = 0; i < 4; i += 1) {
+        const row = List<int>();
+        for (let j = 0; j <= i; j += 1) { push(row, i * j); }
+        push(rows, row);
+    }
+    rows[3][2] += 1;
+    push(rows[0], 9);
+    assert(text(rows) == "[[0, 9], [0, 1], [0, 2, 4], [0, 3, 7, 9]]");
+    const grid = List<List<Vec2>>();
+    push(grid, [UNIT, ORIGIN]);
+    push(grid, List<Vec2>());
+    push(grid[1], UNIT * 3);
+    grid[1][0].y = 5;
+    grid[0][1] = grid[1][0];
+    assert(grid[0][1] == Vec2(3, 5) && len(grid[1]) == 1 && text(grid[1]) == "[Vec2(x: 3, y: 5)]");
+    const bag = Bag([1, 2], "t");
+    const twin = bag;
+    push(twin.items, 3);
+    assert(len(bag.items) == 3 && text(bag) == "Bag(items: [1, 2, 3], tag: \"t\")");
+}
+test fieldsAndPaths {
+    const g = Grid(cells(3), [1, 2, 3], UNIT, Mode.Idle);
+    g.origin.y = 4;
+    g.origin += UNIT;
+    g.cells[1].at.y *= 10;
+    g.sizes[2] += 5;
+    g.mode = Mode.Run;
+    assert(g.origin == Vec2(2, 4) && g.cells[1].at.y == 20 && g.sizes[2] == 8 && g.mode == Mode.Run);
+    const old = g.cells;
+    g.cells = cells(1);
+    assert(len(old) == 3 && len(g.cells) == 1);
+    const grids: List<Grid> = [g, Grid(old, [0], ORIGIN, Mode.Fall)];
+    grids[1].cells[2].at.x = -1;
+    grids[0].origin.x = 8;
+    grids[1].sizes[0] += 1;
+    assert(old[2].at.x == -1 && g.origin.x == 8 && grids[1].sizes[0] == 1);
+}
+// What leads to a place is evaluated once, before the value.
+function replaced(g: Grid): int {
+    g.cells = cells(2);
+    return 50;
+}
+function counted(log: List<int>, i: int): int {
+    push(log, i);
+    return i;
+}
+test placesAreFoundOnce {
+    const g = Grid(cells(3), [1, 2, 3], UNIT, Mode.Idle);
+    const old = g.cells;
+    g.cells[1].id += replaced(g);
+    assert(old[1].id == 51 && g.cells[1].id == 1);
+    const next = g.cells;
+    g.cells[0].at = Vec2(replaced(g), 1);
+    assert(next[0].at == Vec2(50, 1) && g.cells[0].at == Vec2(0, 0));
+    const last = g.cells;
+    push(g.cells, cell(replaced(g)));
+    assert(len(last) == 3 && last[2].id == 50 && len(g.cells) == 2);
+    const log = List<int>();
+    old[counted(log, 2)].at += Vec2(1, 1);
+    g.sizes[counted(log, 0)] += counted(log, 7);
+    assert(old[2].at == Vec2(3, 5) && g.sizes[0] == 8 && text(log) == "[2, 0, 7]");
+}
+function tree(name: string): Node { return Node(name, List<Node>(), List<Node>()); }
+test listsOfRecords {
+    const root = tree("root");
+    push(root.children, tree("a"));
+    push(root.children, tree("b"));
+    push(root.children[1].children, tree("c"));
+    const found = root.children[1].children[0];
+    assert(found.name == "c" && len(root.children) == 2);
+    root.children[0] = found;
+    assert(root.children[0].name == "c" && len(found.parent) == 0);
+}
+test enumsHoldStructs {
+    const shapes: List<Shape> = [Shape.Dot, Shape.Circle(Vec2(1, 2), 0.5), Shape.Named("n", Vec2(3, 4), 5)];
+    let sum = 0.0;
+    for (const s of shapes) {
+        match (s) {
+            Dot { sum += 1; }
+            Circle(at, r) { sum += at.x + at.y * r; }
+            Named(name, at, n) { sum += (at + UNIT).x * n + len(name); }
+        }
+    }
+    assert(sum == 1 + 2 + 20 + 1 && text(shapes[1]) == "Circle(Vec2(x: 1, y: 2), 0.5)");
+    const some = Option.Some(Vec2(1, 2));
+    const got = match (some) { Some(v) => v * 2, None => ORIGIN };
+    assert(got == Vec2(2, 4));
+    const none: Option<Vec2> = Option.None;
+    match (none) { Some(v) { assert(false); } None { assert(text(none) == "None"); } }
+}
+function halved(v: Vec2): Result<Vec2, string> {
+    if (v.x < 0) { return Err("negative"); }
+    return Ok(v * 0.5);
+}
+test resultsHoldStructs {
+    match (halved(Vec2(4, 6))) { Ok(v) { assert(v == Vec2(2, 3)); } Err(e) { fail(e); } }
+    match (halved(Vec2(-4, 6))) { Ok(v) { assert(v.x > 0); } Err(e) { assert(e == "negative"); } }
+}
+test textAndJson {
+    const g = Grid([cell(1)], [4], UNIT, Mode.Run);
+    assert(text(cell(3)) == "Cell(at: Vec2(x: 3, y: 6), id: 3, live: true, name: \"c3\")");
+    assert(encode(cell(1).at) == "{\"x\":1,\"y\":2}" && encode([1.5, 2]) == "[1.5,2]");
+    assert(encode(g) == "{\"cells\":[{\"at\":{\"x\":1,\"y\":2},\"id\":1,\"live\":false,\"name\":\"c1\"}],"
+        + "\"sizes\":[4],\"origin\":{\"x\":1,\"y\":0},\"mode\":\"Run\"}");
+    assert(encode(Shape.Named("q", UNIT, 2)) == "{\"Named\":{\"name\":\"q\",\"at\":{\"x\":1,\"y\":0},\"n\":2}}");
+}
+// A native region that changes the lists it reads, beside an ordinary one.
+function churn(seed: int, n: int, plain: boolean): string {
+    const xs = List<number>();
+    const ids = List<int>();
+    const vs = List<Vec2>();
+    let r = seed;
+    let i = 0;
+    while (i < n) {
+        r = (r * 16807) % 2147483647;
+        if (plain) { r = same(r); }
+        const k = r % 7;
+        if (k < 4) {
+            push(xs, r % 1000 * 0.5);
+            push(ids, len(ids) + r % 3);
+            push(vs, Vec2(i, r % 5));
+        } else if (len(xs) > 1 && k == 4) {
+            const a = pop(xs);
+            xs[r % len(xs)] += a;
+            ids[pop(ids) % len(ids)] -= 1;
+        } else if (len(vs) > 0) {
+            const last = pop(vs);
+            if (len(vs) > 0) { vs[r % len(vs)] = vs[0] + turned(last); }
+        }
+        i += 1;
+    }
+    return text(xs) + text(ids) + text(vs);
+}
+test regionsChangeTheirLists {
+    for (let seed = 1; seed < 40; seed += 1) { assert(churn(seed, 3 * seed, false) == churn(seed, 3 * seed, true)); }
+}
+// Two names for one list. An append moves it, which both have to see.
+function doubled(a: List<int>, b: List<int>, n: int): int {
+    let sum = 0;
+    for (let i = 0; i < n; i += 1) {
+        push(a, i);
+        sum += b[len(b) - 1] * 10 + len(b);
+    }
+    return sum;
+}
+test appendsShowThroughAliases {
+    const xs: List<int> = [5];
+    assert(doubled(xs, xs, 100) == 10 * 4950 + 5150 + 0 * len(xs));
+    assert(doubled(xs, [5], 3) == 153);
+}
+// A temporary of a statement that native code could not finish.
+function carried(s: Shape): int {
+    let total = 0;
+    let last = 0;
+    for (let i = 0; i < 20; i += 1) {
+        // Every third product is negative zero.
+        last = (match (s) { Dot => -1, Circle(at, r) => -2, Named(name, at, n) => -n }) * (i % 3);
+        total += last;
+    }
+    return total;
+}
+test temporariesReachCheckedCode {
+    assert(carried(Shape.Dot) == -19 && carried(Shape.Named("", UNIT, 3)) == -57);
+}
+// A store into a list of references or numbers is written out as statements,
+// also where the loop around it cannot keep the array of the index at hand.
+test indexComesFromABuffer {
+    const at = Arrays.ints();
+    for (const k of [4, 5, 6]) { Arrays.appendInt(at, k); }
+    const names: List<string> = ["x", "y", "z"];
+    const ns: List<number> = [1, 2, 3];
+    for (let i = 0; i < 3; i += 1) {
+        names[len(at) - 1 - i] = names[i] + "'";
+        ns[at[i] - 4] = ns[len(at) - 1 - i];
+        assert(len(names) == 3);
+    }
+    assert(text(names) == "[\"x''\", \"y'\", \"x'\"]" && text(ns) == "[3, 2, 3]");
+}

@@ -1,0 +1,166 @@
+// What JavaScript sees of a program's exports. Compiled code keeps structs,
+// tuples and enums in forms of its own, so the runtime gets a table that says
+// how to turn a value of each exported type into its public form and back:
+// frozen arrays for tuples, frozen objects for structs and records, members
+// such as lib.Kind.Jump for enums, and null for None.
+//
+// A value has as many pieces as in Shapes.am. An entry of the table names the
+// types of the parts of a value and the fields that hold their pieces.
+function jsNames(items): string {
+    const out = list();
+    let i = 0;
+    while (i < len(items)) {
+        push(out, quote(items[i]));
+        i = i + 1;
+    }
+    return "[" + join(out, ",") + "]";
+}
+function partNamesOf(parts): Array {
+    const names = list();
+    let i = 0;
+    while (i < len(parts)) {
+        push(names, parts[i].name);
+        i = i + 1;
+    }
+    return names;
+}
+function partTypesOf(parts): Array {
+    const types = list();
+    let i = 0;
+    while (i < len(parts)) {
+        push(types, parts[i].ty);
+        i = i + 1;
+    }
+    return types;
+}
+// table gets the entries, seen the types that have one or need none.
+record Library(l: Lower, table: Array, seen: Array, let owner: Fn);
+function shareType(share, ty) {
+    const l = share.l;
+    if (contains(share.seen, ty)) { return; }
+    push(share.seen, ty);
+    if (fallible(ty)) {
+        shareType(share, payloadType(ty, true));
+        shareType(share, payloadType(ty, false));
+        enterShape(share, ty, "result", "types:" + jsNames(list(payloadType(ty, true), payloadType(ty, false))));
+        return;
+    }
+    if (typedList(ty)) {
+        shareType(share, element(ty));
+        if (!described(l.world, ty)) {
+            enterShape(share, ty, "array", "types:" + jsNames(list(element(ty))) + ",core:" + quote(coreType(l, ty)));
+        }
+        return;
+    }
+    const def = find(l.world.types, ty);
+    if ((def != false && def.kind == "fn") || (listed(ty) && ty != "IntBuffer")) { refuseType(share, ty); }
+    if (def == false) { return; }
+    if (def.kind == "enum") { shareEnum(share, def); }
+    else { shareFields(share, def); }
+}
+function refuseType(share, ty) {
+    fail(share.owner.path + ": JavaScript cannot check a " + typeName(ty) + ", which " + shownName(share.owner.name) + " shares");
+}
+function enterShape(share, ty, kind, details) {
+    push(share.table, quote(ty) + ":{kind:" + quote(kind) + ",name:" + quote(typeName(ty)) + "," + details + "}");
+}
+function shareFields(share, def) {
+    const l = share.l;
+    const types = partTypesOf(def.members);
+    let i = 0;
+    while (i < len(types)) {
+        if (def.members[i].writable || !holdsData(l.world, types[i], list())) {
+            fail(share.owner.path + ": a library shares only records with immutable scalar, typed array or data fields: "
+                + typeName(def.name) + "." + def.members[i].name);
+        }
+        shareType(share, types[i]);
+        i = i + 1;
+    }
+    let parts = spread(l, def.members);
+    if (def.kind == "struct") { parts = pieces(l, def.name); }
+    const slots = list();
+    i = 0;
+    while (i < len(parts)) {
+        let id = parts[i].name;
+        if (def.kind == "struct") { id = slice(id, 1, len(id)); }
+        push(slots, id);
+        i = i + 1;
+    }
+    let details = "fields:" + jsNames(partNamesOf(def.members)) + ",types:" + jsNames(types)
+        + ",slots:" + jsNames(slots) + ",make:am_" + coreType(l, def.name);
+    if (def.kind == "struct") {
+        const numbers = list();
+        i = 0;
+        while (i < len(parts)) {
+            push(numbers, text(numeric(parts[i].ty)));
+            i = i + 1;
+        }
+        details = details + ",numbers:[" + join(numbers, ",") + "],tuple:" + text(tupleType(def.name));
+    }
+    enterShape(share, def.name, def.kind, details);
+}
+function shareEnum(share, def) {
+    const l = share.l;
+    if (plainEnum(def)) {
+        enterShape(share, def.name, "plain", "tags:" + jsNames(partNamesOf(def.members)));
+        return;
+    }
+    const variants = list();
+    let i = 0;
+    while (i < len(def.members)) {
+        const variant = def.members[i];
+        const types = partTypesOf(variant.fields);
+        let j = 0;
+        while (j < len(types)) {
+            if (!holdsData(l.world, types[j], list())) { refuseType(share, def.name); }
+            if (optional(def.name) && optional(types[j])) { refuseType(share, def.name); }
+            shareType(share, types[j]);
+            j = j + 1;
+        }
+        push(variants, "[" + quote(variant.name) + "," + jsNames(types) + "," + jsNames(slotNames(spread(l, variant.fields))) + "]");
+        i = i + 1;
+    }
+    let kind = "enum";
+    if (optional(def.name)) { kind = "option"; }
+    enterShape(share, def.name, kind, "variants:[" + join(variants, ",") + "],slots:" + jsNames(partNamesOf(enumLayout(l, def)))
+        + ",make:am_" + plainName(def.name));
+}
+// The exports of the program itself. A generic declaration has no form of its
+// own that JavaScript could call, so importers in AMLang are its only users.
+function jsLibrary(l, program): string {
+    const nobody = Fn(l.path, 0, "", "", list(), "Unit", list(), list(), list(), list(), "");
+    const share = Library(l, list(), list(), nobody);
+    const names = list();
+    let i = 0;
+    while (i < len(program.exports)) {
+        const id = program.exports[i];
+        const ty = exportedType(id);
+        const def = find(l.world.types, ty);
+        const f = find(program.functions, ty);
+        if (def != false && def.kind == "enum") {
+            share.owner = Fn(def.path, 0, id, "enum", list(), ty, list(), list(), list(), list(), "");
+            shareType(share, ty);
+            push(names, "[" + quote(id) + "]:$members(" + quote(ty) + ")");
+        } else if (f != false) {
+            share.owner = f;
+            shareType(share, f.ty);
+            const types = partTypesOf(f.params);
+            let j = 0;
+            while (j < len(types)) {
+                shareType(share, types[j]);
+                j = j + 1;
+            }
+            let maker = "am_" + f.name;
+            if (def != false && def.kind == "struct") { maker = "false"; }
+            if (f.kind == "constant") { push(names, "[" + quote(id) + "]:$external(" + maker + ",[]," + quote(f.ty) + ")()"); }
+            else { push(names, "[" + quote(id) + "]:$external(" + maker + "," + jsNames(types) + "," + quote(f.ty) + ")"); }
+        }
+        i = i + 1;
+    }
+    if (len(names) == 0) { fail("library needs an export declaration that is not generic"); }
+    return "$share({" + join(share.table, ",") + "});\nmodule.exports = {" + join(names, ",") + "};";
+}
+function exportedType(id): string {
+    if (id == "R") { return "$R"; }
+    return id;
+}

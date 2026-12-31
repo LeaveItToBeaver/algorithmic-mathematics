@@ -1,0 +1,143 @@
+// Sized numbers, 64-bit integers, tuples and Option inside structs, lists,
+// arrays, tables and enums, and lists where an Array<T> is expected.
+import std.HashMap
+import std.HashSet
+
+struct Pixel(red: u8, green: u8, blue: u8);
+struct Tick(at: u64, step: i32, scale: f32);
+struct Range(ends: (int, int), name: string);
+record Actor(name: string, let at: (i16, i16), let seen: Option<u64>);
+enum Kind { Wall, Floor, Door }
+enum Event { Moved(i16, i16), Spoke(string), Aged(by: i64), Idle }
+
+const BLACK = Pixel(0, 0, 0);
+const START: u64 = 18446744073709551615;
+const SPAN = (2, 5);
+
+// An untyped twin hides a value from the native code.
+function same(x) { return x; }
+
+function mixed(a: Pixel, b: Pixel): Pixel {
+    return Pixel((a.red + b.red) >> 1, (a.green + b.green) >> 1, (a.blue + b.blue) >> 1);
+}
+test structsOfSizedNumbers {
+    let p = mixed(Pixel(255, 1, 0), BLACK);
+    assert(p == Pixel(127, 0, 0));
+    p.blue = p.red + 128;
+    assert(p.blue == 255 && text(p) == "Pixel(red: 127, green: 0, blue: 255)");
+    let t = Tick(START - 1, -5, 0.1);
+    t.at += 1;
+    t.step *= 2;
+    assert(t.at == START && t.step == -10);
+    assert(t.scale != 0.1 && abs(t.scale - 0.1) < 0.00000001);
+    assert(text(t) == "Tick(at: 18446744073709551615, step: -10, scale: 0.10000000149011612)");
+    assert(encode(t) == "{\"at\":\"18446744073709551615\",\"step\":-10,\"scale\":0.10000000149011612}");
+}
+test listsOfWideStructs {
+    const ticks: List<Tick> = [];
+    for (let i = 0; i < 5; i += 1) { push(ticks, Tick(START - 10, i, 0.5)); }
+    for (let i = 0; i < len(ticks); i += 1) { ticks[i].at += 2; }
+    ticks[3].at = 7u64;
+    let total = 0i64;
+    for (const t of ticks) { total += t.step; }
+    assert(total == 10 && ticks[4].at == 18446744073709551607u64);
+    assert(pop(ticks).step == 4 && ticks[len(ticks) - 1].at == 7);
+    const plain: List<i64> = [1, -9223372036854775808i64];
+    push(plain, 9223372036854775807i64);
+    assert(plain[1] + plain[2] == -1 && contains(plain, 1i64) && !contains(plain, 2i64));
+    assert(text(plain) == "[1, -9223372036854775808, 9223372036854775807]");
+}
+test listsOfSizedNumbers {
+    const bytes: List<u8> = [];
+    let sum = 0;
+    for (let i = 0; i < 1000; i += 1) { push(bytes, i % 256); }
+    for (let i = 0; i < len(bytes); i += 1) { sum += bytes[i]; }
+    bytes[2] += 253;
+    assert(sum == 124716 && bytes[2] == 255);
+    const reals: List<f32> = [0.1, 1.5];
+    reals[1] = 0.2;
+    assert(reals[0] != 0.1 && reals[1] == reals[0] * 2);
+}
+test tuplesInside {
+    let r = Range(SPAN, "r");
+    r.ends[1] = 9;
+    assert(r.ends[1] - r.ends[0] == 7 && encode(r) == "{\"ends\":[2,9],\"name\":\"r\"}");
+    const pairs: List<(int, string)> = [(1, "one")];
+    push(pairs, (2, "two"));
+    pairs[0][1] = "uno";
+    let names = "";
+    for (const (n, name) of pairs) { names += text(n) + name; }
+    assert(names == "1uno2two" && pairs[1] == (2, "two"));
+    const nested = ((1, 2), (3, "x"));
+    const (first, second) = nested;
+    const (a, _) = first;
+    const (c, d) = second;
+    assert(a + c == 4 && d == "x" && text(nested) == "[[1,2],[3,\"x\"]]");
+}
+test optionsInside {
+    const hero = Actor("h", (3, -4), None);
+    assert(match (hero.seen) { Some(_) => false, None => true });
+    hero.seen = Some(START);
+    hero.at = (hero.at[0] + 1, hero.at[1]);
+    assert(hero.seen == Some(START) && hero.at[0] == 4 && hero.at[1] == -4);
+    const found: List<Option<(int, int)>> = [Some((1, 2)), None];
+    let hits = 0;
+    for (const f of found) { match (f) { Some(p) { hits += p[0] + p[1]; } None { hits += 10; } } }
+    assert(hits == 13);
+}
+test unnamedPayloads {
+    const events: List<Event> = [Event.Moved(1, -2), Event.Spoke("hi"), Event.Aged(5), Event.Idle];
+    let log = "";
+    for (const e of events) {
+        log += match (e) { Moved(x, y) => text(x + y), Spoke(s) => s, Aged(n) => text(n + 1), Idle => "." };
+    }
+    assert(log == "-1hi6." && contains(events, Event.Aged(5)) && !contains(events, Event.Aged(6)));
+    assert(Event.Moved(1, 2) == Event.Moved(1, 2) && Event.Moved(1, 2) != Event.Moved(2, 1));
+}
+test keysOfEveryKind {
+    const byTick = HashMap.create<u64, string>();
+    byTick.set(START, "end");
+    byTick.set(1, "one");
+    assert(byTick.get(START) == Some("end") && byTick.get(2) == None);
+    const seen = HashSet.create<(Kind, i64)>();
+    seen.add((Kind.Door, -1));
+    seen.add((Kind.Door, -1));
+    assert(seen.size() == 1 && seen.has((Kind.Door, -1)) && !seen.has((Kind.Wall, -1)));
+}
+
+// A list where an Array<T> is expected becomes one, which keeps its values
+// when the list changes.
+function widest(xs: Array<Pixel>): int {
+    let best = 0;
+    for (const p of xs) { best = max(best, p.red); }
+    return best;
+}
+function firstOf<T>(xs: Array<T>): T { return xs[0]; }
+test snapshotsOfLists {
+    const pixels = [Pixel(1, 2, 3), Pixel(9, 0, 0)];
+    assert(widest(pixels) == 9 && firstOf(pixels) == Pixel(1, 2, 3));
+    const kinds = [Kind.Door, Kind.Wall];
+    const kept: Array<Kind> = kinds;
+    kinds[0] = Kind.Floor;
+    push(kinds, Kind.Door);
+    assert(len(kept) == 2 && kept[0] == Kind.Door && text(kinds) == "[Floor, Wall, Door]");
+    const numbers: List<int> = [4, 5];
+    const flags: List<boolean> = [true, false];
+    const events = [Event.Spoke("a"), Event.Idle];
+    const held: Array<Event> = events;
+    assert(firstOf(numbers) == 4 && firstOf(flags) && contains(held, Event.Spoke("a")));
+}
+// The same sums where every value has a type and where none does.
+test checkedAndNativeAgree {
+    const xs: List<i32> = [];
+    let x = 1;
+    for (let i = 0; i < 200; i += 1) {
+        x = (x * 48271) % 2147483647;
+        push(xs, x);
+    }
+    let native = 0;
+    let plain = same(0);
+    for (let i = 0; i < len(xs); i += 1) { native = (native * 31 + xs[i]) % 1000003; }
+    for (const v of xs) { plain = (plain * 31 + same(v)) % 1000003; }
+    assert(native == plain);
+}
