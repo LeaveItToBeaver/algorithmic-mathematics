@@ -15,7 +15,7 @@ static bool stackLeft(size_t bytes) { char here; return &here>stackFloor+bytes; 
 extern "C" void am_entry();
 asm(".pushsection .amtext,\"ax\",@progbits\n"
     ".balign 4096\n.global am_entry\nam_entry:\n"
-    ".space 1048576,0xcc\n.popsection\n");
+    ".byte 0xcc\n.popsection\n");
 
 int main(int argc, char** argv) {
     for (int i=1;i<argc;++i) args.emplace_back(argv[i]);

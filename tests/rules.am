@@ -1,0 +1,90 @@
+// Exercise the public API as an AMLang consumer on both execution targets.
+import std.Algorithms
+import std.Trial
+import std.Rules as R
+use Algorithms.Method, Algorithms.Fault
+
+function checkRule(name: string, arity: uint, guard: R.Predicate, body: R.Expr): string {
+    match (R.compile(name, arity, guard, body)) { Err(reason) { return reason; } Ok(p) { return "accepted"; } }
+}
+function answer(p: R.Program, xs: List<int>, budget: uint): string {
+    match (p.method.attempt(xs, budget)) {
+        Ok(value) { return text(value); }
+        Err(fault) { return match (fault) { Refused => "refused", OutOfSteps => "steps", Failed(reason) => reason }; }
+    }
+}
+test malformedCandidates {
+    const yes = R.always();
+    assert(checkRule("", 1, yes, R.input(0)) == "empty rule name");
+    assert(checkRule("x", 1, yes, R.input(1)) == "input outside arity");
+    assert(checkRule("x", 1, yes, R.Expr([])) == "wrong result shape");
+    assert(checkRule("x", 1, yes, R.Expr(yes.nodes)) == "wrong result shape");
+    const x = R.input(0);
+    const raw = R.Expr(x.nodes);
+    push(raw.nodes, R.Node(R.Op.Add, 0));
+    assert(checkRule("x", 1, yes, raw) == "missing operand");
+    const bad = R.add(R.Expr(yes.nodes), R.literal(1));
+    assert(checkRule("x", 1, yes, bad) == "wrong operand type");
+    let long = R.literal(0);
+    for (let i = 0; i < 127; i += 1) { long = R.add(long, R.literal(1)); }
+    assert(checkRule("x", 0, yes, long) == "accepted");
+    assert(checkRule("x", 0, yes, R.add(long, long)) == "rule exceeds 256 nodes");
+}
+test checkedExecution {
+    const x = R.input(0);
+    const nonnegative = R.either(R.equal(x, R.literal(0)), R.less(R.literal(0), x));
+    match (R.compile("square", 1, nonnegative, R.mul(x, x))) {
+        Err(reason) { fail(reason); }
+        Ok(p) {
+            assert(p.arity == 1 && p.version == 1 && p.steps == 10);
+            assert(p.guard == "((x0 == 0) or (0 < x0))" && p.body == "(x0 * x0)");
+            assert(p.method.accepts([0]) && !p.method.accepts([-1]) && !p.method.accepts([]));
+            assert(answer(p, [], 10) == "refused" && answer(p, [2, 3], 10) == "refused");
+            assert(answer(p, [-9007199254740991], 10) == "refused");
+            assert(answer(p, [9007199254740991], 10) == "integer overflow");
+            assert(answer(p, [3], 9) == "steps" && answer(p, [3], 10) == "9");
+        }
+    }
+}
+function worth(xs: List<int>, result_: int): number { return result_; }
+test reviseAndReplay {
+    const x = R.input(0);
+    const body = R.mul(x, R.literal(2));
+    match (R.compile("weight", 1, R.always(), body)) {
+        Err(reason) { fail(reason); }
+        Ok(first) {
+            body.nodes[0] = R.Node(R.Op.Input, 50);
+            match (R.revise(first, R.always(), body)) {
+                Err(e) { assert(e == "input outside arity"); }
+                Ok(invalid) { fail("accepted an invalid revision"); }
+            }
+            assert(first.method.run([4]) == 8);
+            const edit = first.inspect();
+            edit.body.nodes[1] = R.Node(R.Op.Literal, 1);
+            edit.body.nodes[2] = R.Node(R.Op.Sub, 0);
+            assert(first.inspect().body.nodes[1].value == 2);
+            match (R.revise(first, edit.guard, edit.body)) {
+                Err(reason) { fail(reason); }
+                Ok(next) {
+                    assert(next.name == first.name && next.version == 2 && next.arity == 1);
+                    const methods: List<Method<List<int>, int>> = [first.method, next.method];
+                    const data: List<List<int>> = [[4], [1]];
+                    const trial = Trial.score(methods, data, worth, 4, 0);
+                    assert(trial.methods[0].points == 10 && trial.methods[1].points == 3);
+                    assert(trial.methods[0].name == "weight@1" && trial.methods[1].name == "weight@2");
+                    assert(next.method.run([4]) == 3 && first.method.run([4]) == 8);
+                }
+            }
+        }
+    }
+}
+algorithm value(x: int): int { return x; }
+variant positive when (x > 0) { return x; }
+test pinAnAlgorithm {
+    const family = Algorithms.inspect(value);
+    const first = Algorithms.pin(family.name, family.whole, "checked dispatch");
+    const next = Algorithms.revise(first, family.variants[0], "positive inputs");
+    assert(next.version == 2 && first.version == 1 && next.name == first.name);
+    assert(next.note == "positive inputs" && !next.method.accepts(-1));
+    assert(first.method.run(-1) == -1 && next.method.run(5) == 5);
+}

@@ -1,5 +1,5 @@
 module Algorithms
-export Algorithm, Method, Fault, inspect, methods
+export Algorithm, Method, Fault, inspect, methods, Revision, pin, revise
 
 // Algorithms as data. inspect gives the methods of an algorithm, and each is a
 // name with three functions that take the inputs of the algorithm: the single
@@ -35,4 +35,17 @@ function methods<I, O>(a: Algorithm<I, O>): List<Method<I, O>> {
     const all: List<Method<I, O>> = [a.reference];
     for (const v of a.variants) { push(all, v); }
     return all;
+}
+
+// Pin a dispatch choice without changing the source algorithm or the old
+// callable. Versions count from one along a lineage, so forks can share a
+// number. Keep the Revision values that may be needed for replay.
+struct Revision<I, O>(name: string, version: uint, method: Method<I, O>, note: string);
+
+function pin<I, O>(name: string, method: Method<I, O>, note: string): Revision<I, O> {
+    return Revision<I, O>(name, 1, method, note);
+}
+function revise<I, O>(previous: Revision<I, O>, method: Method<I, O>, note: string): Revision<I, O>
+    requires (previous.version < 9007199254740991) {
+    return Revision<I, O>(previous.name, previous.version + 1, method, note);
 }

@@ -60,6 +60,25 @@ test("public modules, typed snapshots and examples pass strict checking", () => 
     }
     for (const name of ["Algorithms", "Trial"]) ok(run(dir, ["check", path.join(root, "std", name + ".am"), "--strict"]));
 }));
+test("compile, score, revise and replay bounded rules", () => temporary(dir => {
+    const example = examples("inquiry.am");
+    ok(run(dir, ["check", example, "--strict"]));
+    const first = "ask v1 (x0 * x1) = 28\n";
+    assert.equal(ok(run(dir, ["run", example])), first + "ask v2 ((x1 - x0) * x2) = 3\n" + first);
+    const tests = ok(run(dir, ["test", path.join(__dirname, "rules.am")]));
+    assert.match(tests, /PASS pinAnAlgorithm/);
+    fs.writeFileSync(path.join(dir, "bad.am"),
+        'import std.Rules as R function main() { const bad = R.add(R.always(), R.literal(1)); }');
+    reject(run(dir, ["check", "bad.am"]), /expected .*Expr, got .*Predicate/);
+}));
+test("whole text comparisons and stable scalar fields use native loops", () => temporary(dir => {
+    const file = path.join(__dirname, "native-views.am");
+    assert.match(ok(run(dir, ["test", file])), /PASS snapshotOnlyWhenStable/);
+    const report = ok(run(dir, ["loops", file]));
+    assert.equal((report.match(/native integer loop/g) || []).length, 2, report);
+    assert.match(report, /checked loop: orders two strings/);
+}));
+
 test("loop reports include the nearbyPairs reference and its grid variant", () => temporary(dir => {
     const file = path.join(root, "std/Spatial.am");
     const lines = fs.readFileSync(file,"utf8").split("\n");

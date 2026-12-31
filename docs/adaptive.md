@@ -165,6 +165,46 @@ Both measure time with `run`, and only after `attempt` has shown that the call e
 
 Agreement on the inputs that were tried [says nothing about others](#choosing-the-execution-policy). Dispatch is not changed by a trial.
 
+### Build a rule at run time
+
+[Run the inquiry example](../examples/inquiry.am) with `./am run examples/inquiry.am`. It generates 36 candidate expressions from three observed inputs. Each input describes the predictions of a group of explanations about one possible question. `x0` counts yes votes, `x1` counts no votes and `x2` is the leading explanation's vote. The caller supplies three labeled examples per round. The first formula that reproduces all three scores is tried on a fresh input, `[4, 7, 1]`.
+
+```text
+ask v1 (x0 * x1) = 28
+ask v2 ((x1 - x0) * x2) = 3
+ask v1 (x0 * x1) = 28
+```
+
+The first rule favors balanced splits. The second can favor a question that distinguishes the leading explanation. Calling the saved first version again demonstrates rollback. The tiny training set illustrates how to change a strategy while the process runs. It cannot establish that a strategy reduces the number of questions on future interviews.
+
+```am
+import std.Rules as R
+
+function main() {
+    const yes = R.input(0);
+    const no = R.input(1);
+    const eligible = R.both(R.less(R.literal(0), yes), R.less(R.literal(0), no));
+    match (R.compile("ask", 2, eligible, R.mul(yes, no))) {
+        Err(reason) { print(reason); }
+        Ok(p) {
+            print(p.body);
+            match (p.method.attempt([4, 7], p.steps)) {
+                Ok(score) { print(score); }
+                Err(fault) { print("no score"); }
+            }
+        }
+    }
+}
+```
+
+- **Build and inspect.** [Rules](../std/Rules.am) separates an integer `Expr` from a boolean `Predicate`. For example, passing a predicate to `mul` is a type error. Both expose editable postfix `nodes` for search. A caller can also construct raw nodes, so compilation checks operand types, input indices, stack shape and result kind again. Call `p.inspect()` to recover a fresh `Definition` with a typed `guard` and `body`. Edit those nodes and pass both fields to `Rules.revise` to try a change without reconstructing the formula from its printed form.
+- **Compile.** `compile` takes a nonempty name, input count, guard and body. It accepts at most 256 nodes total. It lowers them to straight-line instructions whose operands refer to earlier slots. The method captures a private copy of this plan. Changing the candidate's nodes later cannot alter the method. The evaluator runs in AMLang on both targets. There is no source evaluation, machine code generation, I/O instruction, call instruction or backward jump in this rule language.
+- **Execute.** One node costs one step. `attempt` checks arity, reserves the entire budget up front, evaluates the guard and runs the body only if permitted. A bad arity or false guard gives `Refused`, an insufficient limit gives `OutOfSteps` and an out-of-range intermediate gives `Failed("integer overflow")`. Logical operations evaluate both operands. `accepts` checks arity and guard, so a body can still fail. Use `attempt` for trials. `run` stops the program on a fault.
+- **Compare and revise.** `Trial.score` accepts a list of the compiled methods. Keep evaluation examples separate from search examples, and check refusals and failures before choosing a winner. `Rules.revise(p, guard, body)` preserves the name and arity and returns a new version on success. Keep the old program for rollback. Its method name includes the version, such as `ask@1`.
+- **Pin an existing method.** `Algorithms.pin(family.name, family.whole, "baseline")` creates a `Revision<I, O>`. `Algorithms.revise(old, family.variants[0], "trial")` pins another method of the same type. Choosing a variant directly uses its own guard and skips whole-algorithm dispatch and reference comparison. Selection remains the caller's responsibility. Neither API rewrites a declared algorithm. Version numbers count from one along each chain. Branches may reuse numbers and retaining prior versions is explicit.
+
+See [the boundary tests](../tests/rules.am) for malformed rules, exact budgets, overflow, scoring and replay. The checks establish the form and cost of an expression. Only evidence about its behavior can support a decision to adopt it.
+
 ### Does choosing pay?
 
 [common.am](../examples/common.am) finds what two sorted lists have in common, in five ways. It tries all of them on 80 inputs, then chooses for 200 unseen ones by the three most similar inputs that it has recorded. Similar means close in both lengths and in the range of the second list. Nothing in the program says which method suits which input. All answers are right, so only time is at stake. These are the sums for the 200 unseen inputs in microseconds, each the median of five runs on a Ryzen desktop with Node 24.

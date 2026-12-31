@@ -420,6 +420,10 @@ An `IntBuffer` variable supports indexed reads, `=`, `+=`, `-=`, `*=`, `/=` and 
 
 The Node and Linux backends share [loop eligibility checks](../compiler/analysis/IntegerLoops.am). Node can resolve a stable buffer's storage once per loop. It then settles the sign, the safe range and the bounds of an index such as `b[i + 1]` with one comparison, and works out which check failed only after a failure. Linux can keep intermediate integers in machine slots. The [Linux guide](native.md#checked-integer-loops) explains how failures preserve the ordinary loop's behavior. `am loops source.am` reports which loops qualify and the first reason each other loop does not. It visits the reference and each variant. Run `./am loops std/Spatial.am` to inspect both distance scans.
 
+On Linux, native loops can compare two whole string views for equality or inequality. A helper that reads a writable scalar field can also receive its value directly when the compiler can rule out changes through aliases and other arguments. See [native functions](native.md#native-functions).
+
+A program can [build a typed integer rule at run time](adaptive.md#build-a-rule-at-run-time) using `std.Rules`. The compiler checks the types of the builder calls. The library validates the finished candidate and produces a bounded `Algorithms.Method`. Check the [consumer](../examples/inquiry.am) with `./am check examples/inquiry.am --strict`. The callable plans and mutable expression lists are internal AMLang values and cannot cross the JavaScript library boundary.
+
 ### Check, inspect and test
 
 ```sh

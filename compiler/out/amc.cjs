@@ -8716,8 +8716,8 @@ const v_right = am_loopIsUnit(v_plan,v_b);
 if (((($get(v_a,"kind")==="literal")&&(!am_textPlain(v_a)))||(($get(v_b,"kind")==="literal")&&(!am_textPlain(v_b))))) {
 return am_loopReject(v_plan,"compares text outside ASCII");
 }
-if (((((!v_left)&&(!v_right))&&am_loopTextView(v_a))&&am_loopTextView(v_b))) {
-return am_loopReject(v_plan,"compares two strings");
+if (((((((v_op!=="==")&&(v_op!=="!="))&&(!v_left))&&(!v_right))&&am_loopTextView(v_a))&&am_loopTextView(v_b))) {
+return am_loopReject(v_plan,"orders two strings");
 }
 if ((((am_textLong(v_a)||am_textLong(v_b))&&(v_op!=="=="))&&(v_op!=="!="))) {
 return am_loopReject(v_plan,"orders longer strings");
@@ -12239,9 +12239,9 @@ return am_Program(am_openRecords(v_functions,$get(v_program,"exports")),$check($
 }
 }
 
-class $type_Opening extends $Record {constructor(v_fn,v_index,v_shape,v_fields,v_passes,v_ok){super();this.am_fn=v_fn;this.am_index=v_index;this.am_shape=v_shape;this.am_fields=v_fields;this.am_passes=v_passes;this.am_ok=v_ok;}}
-$define($type_Opening,"Opening",{am_ok:"Bool"});
-function am_Opening(v_fn,v_index,v_shape,v_fields,v_passes,v_ok){return new $type_Opening(v_fn,v_index,v_shape,v_fields,v_passes,v_ok);}
+class $type_Opening extends $Record {constructor(v_fn,v_index,v_shape,v_fields,v_passes,v_ok,v_snapshot,v_changes){super();this.am_fn=v_fn;this.am_index=v_index;this.am_shape=v_shape;this.am_fields=v_fields;this.am_passes=v_passes;this.am_ok=v_ok;this.am_snapshot=v_snapshot;this.am_changes=v_changes;}}
+$define($type_Opening,"Opening",{am_ok:"Bool",am_snapshot:"Bool",am_changes:"Bool"});
+function am_Opening(v_fn,v_index,v_shape,v_fields,v_passes,v_ok,v_snapshot,v_changes){return new $type_Opening(v_fn,v_index,v_shape,v_fields,v_passes,v_ok,v_snapshot,v_changes);}
 
 class $type_Pass extends $Record {constructor(v_call,v_index){super();this.am_call=v_call;this.am_index=v_index;}}
 $define($type_Pass,"Pass",{});
@@ -12289,12 +12289,15 @@ return am_reachable(v_out,v_openings,v_exports);
 
 function am_openingOf(v_f,v_index,v_shape){
 {
-const v_opening = am_Opening($check(v_f,"Fn","Opening.fn"),$check(v_index,"Z","Opening.index"),$check(v_shape,"Fn","Opening.shape"),am_list(),am_list(),true);
+const v_opening = am_Opening($check(v_f,"Fn","Opening.fn"),$check(v_index,"Z","Opening.index"),$check(v_shape,"Fn","Opening.shape"),am_list(),am_list(),true,false,false);
 const v_blocks = am_list($get(v_f,"pre"),$get(v_f,"post"),$get(v_f,"body"));
 let v_i = 0;
 while ((v_i<am_len(v_blocks))) {
 am_openUses(v_opening,$get($at($get(v_f,"params"),$check(v_index,"Number","index")),"name"),$at(v_blocks,v_i));
 v_i = $int((v_i+1));
+}
+if (((v_opening).am_snapshot&&(v_opening).am_changes)) {
+v_opening.am_ok = false;
 }
 return v_opening;
 }
@@ -12313,6 +12316,12 @@ v_i = $int((v_i+1));
 function am_openUse(v_opening,v_id,v_e){
 {
 const v_inner = am_innerBlocks(v_e);
+if ((($get(v_e,"kind")==="set")||(($get(v_e,"kind")==="call")&&(!am_plainCall($get(v_e,"value")))))) {
+$set(v_opening,"changes",true);
+}
+if ((($get(v_e,"kind")==="host")&&(!am_contains(am_list("intAt","numAt","setInt","setNum","codeUnit","load","loadReal","store","storeReal"),$get(v_e,"value"))))) {
+$set(v_opening,"changes",true);
+}
 if ((($get(v_e,"kind")==="var")||($get(v_e,"kind")==="set"))) {
 if (($get(v_e,"value")===v_id)) {
 $set(v_opening,"ok",false);
@@ -12335,10 +12344,13 @@ v_i = $int((v_i+1));
 else {
 if (((($get(v_e,"kind")==="field")&&($get($at($get(v_e,"args"),0),"kind")==="var"))&&($get($at($get(v_e,"args"),0),"value")===v_id))) {
 const v_field = am_find($get($get(v_opening,"shape"),"params"),$get(v_e,"value"));
-if (((v_field===false)||$check($get(v_field,"writable"),"Bool","||"))) {
+if (((v_field===false)||($check($get(v_field,"writable"),"Bool","&&")&&(!am_nativeScalar($get(v_field,"ty")))))) {
 $set(v_opening,"ok",false);
 }
 else {
+if ($check($get(v_field,"writable"),"Bool","if")) {
+$set(v_opening,"snapshot",true);
+}
 if ((am_find($get(v_opening,"fields"),$get(v_e,"value"))===false)) {
 am_push($check($get(v_opening,"fields"),"List","push.arg1"),v_field);
 }
@@ -12392,7 +12404,7 @@ const v_o = $at(v_openings,v_i);
 let v_j = 0;
 while (($check($get(v_o,"ok"),"Bool","&&")&&(v_j<am_len($get(v_o,"passes"))))) {
 const v_next = am_openingFor(v_openings,$get($get($at($get(v_o,"passes"),v_j),"call"),"value"),$get($at($get(v_o,"passes"),v_j),"index"));
-if (((v_next===false)||(!am_opens($get($at($get(v_o,"passes"),v_j),"call"),v_openings)))) {
+if ((((v_next===false)||$check($get(v_next,"snapshot"),"Bool","||"))||(!am_opens($get($at($get(v_o,"passes"),v_j),"call"),v_openings)))) {
 $set(v_o,"ok",false);
 v_settled = false;
 }
@@ -12548,12 +12560,13 @@ let v_any = false;
 let v_changing = false;
 let v_i = 0;
 while ((v_i<am_len($get(v_e,"args")))) {
-if ((am_openingFor(v_openings,$get(v_e,"value"),v_i)!==false)) {
+const v_o = am_openingFor(v_openings,$get(v_e,"value"),v_i);
+if ((v_o!==false)) {
 if ((!am_openPath($at($get(v_e,"args"),v_i)))) {
 return false;
 }
 v_any = true;
-v_changing = (v_changing||($get($at($get(v_e,"args"),v_i),"kind")==="field"));
+v_changing = ((v_changing||$check($get(v_o,"snapshot"),"Bool","||"))||($get($at($get(v_e,"args"),v_i),"kind")==="field"));
 }
 v_i = $int((v_i+1));
 }
@@ -15452,6 +15465,21 @@ function am_xTextBranch(v_c,v_plan,v_e,v_slow,v_target,v_when){
 {
 const v_a = $at($get(v_e,"args"),0);
 const v_b = $at($get(v_e,"args"),1);
+if (((((!am_loopIsUnit(v_plan,v_a))&&(!am_loopIsUnit(v_plan,v_b)))&&am_loopTextView(v_a))&&am_loopTextView(v_b))) {
+const v_left = am_xViewSlot(v_plan,v_a);
+const v_right = am_xViewSlot(v_plan,v_b);
+const v_done = am_xLabel(v_c);
+am_xWord(v_c,"488b8d",$int((v_left+1)));
+am_xWord(v_c,"483b8d",$int((v_right+1)));
+am_xJump(v_c,"0f85",v_done);
+am_xWord(v_c,"488bb5",v_left);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"57");
+am_xWord(v_c,"488bbd",v_right);
+am_push($check($get(v_c,"lines"),"List","push.arg1"),"f366a75f");
+am_xMark(v_c,v_done);
+am_xCompared(v_c,$get(v_e,"value"),v_target,v_when);
+return 0;
+}
 if (am_textLong(v_a)) {
 am_xTextEqual(v_c,v_plan,v_b,v_a,v_slow,v_target,(($get(v_e,"value")==="==")===v_when));
 return 0;

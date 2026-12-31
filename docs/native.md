@@ -75,7 +75,7 @@ An `i64` or `u64` has a dedicated 64-bit payload. Checks use wider intermediate 
 
 The front end in [compiler.am](../compiler/compiler.am) parses and checks the same source files as the existing Node path. [X64Expressions.am](../compiler/backend/x64/X64Expressions.am), [X64Statements.am](../compiler/backend/x64/X64Statements.am) and [X64Functions.am](../compiler/backend/x64/X64Functions.am) generate AMD64 instructions for calls, branches, loops, short-circuiting and returns. The System V calling convention carries arguments to runtime primitives. A separate value stack and local frames hold AMLang values. The original algorithm runs in checked mode, followed by the first eligible variant. Results compare by value, and typed arrays element by element at any depth. A disagreement fails the program.
 
-The AM64-1 object format contains hex instruction bytes, named labels, 32-bit immediates, 64-bit integers and binary64 words, relative relocations and literal data. [link.hpp](../runtime/linux/link.hpp) resolves references and fills the reserved executable section of the matched runtime image at build time. [driver.cpp](../runtime/linux/driver.cpp) runs the companion compiler and handles output and process management. [runtime.cpp](../runtime/linux/runtime.cpp) and [value.hpp](../runtime/linux/value.hpp) implement checked values, arrays, records, strings and host operations. These support components are compiled from C++ when creating the SDK. Rebuilding amc reuses them unchanged.
+The AM64-1 object format contains hex instruction bytes, named labels, 32-bit immediates, 64-bit integers and binary64 words, relative relocations and literal data. [link.hpp](../runtime/linux/link.hpp) resolves references at build time. [code.ld](../runtime/linux/code.ld) places a one-byte marker in its own final executable segment. [image.hpp](../runtime/linux/image.hpp) verifies the ELF layout and moves that segment’s file contents past the metadata, keeping its address and read/execute permissions. Its length is the exact size of the generated instructions and constants. [driver.cpp](../runtime/linux/driver.cpp) runs the companion compiler and handles output and process management. [runtime.cpp](../runtime/linux/runtime.cpp) and [value.hpp](../runtime/linux/value.hpp) implement checked values, arrays, records, strings and host operations. These support components are compiled from C++ when creating the SDK. Rebuilding amc reuses them unchanged.
 
 ## Checked integer loops
 
@@ -102,7 +102,7 @@ A statement inside an `if` or `else` branch may be anything. When it has no nati
 
 - **Without effects.** When a check fails, the function sets the carry flag and returns. Its native callers do the same, up to checked code, which runs the ordinary function from the start and reports the failure or finds the answer.
 - **Writing to a buffer.** Such a function cannot start over. It moves its variables into a runtime frame, continues in its own checked code at the statement that failed and returns that result to its native caller. A call to one must be a whole statement or the whole value of an assignment or `return`, so that nothing after it can fail and repeat it. It cannot have an `ensures` clause.
-- **With a record parameter.** There is no native form for a record. If a function only reads fields that never change, [Records.am](../compiler/lowering/Records.am) makes a version of it that takes those fields instead, and calls use that one. This covers most functions on tables and grids. Otherwise, a function whose body is one returned expression or one buffer write replaces the call. `at(grid, x, y)` and `put(grid, x, y, v)` cost what their bodies cost.
+- **With a record parameter.** There is no native form for a record. If a function only reads fields that never change, [Records.am](../compiler/lowering/Records.am) makes a version of it that takes those fields instead, and calls use that one. A leaf helper may also read a writable scalar this way if no record write or effectful call can change it. The caller must also be able to evaluate the arguments without moving the read past a write. For example, a helper can test a count before updating a list element. A call that changes the count while evaluating another argument keeps the ordinary record path. Otherwise, a function whose body is one returned expression or one buffer write replaces the call. `at(grid, x, y)` and `put(grid, x, y, v)` cost what their bodies cost.
 
 - **Returning a character, or taking a character as a string.** A small one, such as `digit(c)`, is inlined.
 
@@ -112,7 +112,7 @@ Functions with untyped parameters, results of other types and algorithms with va
 
 [NativeText.am](../compiler/analysis/NativeText.am) finds the string variables of a loop that only ever hold one character, or the empty string, and keeps each as a UTF-16 unit in a register. Other strings are viewed: `rt_view_text` supplies the address and length on entry, and indexing checks the length. [X64Text.am](../compiler/backend/x64/X64Text.am) turns `contains(" \t\n", c)` into comparisons.
 
-Comparing two whole strings, `slice` outside a string being built and reading an `Array<string>` stay checked.
+Equality and inequality of two whole views compare their lengths and then all UTF-16 units. This also covers empty views. Ordering two whole strings, `slice` outside a string being built and reading an `Array<string>` stay checked.
 
 #### Building strings
 
@@ -154,7 +154,7 @@ The first fuzzer covers code with known types. [operators.am](../tests/operators
 
 ## Preview limits
 
-- Linux x86-64 only. The runtime is static, uses fixed addresses and reserves 1 MiB for code and constants. Oversized programs fail at link time. Each executable includes the runtime.
+- Linux x86-64 only. The runtime is static and uses fixed addresses. Code and constants can exceed 1 MiB. An individual relative reference must fit a signed 32-bit displacement. Rebuild the SDK as a unit to pick up the matched driver, runtime and map. Each executable includes the runtime.
 - Dynamic values, reference counting and calls to runtime helpers cost time and memory. List pushes and record writes check for back-references to avoid retaining cyclic AMLang graphs. The arithmetic and collection paths have runtime checks. This backend has no borrow checker, sandbox or claim of Rust-equivalent safety.
 - This preview covers compiler self-hosting and the tested examples. It can differ from Node on list formatting, Unicode edge cases, floating-point formatting, diagnostics and failure order. The native check command omits the separate Node constant analyzer. There is a recursion limit of 8,192 frames.
 - The native CLI omits library packaging, Python, Wasm, compete, tune and finite-domain verification. Keep using the original driver for those. Search indexing and the published timings cover the previous Node and Rust paths. Benchmark the new backend separately.

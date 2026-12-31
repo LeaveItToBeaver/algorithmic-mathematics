@@ -1,0 +1,165 @@
+module Rules
+import std.Lists
+import std.Algorithms
+use Algorithms.Method, Algorithms.Fault
+export Op, Node, Expr, Predicate, Definition, Program, input, literal, add, sub, mul, less, equal, both, either, always
+export compile, revise
+
+// Inspectable integer expressions. The constructors compose postfix trees.
+// Their lists are editable so a search can propose a new candidate. Compilation
+// checks even hand-edited trees and isolates the runnable copy from later edits.
+enum Op { Input, Literal, Add, Sub, Mul, Less, Equal, Both, Either, Always }
+struct Node(op: Op, value: int);
+struct Expr(nodes: List<Node>);
+struct Predicate(nodes: List<Node>);
+struct Definition(guard: Predicate, body: Expr);
+struct Program(name: string, version: uint, arity: uint, guard: string, body: string,
+    steps: uint, method: Method<List<int>, int>, inspect: () => Definition);
+
+function input(index: uint): Expr { return Expr([Node(Op.Input, index)]); }
+function literal(value: int): Expr { return Expr([Node(Op.Literal, value)]); }
+function always(): Predicate { return Predicate([Node(Op.Always, 0)]); }
+
+function joinNodes(a: List<Node>, b: List<Node>, op: Op): List<Node> {
+    const out = Lists.copy(a);
+    Lists.extend(out, b);
+    push(out, Node(op, 0));
+    return out;
+}
+function add(a: Expr, b: Expr): Expr { return Expr(joinNodes(a.nodes, b.nodes, Op.Add)); }
+function sub(a: Expr, b: Expr): Expr { return Expr(joinNodes(a.nodes, b.nodes, Op.Sub)); }
+function mul(a: Expr, b: Expr): Expr { return Expr(joinNodes(a.nodes, b.nodes, Op.Mul)); }
+function less(a: Expr, b: Expr): Predicate { return Predicate(joinNodes(a.nodes, b.nodes, Op.Less)); }
+function equal(a: Expr, b: Expr): Predicate { return Predicate(joinNodes(a.nodes, b.nodes, Op.Equal)); }
+function both(a: Predicate, b: Predicate): Predicate { return Predicate(joinNodes(a.nodes, b.nodes, Op.Both)); }
+function either(a: Predicate, b: Predicate): Predicate { return Predicate(joinNodes(a.nodes, b.nodes, Op.Either)); }
+
+// Lower to straight-line instructions. Operands are earlier slots. The
+// execution loop does no expression parsing, stack management or type lookup.
+struct Instruction(op: Op, a: int, b: int);
+struct Slot(at: int, predicate: boolean, label: string);
+struct Plan(code: List<Instruction>, label: string);
+// Reconstruct a fresh editable tree on request. The instruction order is
+// postfix. Only inputs and literals carry payloads in the source language.
+function sourceNodes(plan: Plan): List<Node> {
+    const out = List<Node>();
+    for (const ins of plan.code) {
+        push(out, Node(ins.op, ins.op == Op.Input || ins.op == Op.Literal ? ins.a : 0));
+    }
+    return out;
+}
+function symbol(op: Op): string {
+    return match (op) {
+        Add => "+", Sub => "-", Mul => "*", Less => "<", Equal => "==",
+        Both => "and", Either => "or", Input => "input", Literal => "literal", Always => "true"
+    };
+}
+function lower(nodes: List<Node>, arity: uint, predicate: boolean): Result<Plan, string> {
+    const code = List<Instruction>();
+    const slots = List<Slot>();
+    for (const node of nodes) {
+        const op = node.op;
+        const at = len(code);
+        if (op == Op.Input || op == Op.Literal || op == Op.Always) {
+            if (op == Op.Input && (node.value < 0 || node.value >= arity)) { return Err("input outside arity"); }
+            const label = op == Op.Input ? "x" + text(node.value) : op == Op.Always ? "true" : text(node.value);
+            push(slots, Slot(at, op == Op.Always, label));
+            push(code, Instruction(op, node.value, 0));
+        } else {
+            if (len(slots) < 2) { return Err("missing operand"); }
+            const b = pop(slots);
+            const a = pop(slots);
+            const logical = op == Op.Both || op == Op.Either;
+            if (a.predicate != logical || b.predicate != logical) { return Err("wrong operand type"); }
+            const guard = logical || op == Op.Less || op == Op.Equal;
+            push(slots, Slot(at, guard, "(" + a.label + " " + symbol(op) + " " + b.label + ")"));
+            push(code, Instruction(op, a.at, b.at));
+        }
+    }
+    if (len(slots) != 1 || slots[0].predicate != predicate) { return Err("wrong result shape"); }
+    return Ok(Plan(code, slots[0].label));
+}
+function execute(plan: Plan, args: List<int>): Result<int, string> {
+    const slots = List<int>();
+    for (const ins of plan.code) {
+        const op = ins.op;
+        if (op == Op.Input) { push(slots, args[ins.a]); }
+        else if (op == Op.Literal) { push(slots, ins.a); }
+        else if (op == Op.Always) { push(slots, 1); }
+        else {
+            const x = slots[ins.a];
+            const y = slots[ins.b];
+            if (op == Op.Less) { push(slots, x < y ? 1 : 0); }
+            else if (op == Op.Equal) { push(slots, x == y ? 1 : 0); }
+            else if (op == Op.Both) { push(slots, x != 0 && y != 0 ? 1 : 0); }
+            else if (op == Op.Either) { push(slots, x != 0 || y != 0 ? 1 : 0); }
+            else {
+                // Widen before arithmetic to report an error instead of
+                // trapping on a checked integer intermediate.
+                const a: number = x * 1.0;
+                const value: number = op == Op.Add ? a + y : op == Op.Sub ? a - y : a * y;
+                if (abs(value) > 9007199254740991) { return Err("integer overflow"); }
+                push(slots, floor(value));
+            }
+        }
+    }
+    return Ok(slots[len(slots) - 1]);
+}
+function allowed(arity: uint, guard: Plan, args: List<int>): boolean {
+    if (len(args) != arity) { return false; }
+    match (execute(guard, args)) { Err(e) { return false; } Ok(v) { return v != 0; } }
+}
+// Reserve the full cost up front, even if the guard later refuses.
+function invoke(arity: uint, guard: Plan, body: Plan, args: List<int>, limit: uint): Result<int, Fault> {
+    if (len(args) != arity) { return Err(Fault.Refused); }
+    if (limit < len(guard.code) + len(body.code)) { return Err(Fault.OutOfSteps); }
+    match (execute(guard, args)) {
+        Err(e) { return Err(Fault.Failed(e)); }
+        Ok(v) { if (v == 0) { return Err(Fault.Refused); } }
+    }
+    match (execute(body, args)) {
+        Err(e) { return Err(Fault.Failed(e)); }
+        Ok(v) { return Ok(v); }
+    }
+}
+function runPlan(arity: uint, guard: Plan, body: Plan, args: List<int>): int {
+    match (invoke(arity, guard, body, args, 256)) {
+        Err(fault) {
+            match (fault) {
+                Failed(reason) { fail(reason); }
+                Refused { fail("rule refused"); }
+                OutOfSteps { fail("rule exceeds 256 nodes"); }
+            }
+            return 0;
+        }
+        Ok(value) { return value; }
+    }
+}
+function build(name: string, version: uint, arity: uint, guard: Predicate, body: Expr): Result<Program, string> {
+    if (name == "") { return Err("empty rule name"); }
+    if (len(guard.nodes) + len(body.nodes) > 256) { return Err("rule exceeds 256 nodes"); }
+    match (lower(guard.nodes, arity, true)) {
+        Err(err) { return Err(err); }
+        Ok(g) {
+            match (lower(body.nodes, arity, false)) {
+                Err(reason) { return Err(reason); }
+                Ok(b) {
+                    const method = Method<List<int>, int>(name + "@" + text(version),
+                        (xs: List<int>) => allowed(arity, g, xs),
+                        (xs: List<int>) => runPlan(arity, g, b, xs),
+                        (xs: List<int>, limit: uint) => invoke(arity, g, b, xs, limit));
+                    return Ok(Program(name, version, arity, g.label, b.label, len(g.code) + len(b.code),
+                        method, () => Definition(Predicate(sourceNodes(g)), Expr(sourceNodes(b)))));
+                }
+            }
+        }
+    }
+}
+function compile(name: string, arity: uint, guard: Predicate, body: Expr): Result<Program, string> {
+    return build(name, 1, arity, guard, body);
+}
+// A revision returns a new callable. The previous one remains runnable.
+function revise(previous: Program, guard: Predicate, body: Expr): Result<Program, string> {
+    if (previous.version == 9007199254740991) { return Err("version overflow"); }
+    return build(previous.name, previous.version + 1, previous.arity, guard, body);
+}

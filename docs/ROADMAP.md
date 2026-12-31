@@ -54,6 +54,7 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | `match` over enums and scalars, checked for missing cases | ✅ | A statement and an expression |
 | Function values and lambdas | ✅ | Pass, store and call functions. `(x) => x * 2` infers its types |
 | Algorithms as values | ✅ | [A program can list its methods, run one alone and survive its failure](adaptive.md#judge-methods-inside-a-program) |
+| Runtime rules and method versions | ✅ | [Build, inspect, bound and replay integer rules](adaptive.md#build-a-rule-at-run-time) |
 | Generic functions, records and enums | ✅ | `function first<T>(xs: Array<T>): T`. No cost at run time |
 | Optional values | ✅ | An `Option` that `match` must open. No null |
 | `Result<T, E>` | ✅ | Any concrete payload |
@@ -104,7 +105,7 @@ The GPU is last because it is the largest single piece. It means speaking to the
 | Our own allocator | ⬜ | Written in AMLang on `mmap` |
 | Ownership or borrowing | ⬜ | Large values move without reference counts. Races are compile errors |
 | Threads, atomics, a job system | ⬜ | Physics and drawing use every core. Results stay deterministic |
-| Huge programs | ⬜ | The object format allows 1 MiB of code today |
+| Native programs above 1 MiB | ✅ | [Linux sizes the final executable segment to fit](native.md). Relative references still have signed 32-bit range |
 
 ## 4. Standing on nothing else
 

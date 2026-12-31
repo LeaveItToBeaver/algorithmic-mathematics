@@ -8,6 +8,20 @@ Current development version **[0.4.0-dev](VERSION)**
 
 **0.4, the language feels complete, is in progress.** The owner decided on 2026-12-24 that everything above the kernel is written in AMLang: no C++, and no graphics, sound or engine library that is not ours. [The roadmap](docs/ROADMAP.md) lists everything that takes, with an order of work. Continue from the first unmarked step there.
 
+### Runtime rules and the Small Mind workload · 2026-12-30
+
+Small Mind needed to edit and rerun a question score without restarting a learner. [Rules](std/Rules.am) now compiles a typed guard and integer expression to a private instruction plan in AMLang. [inquiry.am](examples/inquiry.am) searches 36 expressions, adopts two versions from different sets of labeled scores and replays the first on a fresh input. `p.inspect()` returns a fresh editable definition. `p.method` goes straight into [Trial](std/Trial.am). [Algorithms](std/Algorithms.am) can also pin versions of existing methods. No parser changes or new host operations were needed.
+
+The compiler checks the builder calls. The rule compiler checks scope, types, stack shape and a 256-node limit. Methods report refusals, insufficient budgets and arithmetic failures through `attempt`. This is a small instruction evaluator with fixed operations. Search, objectives, persistence and decisions about promotion stay in the application. [Usage and limits](docs/adaptive.md#build-a-rule-at-run-time).
+
+The old Linux SDK rejected Small Mind's `check.am` and `grow.am` at 1 MiB. Rebuilding the SDK with [the new final ELF segment](runtime/linux/image.hpp) let both link, with 1,102,874 and 1,091,063 bytes of instructions and constants respectively. The original source for these workloads is external to this repo. The five saved conversation suites produced identical output with the old and new native binaries. In a separate comparison, a test adapter translated all 472 expressions from Small Mind's `Formula.am` and compared each to `Formula.calculate` on 100 input combinations. All 47,200 scores matched on each target.
+
+[Native regression cases](tests/native-views.am) cover whole UTF-16 comparisons, checked ordering, record aliases and a later argument that changes the field being read. The fast paths target two views and stable scalar reads. Indexing a string list, copying a list and hashing keys are separate costs.
+
+**Verification.** The Node bootstrap and the Linux SDK each produced identical stages 2 and 3. The isolated native suite passed, including objects with more than 1 MiB of instructions or constants. The final linker cases also checked exact image growth and rejected a damaged runtime. The focused standard library tests passed on Node and Linux, including [rule validation, replay and scoring](tests/rules.am). The combined SDK language and standard library run had 712 passes and one Rust skip. The broader Node run across compiler, parts, language and library tests had 632 passes, 21 failures and one skip before the new integration cases were added. All 21 failures depended on the missing `rustc`, including both Wasm target probes. The Rust bootstrap remains to be checked by CI.
+
+**Next experiment.** Use the real interview log to compare a proposed rule and the previous version on fresh blocks. Track refusals and prediction accuracy as well as question count, and preserve the prior version for replay if a candidate regresses.
+
 ### Algorithms as values · 2026-12-29
 
 **Problem.** `compete`, `verify` and `tune` compare the methods of an algorithm, but they are Node tools. A program could not name a method, ask whether its guard accepts an input, or survive one that fails. On `main` even `const f = twice;` was an unknown binding. `feature/language-core` had added [function values](docs/compiler.md#functions-as-values), and an algorithm used as one already kept its contracts and checked dispatch.

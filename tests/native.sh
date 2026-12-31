@@ -292,4 +292,28 @@ e8
 @missing' > invalid.obj
 reject 'undefined symbol' --link invalid.obj rejected
 [ ! -e rejected ]
+# Cross the old one MiB limit separately with instructions and with a
+# relocated constant. A jump over the padding exercises a long relocation.
+{
+    printf 'AM64-1\ne9\n@done\n'
+    awk 'BEGIN {for (i=0;i<65537;i++) print "90909090909090909090909090909090"}'
+    printf ':done\nc3\n'
+} > large.obj
+am --link large.obj large
+native ./large
+{
+    printf 'AM64-1\nc3\n&'
+    head -c 1048577 /dev/zero | tr '\000' a
+    printf '\n'
+} > constant.obj
+am --link constant.obj constant
+native ./constant
+printf 'AM64-1\nc3\n' > tiny.obj
+am --link tiny.obj tiny
+native ./tiny
+test "$(( $(wc -c <constant) - $(wc -c <tiny) ))" -eq 1048582
+# Damage only the temporary SDK and verify that no output is published.
+printf 'BAD!' | dd of="second generation/runtime.elf" conv=notrunc 2>/dev/null
+reject 'invalid runtime ELF' --link tiny.obj rejected
+[ ! -e rejected ]
 echo 'Boundary cases and rejection tests passed'

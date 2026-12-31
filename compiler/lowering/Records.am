@@ -10,7 +10,7 @@
 
 // A parameter that could be opened. fields are those its function reads and
 // those of the functions it passes the parameter on to.
-record Opening(fn: Fn, index: int, shape: Fn, fields: Array, passes: Array, let ok: boolean);
+record Opening(fn: Fn, index: int, shape: Fn, fields: Array, passes: Array, let ok: boolean, let snapshot: boolean, let changes: boolean);
 record Pass(call: Expr, index: int);
 
 function openRecords(functions, exports): Array {
@@ -45,13 +45,16 @@ function openRecords(functions, exports): Array {
     return reachable(out, openings, exports);
 }
 function openingOf(f, index, shape): Opening {
-    const opening = Opening(f, index, shape, list(), list(), true);
+    const opening = Opening(f, index, shape, list(), list(), true, false, false);
     const blocks = list(f.pre, f.post, f.body);
     let i = 0;
     while (i < len(blocks)) {
         openUses(opening, f.params[index].name, blocks[i]);
         i = i + 1;
     }
+    // A writable scalar can be sampled at entry only in a leaf that
+    // cannot update any record (including through an alias).
+    if (opening.snapshot && opening.changes) { opening.ok = false; }
     return opening;
 }
 function openUses(opening, id, nodes) {
@@ -63,6 +66,10 @@ function openUses(opening, id, nodes) {
 }
 function openUse(opening, id, e) {
     const inner = innerBlocks(e);
+    if (e.kind == "set" || (e.kind == "call" && !plainCall(e.value))) { opening.changes = true; }
+    if (e.kind == "host" && !contains(list("intAt", "numAt", "setInt", "setNum", "codeUnit", "load", "loadReal", "store", "storeReal"), e.value)) {
+        opening.changes = true;
+    }
     if (e.kind == "var" || e.kind == "set") {
         if (e.value == id) { opening.ok = false; }
         if (e.kind == "set") { openUse(opening, id, e.args[1]); }
@@ -75,8 +82,11 @@ function openUse(opening, id, e) {
         }
     } else if (e.kind == "field" && e.args[0].kind == "var" && e.args[0].value == id) {
         const field = find(opening.shape.params, e.value);
-        if (field == false || field.writable) { opening.ok = false; }
-        else if (find(opening.fields, e.value) == false) { push(opening.fields, field); }
+        if (field == false || (field.writable && !nativeScalar(field.ty))) { opening.ok = false; }
+        else {
+            if (field.writable) { opening.snapshot = true; }
+            if (find(opening.fields, e.value) == false) { push(opening.fields, field); }
+        }
     } else if (e.kind == "check") { openUse(opening, id, e.args[0]); }
     else {
         let i = 0;
@@ -109,7 +119,7 @@ function settleOpenings(openings) {
             let j = 0;
             while (o.ok && j < len(o.passes)) {
                 const next = openingFor(openings, o.passes[j].call.value, o.passes[j].index);
-                if (next == false || !opens(o.passes[j].call, openings)) { o.ok = false; settled = false; }
+                if (next == false || next.snapshot || !opens(o.passes[j].call, openings)) { o.ok = false; settled = false; }
                 else if (addFields(o.fields, next.fields)) { settled = false; }
                 j = j + 1;
             }
@@ -210,10 +220,11 @@ function opens(e, openings): boolean {
     let changing = false;
     let i = 0;
     while (i < len(e.args)) {
-        if (openingFor(openings, e.value, i) != false) {
+        const o = openingFor(openings, e.value, i);
+        if (o != false) {
             if (!openPath(e.args[i])) { return false; }
             any = true;
-            changing = changing || e.args[i].kind == "field";
+            changing = changing || o.snapshot || e.args[i].kind == "field";
         }
         i = i + 1;
     }

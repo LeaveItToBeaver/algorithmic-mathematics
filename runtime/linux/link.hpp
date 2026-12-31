@@ -1,6 +1,7 @@
 #pragma once
 // A minimal static linker for the AM64-1 object stream. The runtime's
 // executable section and symbol addresses are fixed when the SDK is built.
+#include "image.hpp"
 #include <charconv>
 #include <cmath>
 #include <cstdint>
@@ -34,9 +35,8 @@ struct Fixup { size_t offset; string name; };
 inline string linkProgram(const fs::path& home, const string& input) {
     string image=contents(home/"runtime.elf");
     ifstream symbols(home/"runtime.map");
-    uint32_t base,offset,capacity;
-    if (!(symbols>>hex>>base>>offset>>capacity) || capacity>image.size() ||
-        offset>image.size()-capacity || capacity!=1048576)
+    uint32_t base,offset,marker;
+    if (!(symbols>>hex>>base>>offset>>marker) || marker!=1 || offset>=image.size())
         throw runtime_error("invalid runtime map");
     map<string,int64_t> targets;
     string name;
@@ -82,7 +82,6 @@ inline string linkProgram(const fs::path& home, const string& input) {
             if (line.size()%2!=0) throw runtime_error("incomplete instruction");
             for (size_t i=0;i<line.size();i+=2) code+=char(number(string_view(line).substr(i,2),16));
         }
-        if (code.size()>capacity) throw runtime_error("AM64 code exceeds 1 MiB");
     }
     if (code.empty()) throw runtime_error("empty object");
     for (auto& fix:fixes) {
@@ -91,7 +90,6 @@ inline string linkProgram(const fs::path& home, const string& input) {
             if (targets.emplace(id,base+code.size()).second) {
                 code+=id.substr(1);
                 code+='\0';
-                if (code.size()>capacity) throw runtime_error("AM64 code and constants exceed 1 MiB");
             }
         } else id.erase(0,1);
         auto found=targets.find(id);
@@ -101,7 +99,7 @@ inline string linkProgram(const fs::path& home, const string& input) {
         int32_t rel=int32_t(delta);
         memcpy(&code[fix.offset],&rel,4);
     }
-    image.replace(offset,code.size(),code);
+    installCode(image,base,offset,code);
     return image;
 }
 inline void writeNew(const fs::path& target, const string& bytes) {

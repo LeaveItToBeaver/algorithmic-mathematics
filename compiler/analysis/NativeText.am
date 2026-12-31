@@ -174,14 +174,17 @@ function textPlain(e): boolean {
     const codes = textCodes(e);
     return len(codes) == 0 || codes[0] != -1;
 }
-// A comparison of two strings, where at most one is a view.
+// Equality compares the full contents of two views. Ordering still uses
+// a short key, which is exact when at least one side has at most one unit.
 function loopCompareText(plan, a, b, op): boolean {
     const left = loopIsUnit(plan, a);
     const right = loopIsUnit(plan, b);
     if ((a.kind == "literal" && !textPlain(a)) || (b.kind == "literal" && !textPlain(b))) {
         return loopReject(plan, "compares text outside ASCII");
     }
-    if (!left && !right && loopTextView(a) && loopTextView(b)) { return loopReject(plan, "compares two strings"); }
+    if (op != "==" && op != "!=" && !left && !right && loopTextView(a) && loopTextView(b)) {
+        return loopReject(plan, "orders two strings");
+    }
     // A longer literal can only be tested for equality.
     if ((textLong(a) || textLong(b)) && op != "==" && op != "!=") { return loopReject(plan, "orders longer strings"); }
     return loopText(plan, a, left) && loopText(plan, b, right);

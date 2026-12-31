@@ -6,6 +6,13 @@ Current development version **[0.4.0-dev](VERSION)**
 
 The [0.2 and 0.3 milestones](HANDOFF.md#active-milestone) are implemented on `main`. The current published preview is still v0.1.0.
 
+### Runtime rules and larger Linux programs
+
+- [Rules](docs/adaptive.md#build-a-rule-at-run-time) builds typed integer expressions and guards and compiles them to bounded methods. [inquiry.am](examples/inquiry.am) generates candidate formulas, revises its question score and replays the earlier version.
+- `Algorithms.pin` and `Algorithms.revise` keep named versions of a selected method.
+- The Linux linker sizes the executable segment to fit instructions and constants above 1 MiB. Rebuild the SDK to update the driver and runtime together.
+- Native loops now handle equality of whole string views and more record helpers that read writable scalar fields.
+
 ### Algorithms as values
 
 - [`Algorithms.inspect(f)`](docs/adaptive.md#judge-methods-inside-a-program) gives a program the name of an algorithm, its reference and its variants. Each method can say whether it accepts an input and run alone.

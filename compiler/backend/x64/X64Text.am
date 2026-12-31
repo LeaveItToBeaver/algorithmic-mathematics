@@ -54,6 +54,23 @@ function xTextKey(c, plan, e, slow) {
 function xTextBranch(c, plan, e, slow, target, when) {
     const a = e.args[0];
     const b = e.args[1];
+    if (!loopIsUnit(plan, a) && !loopIsUnit(plan, b) && loopTextView(a) && loopTextView(b)) {
+        // Only == and != reach here. Preserve rdi, which may hold a live
+        // integer. Zero iterations leave the flags from the length test.
+        const left = xViewSlot(plan, a);
+        const right = xViewSlot(plan, b);
+        const done = xLabel(c);
+        xWord(c, "488b8d", left + 1);  // mov rcx,left.count
+        xWord(c, "483b8d", right + 1); // cmp rcx,right.count
+        xJump(c, "0f85", done);
+        xWord(c, "488bb5", left);      // mov rsi,left.base
+        push(c.lines, "57");           // push rdi
+        xWord(c, "488bbd", right);     // mov rdi,right.base
+        push(c.lines, "f366a75f");     // repe cmpsw / pop rdi
+        xMark(c, done);
+        xCompared(c, e.value, target, when);
+        return 0;
+    }
     if (textLong(a)) { xTextEqual(c, plan, b, a, slow, target, (e.value == "==") == when); return 0; }
     if (textLong(b)) { xTextEqual(c, plan, a, b, slow, target, (e.value == "==") == when); return 0; }
     if (loopIsUnit(plan, a) && b.kind == "literal" && len(textCodes(b)) == 1) {
